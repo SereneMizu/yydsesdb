@@ -62,7 +62,7 @@ public:
         {
             auto leftRecord = left_->Next();
 
-            for (right_->beginTuple(); !right_->is_end() && !result; right_->nextTuple())
+            for (; !right_->is_end() && !result; right_->nextTuple())
             {
                 auto rightRecord = right_->Next();
                 bool middle = true;
@@ -80,12 +80,14 @@ public:
                     return;
                 }
             }
-
             if (result)
             {
                 break;
             }
+            right_->beginTuple();
         }
+        isend=true;
+        return;
     }
     bool mainJudge(Condition &cond, RmRecord *leftRecord,RmRecord *rightRecord)
     {
@@ -158,7 +160,12 @@ public:
     }
     std::unique_ptr<RmRecord> Next() override
     {
-        return nullptr;
+        auto leftRecord = left_->Next();
+        auto rightRecord = right_->Next();
+        auto curRecord = std::make_unique<RmRecord>(len_);
+        memcpy(curRecord->data,leftRecord->data,leftRecord->size);
+        memcpy(curRecord->data+leftRecord->size,rightRecord->data,rightRecord->size);
+        return curRecord;
     }
 
     Rid &rid() override { return _abstract_rid; }

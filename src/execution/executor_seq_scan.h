@@ -131,7 +131,6 @@ public:
     }
     std::unique_ptr<RmRecord> Next() override
     {
-        assert(!is_end());
         return fh_->get_record(rid_, context_);
     }
 
