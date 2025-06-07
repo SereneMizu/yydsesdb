@@ -16,22 +16,25 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "system/sm.h"
 
-class SeqScanExecutor : public AbstractExecutor {
-   private:
-    std::string tab_name_;              // 表的名称
-    std::vector<Condition> conds_;      // scan的条件
-    RmFileHandle *fh_;                  // 表的数据文件句柄
-    std::vector<ColMeta> cols_;         // scan后生成的记录的字段
-    size_t len_;                        // scan后生成的每条记录的长度
-    std::vector<Condition> fed_conds_;  // 同conds_，两个字段相同
+class SeqScanExecutor : public AbstractExecutor
+{
+private:
+    std::string tab_name_;             // 表的名称
+    std::vector<Condition> conds_;     // scan的条件
+    RmFileHandle *fh_;                 // 表的数据文件句柄
+    std::vector<ColMeta> cols_;        // scan后生成的记录的字段
+    size_t len_;                       // scan后生成的每条记录的长度
+    std::vector<Condition> fed_conds_; // 同conds_，两个字段相同
 
     Rid rid_;
-    std::unique_ptr<RecScan> scan_;     // table_iterator
+    std::unique_ptr<RecScan> scan_; // table_iterator
 
     SmManager *sm_manager_;
+    Context *context_;
 
-   public:
-    SeqScanExecutor(SmManager *sm_manager, std::string tab_name, std::vector<Condition> conds, Context *context) {
+public:
+    SeqScanExecutor(SmManager *sm_manager, std::string tab_name, std::vector<Condition> conds, Context *context)
+    {
         sm_manager_ = sm_manager;
         tab_name_ = std::move(tab_name);
         conds_ = std::move(conds);
@@ -44,18 +47,154 @@ class SeqScanExecutor : public AbstractExecutor {
 
         fed_conds_ = conds_;
     }
-
-    void beginTuple() override {
-        
+    bool mainJudge(Condition &cond, RmRecord *aim)
+    {
+        ColType type;
+        auto leftCol = cond.lhs_col;
+        auto leftColMeta = get_col(cols_, leftCol);
+        int length = leftColMeta->len;
+        char *leftValue = aim->data + leftColMeta->offset;
+        char *rightValue;
+        if (cond.is_rhs_val)
+        {
+            type = cond.rhs_val.type;
+            rightValue = cond.rhs_val.raw->data;
+        }
+        else
+        {
+            auto rightCol = cond.rhs_col;
+            auto rightColMeta = get_col(cols_, rightCol);
+            type = rightColMeta->type;
+            rightValue = aim->data + rightColMeta->offset;
+        }
+        int change = ix_compare(leftValue, rightValue, type, length);
+        std::cout << "mainJudge结束" << std::endl;
+        return judgeOperator(change, cond);
+    }
+    void beginTuple() override
+    {
+        scan_ = std::make_unique<RmScan>(fh_);
+        if (scan_->is_end())
+        {
+            return;
+        }
+        while (!scan_->is_end())
+        {
+            bool judge = true;
+            rid_ = scan_->rid();
+            auto RecordPtr = fh_->get_record(rid_, context_);
+            if (!fed_conds_.size())
+                break;
+            for (auto &it : fed_conds_)
+            {
+                if (!mainJudge(it, RecordPtr.get()))
+                {
+                    judge = false;
+                    break;
+                }
+            }
+            if (judge)
+            {
+                break;
+            }
+            scan_->next();
+        }
+        std::cout << "beginTuple结束" << std::endl;
+        return;
     }
 
-    void nextTuple() override {
-        
+    void nextTuple() override
+    {
+        scan_->next();
+        while (!scan_->is_end())
+        {
+            bool judge = true;
+            rid_ = scan_->rid();
+            auto RecordPtr = fh_->get_record(rid_, context_);
+            if (!fed_conds_.size())
+                break;
+            for (auto &it : fed_conds_)
+            {
+                if (!mainJudge(it, RecordPtr.get()))
+                {
+                    judge = false;
+                    break;
+                }
+            }
+            if (judge)
+            {
+                break;
+            }
+            scan_->next();
+        }
+        std::cout << "nextTuple结束" << std::endl;
     }
-
-    std::unique_ptr<RmRecord> Next() override {
-        return nullptr;
+    std::unique_ptr<RmRecord> Next() override
+    {
+        assert(!is_end());
+        return fh_->get_record(rid_, context_);
     }
 
     Rid &rid() override { return rid_; }
+    bool judgeOperator(int change, Condition cond)
+    {
+        bool result = false;
+        switch (cond.op)
+        {
+        case OP_NE:
+        {
+            if (change != 0)
+            {
+                result = true;
+            }
+            break;
+        }
+        case OP_LT:
+        {
+            if (change == -1)
+            {
+                result = true;
+            }
+            break;
+        }
+        case OP_GT:
+        {
+            if (change == 1)
+            {
+                result = true;
+            }
+            break;
+        }
+        case OP_LE:
+        {
+            if (change != 1)
+            {
+                result = true;
+            }
+            break;
+        }
+        case OP_GE:
+        {
+            if (change != -1)
+            {
+                result = true;
+            }
+            break;
+        }
+        case OP_EQ:
+        {
+            if (change == 0)
+            {
+                result = true;
+            }
+            break;
+        }
+        }
+        return result;
+    }
+    bool is_end() const override { return scan_->is_end(); };
+    const std::vector<ColMeta> &cols() const
+    {
+        return cols_;
+    };
 };

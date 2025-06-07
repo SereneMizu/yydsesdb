@@ -38,7 +38,18 @@ class UpdateExecutor : public AbstractExecutor {
         context_ = context;
     }
     std::unique_ptr<RmRecord> Next() override {
-        
+        for(auto &it:rids_){
+            auto record = fh_->get_record(it,context_);
+            RmRecord updateRecord(record->size);
+            memcpy(updateRecord.data, record->data, record->size);
+            std::unique_ptr<char[]> newItem(new char[record->size]);
+            memcpy(newItem.get(), record->data, record->size);
+            for(auto &setItem:set_clauses_){
+                auto colomnMetaData = tab_.get_col(setItem.lhs.col_name);
+                memcpy(newItem.get() + colomnMetaData->offset,setItem.rhs.raw->data,colomnMetaData->len);
+            }
+            fh_->update_record(it, newItem.get(), context_);
+        }
         return nullptr;
     }
 
