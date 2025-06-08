@@ -49,6 +49,7 @@ public:
     {
         left_->beginTuple();
         right_->beginTuple();
+        isend = left_->is_end() || right_->is_end();
     }
 
     void nextTuple() override
@@ -66,14 +67,18 @@ public:
             {
                 auto rightRecord = right_->Next();
                 bool middle = true;
-                for (auto &it : fed_conds_)
+                if (!fed_conds_.empty())
                 {
-                    if (!mainJudge(it,leftRecord.get(),rightRecord.get()))
+                    for (auto &it : fed_conds_)
                     {
-                        middle = false;
-                        break;
+                        if (!mainJudge(it, leftRecord.get(), rightRecord.get()))
+                        {
+                            middle = false;
+                            break;
+                        }
                     }
                 }
+
                 if (middle)
                 {
                     result = true;
@@ -86,10 +91,10 @@ public:
             }
             right_->beginTuple();
         }
-        isend=true;
+        isend = true;
         return;
     }
-    bool mainJudge(Condition &cond, RmRecord *leftRecord,RmRecord *rightRecord)
+    bool mainJudge(Condition &cond, RmRecord *leftRecord, RmRecord *rightRecord)
     {
         auto leftCol = cond.lhs_col;
         auto leftColMeta = get_col(cols_, leftCol);
@@ -163,8 +168,8 @@ public:
         auto leftRecord = left_->Next();
         auto rightRecord = right_->Next();
         auto curRecord = std::make_unique<RmRecord>(len_);
-        memcpy(curRecord->data,leftRecord->data,leftRecord->size);
-        memcpy(curRecord->data+leftRecord->size,rightRecord->data,rightRecord->size);
+        memcpy(curRecord->data, leftRecord->data, leftRecord->size);
+        memcpy(curRecord->data + leftRecord->size, rightRecord->data, rightRecord->size);
         return curRecord;
     }
 

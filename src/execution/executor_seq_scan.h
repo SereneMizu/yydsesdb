@@ -74,10 +74,6 @@ public:
     void beginTuple() override
     {
         scan_ = std::make_unique<RmScan>(fh_);
-        if (scan_->is_end())
-        {
-            return;
-        }
         while (!scan_->is_end())
         {
             bool judge = true;
@@ -99,20 +95,20 @@ public:
             }
             scan_->next();
         }
-        std::cout << "beginTuple结束" << std::endl;
         return;
     }
 
     void nextTuple() override
     {
+        if(scan_->is_end()){
+            return;
+        }
         scan_->next();
         while (!scan_->is_end())
         {
             bool judge = true;
             rid_ = scan_->rid();
             auto RecordPtr = fh_->get_record(rid_, context_);
-            if (!fed_conds_.size())
-                break;
             for (auto &it : fed_conds_)
             {
                 if (!mainJudge(it, RecordPtr.get()))
@@ -137,7 +133,7 @@ public:
     Rid &rid() override { return rid_; }
     bool judgeOperator(int change, Condition cond)
     {
-        bool result = false;
+        bool result;
         switch (cond.op)
         {
         case OP_NE:
@@ -191,6 +187,7 @@ public:
         }
         return result;
     }
+    size_t tupleLen() const { return len_; };
     bool is_end() const override { return scan_->is_end(); };
     const std::vector<ColMeta> &cols() const
     {
