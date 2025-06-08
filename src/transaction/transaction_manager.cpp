@@ -56,8 +56,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // 如果需要支持MVCC请在上述过程中添加代码
     auto write_set = txn->get_write_set();
     while (!(write_set->empty())) {
-        // TODO: 提交写操作
-        // XXX: 这部分需要吗？
+        // XXX: 这部分需要吗？不需要
         // WriteRecord* write_record = write_set->front();
         // Context* context = new Context(lock_manager_, log_manager, txn);
         // RmFileHandle* fh_ = sm_manager_->fhs_.at(write_record->GetTableName()).get();
