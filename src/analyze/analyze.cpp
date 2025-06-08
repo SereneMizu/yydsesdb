@@ -57,14 +57,29 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
             }
         }
         // 处理where条件
-        std::cout<<"开始 get_clause"<<std::endl;
         get_clause(x->conds, query->conds);
-        std::cout<<"开始 check_clause"<<std::endl;
         check_clause(query->tables, query->conds);
     }
     else if (auto x = std::dynamic_pointer_cast<ast::UpdateStmt>(parse))
     {
         /** TODO: */
+        std::string tabName = x->tab_name;
+        auto tableMata = sm_manager_->db_.get_table(tabName);
+        for (auto &clause : x->set_clauses)
+        {
+            SetClause clauseIt{
+                .lhs = {.tab_name = "", .col_name = clause->col_name},
+                .rhs = convert_sv_value(clause->val)};
+            auto lhsColomn = tableMata.get_col(clauseIt.lhs.col_name);
+            if (lhsColomn->type != clauseIt.rhs.type) {
+                throw IncompatibleTypeError(coltype2str(lhsColomn->type), coltype2str(clauseIt.rhs.type));
+            }
+            clauseIt.rhs.init_raw(lhsColomn->len);
+             query->set_clauses.push_back(std::move(clauseIt));
+        }
+        
+        get_clause(x->conds, query->conds);
+        check_clause({x->tab_name}, query->conds);
     }
     else if (auto x = std::dynamic_pointer_cast<ast::DeleteStmt>(parse))
     {

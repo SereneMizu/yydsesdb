@@ -49,6 +49,7 @@ class UpdateExecutor : public AbstractExecutor {
                 memcpy(newItem.get() + colomnMetaData->offset,setItem.rhs.raw->data,colomnMetaData->len);
             }
             fh_->update_record(it, newItem.get(), context_);
+            //可能还要加上表达式的情况
         }
         return nullptr;
     }
