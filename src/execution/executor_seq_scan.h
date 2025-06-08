@@ -68,19 +68,20 @@ public:
             rightValue = aim->data + rightColMeta->offset;
         }
         int change = ix_compare(leftValue, rightValue, type, length);
-        std::cout << "mainJudge结束" << std::endl;
         return judgeOperator(change, cond);
     }
     void beginTuple() override
     {
         scan_ = std::make_unique<RmScan>(fh_);
+        if (scan_->is_end())
+        {
+            return;
+        }
         while (!scan_->is_end())
         {
             bool judge = true;
             rid_ = scan_->rid();
             auto RecordPtr = fh_->get_record(rid_, context_);
-            if (!fed_conds_.size())
-                break;
             for (auto &it : fed_conds_)
             {
                 if (!mainJudge(it, RecordPtr.get()))
@@ -100,7 +101,8 @@ public:
 
     void nextTuple() override
     {
-        if(scan_->is_end()){
+        if (scan_->is_end())
+        {
             return;
         }
         scan_->next();
@@ -123,17 +125,16 @@ public:
             }
             scan_->next();
         }
-        std::cout << "nextTuple结束" << std::endl;
     }
     std::unique_ptr<RmRecord> Next() override
     {
         return fh_->get_record(rid_, context_);
     }
-
+    size_t tupleLen() const { return len_; };
     Rid &rid() override { return rid_; }
     bool judgeOperator(int change, Condition cond)
     {
-        bool result;
+        bool result = false;
         switch (cond.op)
         {
         case OP_NE:
@@ -187,7 +188,6 @@ public:
         }
         return result;
     }
-    size_t tupleLen() const { return len_; };
     bool is_end() const override { return scan_->is_end(); };
     const std::vector<ColMeta> &cols() const
     {

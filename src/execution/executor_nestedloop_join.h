@@ -49,7 +49,7 @@ public:
     {
         left_->beginTuple();
         right_->beginTuple();
-        isend = left_->is_end() || right_->is_end();
+        isend = false;
     }
 
     void nextTuple() override
@@ -97,9 +97,9 @@ public:
     bool mainJudge(Condition &cond, RmRecord *leftRecord, RmRecord *rightRecord)
     {
         auto leftCol = cond.lhs_col;
-        auto leftColMeta = get_col(cols_, leftCol);
+        auto leftColMeta = get_col(left_->cols(), leftCol);
         auto rightCol = cond.rhs_col;
-        auto rightColMeta = get_col(cols_, rightCol);
+        auto rightColMeta = get_col(right_->cols(), rightCol);
         int length = leftColMeta->len;
         char *leftValue = leftRecord->data + leftColMeta->offset;
         char *rightValue = rightRecord->data + rightColMeta->offset;
