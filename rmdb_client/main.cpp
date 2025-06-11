@@ -1,3 +1,4 @@
+#include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <readline/history.h>
@@ -16,8 +17,11 @@
 
 #define MAX_MEM_BUFFER_SIZE 8192
 #define PORT_DEFAULT 8765
+#define HISTORY_FILE "./history"
 
-bool is_exit_command(std::string &cmd) { return cmd == "exit" || cmd == "exit;" || cmd == "bye" || cmd == "bye;"; }
+bool is_exit_command(std::string &cmd) {
+    return cmd == "exit" || cmd == "exit;" || cmd == "bye" || cmd == "bye;";
+}
 
 int init_unix_sock(const char *unix_sock_path) {
     int sockfd = socket(PF_UNIX, SOCK_STREAM, 0);
@@ -68,6 +72,24 @@ int init_tcp_sock(const char *server_host, int server_port) {
     return sockfd;
 }
 
+void load_history() {
+    int fd = open(HISTORY_FILE, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (fd < 0) {
+        fprintf(stderr, "Warning: could not create history file: %s\n", strerror(errno));
+    } else {
+        close(fd);
+    }
+    if (read_history(HISTORY_FILE) != 0) {
+        fprintf(stderr, "Warning: could not load history file: %s\n", strerror(errno));
+    }
+}
+
+void save_history() {
+    if (write_history(HISTORY_FILE) != 0) {
+        fprintf(stderr, "Warning: could not save history file: %s\n", strerror(errno));
+    }
+}
+
 int main(int argc, char *argv[]) {
     int ret = 0;  // set_terminal_noncanonical();
                   //    if (ret < 0) {
@@ -112,7 +134,8 @@ int main(int argc, char *argv[]) {
     }
 
     char recv_buf[MAX_MEM_BUFFER_SIZE];
-
+    stifle_history(1000);
+    load_history();
     while (1) {
         char *line_read = readline("Rucbase> ");
         if (line_read == nullptr) {
@@ -131,7 +154,8 @@ int main(int argc, char *argv[]) {
 
             if ((send_bytes = write(sockfd, command.c_str(), command.length() + 1)) == -1) {
                 // fprintf(stderr, "send error: %d:%s \n", errno, strerror(errno));
-                std::cerr << "send error: " << errno << ":" << strerror(errno) << " \n" << std::endl;
+                std::cerr << "send error: " << errno << ":" << strerror(errno) << " \n"
+                          << std::endl;
                 exit(1);
             }
             int len = recv(sockfd, recv_buf, MAX_MEM_BUFFER_SIZE, 0);
@@ -153,6 +177,7 @@ int main(int argc, char *argv[]) {
             }
         }
     }
+    save_history();
     close(sockfd);
     printf("Bye.\n");
     return 0;
