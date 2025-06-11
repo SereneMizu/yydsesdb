@@ -37,6 +37,13 @@ class DeleteExecutor : public AbstractExecutor {
     }
 
     std::unique_ptr<RmRecord> Next() override {
+        for(auto it:rids_){
+            auto ridRecord=fh_->get_record(it,context_);
+            RmRecord delete_record(ridRecord->size);
+            memcpy(delete_record.data, ridRecord->data, ridRecord->size);
+            //留了加索引相关的位置
+            fh_->delete_record(it, context_);
+        }
         return nullptr;
     }
 
