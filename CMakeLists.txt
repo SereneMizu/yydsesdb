@@ -6,8 +6,12 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 set(CMAKE_CXX_STANDARD 17)
+<<<<<<< CMakeLists.txt
 # set(CMAKE_CXX_FLAGS "-Wall -O0 -g -ggdb3")
 set(CMAKE_CXX_FLAGS "-Wall -O0 -g -ggdb3 -Wno-sign-compare -Wno-format -Wno-class-memaccess -Wno-return-type -Wno-free-nonheap-object -Wno-unused-variable")
+=======
+set(CMAKE_CXX_FLAGS "-w -O0 -g -ggdb3")
+>>>>>>> CMakeLists.txt
 # set(CMAKE_CXX_FLAGS "-Wall -O3")
 
 set(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -O0 -g")
