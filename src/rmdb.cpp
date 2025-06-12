@@ -48,8 +48,10 @@ pthread_mutex_t *buffer_mutex;
 pthread_mutex_t *sockfd_mutex;
 
 static jmp_buf jmpbuf;
+//main:信号处理函数
 void sigint_handler(int signo)
 {
+    //main:应该退出，刷盘然后跳出主循环
     should_exit = true;
     log_manager->flush_log_to_disk();
     std::cout << "The Server receive Crtl+C, will been closed\n";
@@ -57,6 +59,7 @@ void sigint_handler(int signo)
 }
 
 // 判断当前正在执行的是显式事务还是单条SQL语句的事务，并更新事务ID
+//main：事务的判断与开启
 void SetTransaction(txn_id_t *txn_id, Context *context)
 {
     printf("开始 get_transaction\n");
@@ -74,7 +77,7 @@ void SetTransaction(txn_id_t *txn_id, Context *context)
         context->txn_->set_txn_mode(false);
     }
 }
-
+//main：客户端的处理逻辑
 void *client_handler(void *sock_fd)
 {
     int fd = *((int *)sock_fd);
@@ -138,8 +141,10 @@ void *client_handler(void *sock_fd)
         // 用于判断是否已经调用了yy_delete_buffer来删除buf
         bool finish_analyze = false;
         pthread_mutex_lock(buffer_mutex);
+        //main：创建词法缓冲区
         YY_BUFFER_STATE buf = yy_scan_string(data_recv);
         printf("开始 yyparse()\n");
+        //开始语法分析
         if (yyparse() == 0)
         {
             if (ast::parse_tree != nullptr)
@@ -148,18 +153,22 @@ void *client_handler(void *sock_fd)
                 {
                     printf("开始 try\n");
                     // analyze and rewrite
+                    //main：构造语义树
                     std::shared_ptr<Query> query = analyze->do_analyze(ast::parse_tree);
                     yy_delete_buffer(buf);
                     finish_analyze = true;
                     pthread_mutex_unlock(buffer_mutex);
                     // 优化器
                     printf("开始 优化\n");
+                    //main：优化器生成逻辑计划
                     std::shared_ptr<Plan> plan = optimizer->plan_query(query, context);
                     printf("结束 优化\n");
                     // portal
                     printf("开始 portal\n");
+                    //main：执行
                     std::shared_ptr<PortalStmt> portalStmt = portal->start(plan, context);
                     std::cout << "开始 portal run" << std::endl;
+                    //main：获取结果
                     portal->run(portalStmt, ql_manager.get(), &txn_id, context);
                     printf("开始 portal drop\n");
                     portal->drop();

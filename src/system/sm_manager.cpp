@@ -256,6 +256,34 @@ void SmManager::drop_table(const std::string &tab_name, Context *context)
  */
 void SmManager::create_index(const std::string &tab_name, const std::vector<std::string> &col_names, Context *context)
 {
+    if (ix_manager_->exists(tab_name, col_names)) {
+        throw IndexExistsError(tab_name, col_names);
+    }
+    TabMeta& table=db_.get_table(tab_name);
+    std::vector<ColMeta> ColomnMetas;
+    IndexMeta curIndex;
+    curIndex.col_num=col_names.size();
+    curIndex.tab_name=tab_name;
+    curIndex.col_tot_len=0;
+    for(auto &colomnIt:col_names){
+        ColomnMetas.push_back(*db_.get_table(tab_name).get_col(colomnIt));
+        curIndex.col_tot_len+=db_.get_table(tab_name).get_col(colomnIt)->len;
+    }
+    curIndex.cols = ColomnMetas;
+    ix_manager_->create_index(tab_name,ColomnMetas);
+    auto indexHandler = ix_manager_->open_index(tab_name,ColomnMetas);
+    auto fileHanlder = fhs_.at(tab_name).get();
+    auto indexScan = RmScan(fileHanlder);
+    auto key = new char[curIndex.col_tot_len];
+    for(;!indexScan.is_end();indexScan.next()){
+        auto curRecord = fileHanlder->get_record(indexScan.rid(),context);
+            int indexOffset = 0;
+        for(int i = 0; i < curIndex.col_num; i++){
+            memcpy(key + indexOffset, curRecord->data + curIndex.cols[i].offset, curIndex.cols[i].len);
+            indexOffset += curIndex.cols[i].len;
+        }
+        indexHandler->insert_entry(key,indexScan.rid(),context->txn_);
+    }
 }
 
 /**
@@ -266,6 +294,14 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
  */
 void SmManager::drop_index(const std::string &tab_name, const std::vector<std::string> &col_names, Context *context)
 {
+    //不知道是否需要删缓存
+    if (!db_.is_table(tab_name)) {
+        throw TableNotFoundError(tab_name);
+    }
+    ix_manager_->close_index(ihs_.at(ix_manager_->get_index_name(tab_name,col_names)).get());
+    ix_manager_->destroy_index(tab_name,col_names);
+    db_.get_table(tab_name).indexes.erase(db_.get_table(tab_name).get_index_meta(col_names));
+    ihs_.erase(ix_manager_->get_index_name(tab_name,col_names));
 }
 
 /**
@@ -276,4 +312,9 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<std::s
  */
 void SmManager::drop_index(const std::string &tab_name, const std::vector<ColMeta> &cols, Context *context)
 {
+    std::vector<std::string> col_names;
+    for (auto colomnMeta: cols) {
+        col_names.emplace_back(colomnMeta.name);
+    }
+    drop_index(tab_name, col_names, context);
 }
