@@ -14,15 +14,16 @@ See the Mulan PSL v2 for more details. */
 #include <setjmp.h>
 #include <signal.h>
 #include <unistd.h>
+
 #include <atomic>
 
+#include "analyze/analyze.h"
 #include "errors.h"
 #include "optimizer/optimizer.h"
-#include "recovery/log_recovery.h"
 #include "optimizer/plan.h"
 #include "optimizer/planner.h"
 #include "portal.h"
-#include "analyze/analyze.h"
+#include "recovery/log_recovery.h"
 
 #define SOCK_PORT 8765
 #define MAX_CONN_LIMIT 8
@@ -48,10 +49,7 @@ pthread_mutex_t *buffer_mutex;
 pthread_mutex_t *sockfd_mutex;
 
 static jmp_buf jmpbuf;
-//main:信号处理函数
-void sigint_handler(int signo)
-{
-    //main:应该退出，刷盘然后跳出主循环
+void sigint_handler(int signo) {
     should_exit = true;
     log_manager->flush_log_to_disk();
     std::cout << "The Server receive Crtl+C, will been closed\n";
@@ -59,14 +57,11 @@ void sigint_handler(int signo)
 }
 
 // 判断当前正在执行的是显式事务还是单条SQL语句的事务，并更新事务ID
-//main：事务的判断与开启
-void SetTransaction(txn_id_t *txn_id, Context *context)
-{
+void SetTransaction(txn_id_t *txn_id, Context *context) {
     printf("开始 get_transaction\n");
     context->txn_ = txn_manager->get_transaction(*txn_id);
     if (context->txn_ == nullptr || context->txn_->get_state() == TransactionState::COMMITTED ||
-        context->txn_->get_state() == TransactionState::ABORTED)
-    {
+        context->txn_->get_state() == TransactionState::ABORTED) {
         printf("开始 txn_manager->begin\n");
 
         context->txn_ = txn_manager->begin(nullptr, context->log_mgr_);
@@ -77,9 +72,8 @@ void SetTransaction(txn_id_t *txn_id, Context *context)
         context->txn_->set_txn_mode(false);
     }
 }
-//main：客户端的处理逻辑
-void *client_handler(void *sock_fd)
-{
+
+void *client_handler(void *sock_fd) {
     int fd = *((int *)sock_fd);
     pthread_mutex_unlock(sockfd_mutex);
 
@@ -96,33 +90,28 @@ void *client_handler(void *sock_fd)
     std::string output = "establish client connection, sockfd: " + std::to_string(fd) + "\n";
     std::cout << output;
 
-    while (true)
-    {
+    while (true) {
         std::cout << "Waiting for request..." << std::endl;
         memset(data_recv, 0, BUFFER_LENGTH);
 
         i_recvBytes = read(fd, data_recv, BUFFER_LENGTH);
 
-        if (i_recvBytes == 0)
-        {
+        if (i_recvBytes == 0) {
             std::cout << "Maybe the client has closed" << std::endl;
             break;
         }
-        if (i_recvBytes == -1)
-        {
+        if (i_recvBytes == -1) {
             std::cout << "Client read error!" << std::endl;
             break;
         }
 
         printf("i_recvBytes: %d \n ", i_recvBytes);
 
-        if (strcmp(data_recv, "exit") == 0)
-        {
+        if (strcmp(data_recv, "exit") == 0) {
             std::cout << "Client exit." << std::endl;
             break;
         }
-        if (strcmp(data_recv, "crash") == 0)
-        {
+        if (strcmp(data_recv, "crash") == 0) {
             std::cout << "Server crash" << std::endl;
             exit(1);
         }
@@ -136,7 +125,7 @@ void *client_handler(void *sock_fd)
         // 开启事务，初始化系统所需的上下文信息（包括事务对象指针、锁管理器指针、日志管理器指针、存放结果的buffer、记录结果长度的变量）
         Context *context = new Context(lock_manager.get(), log_manager.get(), nullptr, data_send, &offset);
         printf("开始 SetTransaction（已被注释）\n");
-        // SetTransaction(&txn_id, context);
+        SetTransaction(&txn_id, context);
 
         // 用于判断是否已经调用了yy_delete_buffer来删除buf
         bool finish_analyze = false;
@@ -144,13 +133,9 @@ void *client_handler(void *sock_fd)
         //main：创建词法缓冲区
         YY_BUFFER_STATE buf = yy_scan_string(data_recv);
         printf("开始 yyparse()\n");
-        //开始语法分析
-        if (yyparse() == 0)
-        {
-            if (ast::parse_tree != nullptr)
-            {
-                try
-                {
+        if (yyparse() == 0) {
+            if (ast::parse_tree != nullptr) {
+                try {
                     printf("开始 try\n");
                     // analyze and rewrite
                     //main：构造语义树
@@ -172,9 +157,7 @@ void *client_handler(void *sock_fd)
                     portal->run(portalStmt, ql_manager.get(), &txn_id, context);
                     printf("开始 portal drop\n");
                     portal->drop();
-                }
-                catch (TransactionAbortException &e)
-                {
+                } catch (TransactionAbortException &e) {
                     printf("开始 TransactionAbortException\n");
                     // 事务需要回滚，需要把abort信息返回给客户端并写入output.txt文件中
                     std::string str = "abort\n";
@@ -190,9 +173,7 @@ void *client_handler(void *sock_fd)
                     outfile.open("output.txt", std::ios::out | std::ios::app);
                     outfile << str;
                     outfile.close();
-                }
-                catch (RMDBError &e)
-                {
+                } catch (RMDBError &e) {
                     printf("开始 RMDBError\n");
 
                     // 遇到异常，需要打印failure到output.txt文件中，并发异常信息返回给客户端
@@ -213,34 +194,30 @@ void *client_handler(void *sock_fd)
         }
         printf("结束 yyparse() \n");
 
-        if (finish_analyze == false)
-        {
+        if (finish_analyze == false) {
             yy_delete_buffer(buf);
             pthread_mutex_unlock(buffer_mutex);
         }
         // future TODO: 格式化 sql_handler.result, 传给客户端
         // send result with fixed format, use protobuf in the future
-        if (write(fd, data_send, offset + 1) == -1)
-        {
+        if (write(fd, data_send, offset + 1) == -1) {
             break;
         }
         // 如果是单挑语句，需要按照一个完整的事务来执行，所以执行完当前语句后，自动提交事务
         // 下面的部分写完事务后解开.
         //************************************************************************************************************************************************************ */
-        // if (context->txn_->get_txn_mode() == false)
-        // {
-        //     txn_manager->commit(context->txn_, context->log_mgr_);
-        // }
+        if (context->txn_->get_txn_mode() == false) {
+            txn_manager->commit(context->txn_, context->log_mgr_);
+        }
     }
 
     // Clear
     std::cout << "Terminating current client_connection..." << std::endl;
-    close(fd);          // close a file descriptor.
-    pthread_exit(NULL); // terminate calling thread!
+    close(fd);           // close a file descriptor.
+    pthread_exit(NULL);  // terminate calling thread!
 }
 
-void start_server()
-{
+void start_server() {
     // init mutex
     buffer_mutex = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
     sockfd_mutex = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
@@ -249,10 +226,10 @@ void start_server()
 
     int sockfd_server;
     int fd_temp;
-    struct sockaddr_in s_addr_in{};
+    struct sockaddr_in s_addr_in {};
 
     // 初始化连接
-    sockfd_server = socket(AF_INET, SOCK_STREAM, 0); // ipv4,TCP
+    sockfd_server = socket(AF_INET, SOCK_STREAM, 0);  // ipv4,TCP
     assert(sockfd_server != -1);
     int val = 1;
     setsockopt(sockfd_server, SOL_SOCKET, SO_REUSEADDR, &val, sizeof(val));
@@ -263,28 +240,24 @@ void start_server()
     s_addr_in.sin_addr.s_addr = htonl(INADDR_ANY);
     s_addr_in.sin_port = htons(SOCK_PORT);
     fd_temp = bind(sockfd_server, (struct sockaddr *)(&s_addr_in), sizeof(s_addr_in));
-    if (fd_temp == -1)
-    {
+    if (fd_temp == -1) {
         std::cout << "Bind error!" << std::endl;
         exit(1);
     }
 
     fd_temp = listen(sockfd_server, MAX_CONN_LIMIT);
-    if (fd_temp == -1)
-    {
+    if (fd_temp == -1) {
         std::cout << "Listen error!" << std::endl;
         exit(1);
     }
 
-    while (!should_exit)
-    {
+    while (!should_exit) {
         std::cout << "Waiting for new connection..." << std::endl;
         pthread_t thread_id;
-        struct sockaddr_in s_addr_client{};
+        struct sockaddr_in s_addr_client {};
         int client_length = sizeof(s_addr_client);
 
-        if (setjmp(jmpbuf))
-        {
+        if (setjmp(jmpbuf)) {
             std::cout << "Break from Server Listen Loop\n";
             break;
         }
@@ -292,25 +265,22 @@ void start_server()
         // Block here. Until server accepts a new connection.
         pthread_mutex_lock(sockfd_mutex);
         int sockfd = accept(sockfd_server, (struct sockaddr *)(&s_addr_client), (socklen_t *)(&client_length));
-        if (sockfd == -1)
-        {
+        if (sockfd == -1) {
             std::cout << "Accept error!" << std::endl;
-            continue; // ignore current socket ,continue while loop.
+            continue;  // ignore current socket ,continue while loop.
         }
 
         // 和客户端建立连接，并开启一个线程负责处理客户端请求
-        if (pthread_create(&thread_id, nullptr, &client_handler, (void *)(&sockfd)) != 0)
-        {
+        if (pthread_create(&thread_id, nullptr, &client_handler, (void *)(&sockfd)) != 0) {
             std::cout << "Create thread fail!" << std::endl;
-            break; // break while loop
+            break;  // break while loop
         }
     }
 
     // Clear
     std::cout << " Try to close all client-connection.\n";
-    int ret = shutdown(sockfd_server, SHUT_WR); // shut down the all or part of a full-duplex connection.
-    if (ret == -1)
-    {
+    int ret = shutdown(sockfd_server, SHUT_WR);  // shut down the all or part of a full-duplex connection.
+    if (ret == -1) {
         printf("%s\n", strerror(errno));
     }
     //    assert(ret != -1);
@@ -319,18 +289,15 @@ void start_server()
     std::cout << "Server shuts down." << std::endl;
 }
 
-int main(int argc, char **argv)
-{
-    if (argc != 2)
-    {
+int main(int argc, char **argv) {
+    if (argc != 2) {
         // 需要指定数据库名称
         std::cerr << "Usage: " << argv[0] << " <database>" << std::endl;
         exit(1);
     }
 
     signal(SIGINT, sigint_handler);
-    try
-    {
+    try {
         std::cout << "\n"
                      "  _____  __  __ _____  ____  \n"
                      " |  __ \\|  \\/  |  __ \\|  _ \\ \n"
@@ -344,16 +311,15 @@ int main(int argc, char **argv)
                      "\n";
         // Database name is passed by args
         std::string db_name = argv[1];
-        if (!sm_manager->is_dir(db_name))
-        {
+        if (!sm_manager->is_dir(db_name)) {
             // Database not found, create a new one
-            std::cout << "开始 create_db"<< std::endl;
+            std::cout << "开始 create_db" << std::endl;
             sm_manager->create_db(db_name);
         }
         // Open database
-        std::cout << "开始 open_db"<< std::endl;
+        std::cout << "开始 open_db" << std::endl;
         sm_manager->open_db(db_name);
-         std::cout << "开始 analyze"<< std::endl;
+        std::cout << "开始 analyze" << std::endl;
         // recovery database
         recovery->analyze();
         recovery->redo();
@@ -361,9 +327,7 @@ int main(int argc, char **argv)
 
         // 开启服务端，开始接受客户端连接
         start_server();
-    }
-    catch (RMDBError &e)
-    {
+    } catch (RMDBError &e) {
         std::cout << "end" << std::endl;
         std::cerr << e.what() << std::endl;
         exit(1);
