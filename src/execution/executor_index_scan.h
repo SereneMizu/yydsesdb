@@ -63,18 +63,152 @@ class IndexScanExecutor : public AbstractExecutor {
         }
         fed_conds_ = conds_;
     }
-
+    bool mainJudge(Condition &cond, RmRecord *aim)
+    {
+        ColType type;
+        auto leftCol = cond.lhs_col;
+        auto leftColMeta = get_col(cols_, leftCol);
+        int length = leftColMeta->len;
+        char *leftValue = aim->data + leftColMeta->offset;
+        char *rightValue;
+        if (cond.is_rhs_val)
+        {
+            type = cond.rhs_val.type;
+            rightValue = cond.rhs_val.raw->data;
+        }
+        else
+        {
+            auto rightCol = cond.rhs_col;
+            auto rightColMeta = get_col(cols_, rightCol);
+            type = rightColMeta->type;
+            rightValue = aim->data + rightColMeta->offset;
+        }
+        int change = ix_compare(leftValue, rightValue, type, length);
+        return judgeOperator(change, cond);
+    }
+    bool judgeOperator(int change, Condition cond)
+    {
+        bool result = false;
+        switch (cond.op)
+        {
+        case OP_NE:
+        {
+            if (change != 0)
+            {
+                result = true;
+            }
+            break;
+        }
+        case OP_LT:
+        {
+            if (change == -1)
+            {
+                result = true;
+            }
+            break;
+        }
+        case OP_GT:
+        {
+            if (change == 1)
+            {
+                result = true;
+            }
+            break;
+        }
+        case OP_LE:
+        {
+            if (change != 1)
+            {
+                result = true;
+            }
+            break;
+        }
+        case OP_GE:
+        {
+            if (change != -1)
+            {
+                result = true;
+            }
+            break;
+        }
+        case OP_EQ:
+        {
+            if (change == 0)
+            {
+                result = true;
+            }
+            break;
+        }
+        }
+        return result;
+    }
     void beginTuple() override {
-        
+        //测试输出内容
+        std::cout<<sm_manager_->get_ix_manager()->get_index_name(tab_name_,index_col_names_)<<std::endl;
+        auto indexHandle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_,index_col_names_)).get();
+        scan_ = std::make_unique<IxScan>(indexHandle,indexHandle->leaf_begin(),indexHandle->leaf_end(),sm_manager_->get_bpm());
+        if (scan_->is_end())
+        {
+            return;
+        }
+        while (!scan_->is_end())
+        {
+            bool judge = true;
+            rid_ = scan_->rid();
+            auto RecordPtr = fh_->get_record(rid_, context_);
+            for (auto &it : fed_conds_)
+            {
+                if (!mainJudge(it, RecordPtr.get()))
+                {
+                    judge = false;
+                    break;
+                }
+            }
+            if (judge)
+            {
+                break;
+            }
+            scan_->next();
+        }
+        return;
     }
 
     void nextTuple() override {
-        
+        if (scan_->is_end())
+        {
+            return;
+        }
+        scan_->next();
+        while (!scan_->is_end())
+        {
+            bool judge = true;
+            rid_ = scan_->rid();
+            auto RecordPtr = fh_->get_record(rid_, context_);
+            for (auto &it : fed_conds_)
+            {
+                if (!mainJudge(it, RecordPtr.get()))
+                {
+                    judge = false;
+                    break;
+                }
+            }
+            if (judge)
+            {
+                break;
+            }
+            scan_->next();
+        }
     }
 
     std::unique_ptr<RmRecord> Next() override {
-        return nullptr;
+        return fh_->get_record(rid_, context_);
     }
 
     Rid &rid() override { return rid_; }
+    bool is_end() const override { return scan_->is_end(); };
+    const std::vector<ColMeta> &cols() const
+    {
+        return cols_;
+    };
+    size_t tupleLen() const { return len_; };
 };

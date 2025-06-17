@@ -78,6 +78,12 @@ void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context)
             sm_manager_->drop_index(x->tab_name_, x->tab_col_names_, context);
             break;
         }
+        case T_ShowIndex:
+        {
+            printf("开始 T_ShowIndex\n");
+            sm_manager_->show_index(x->tab_name_, context);
+            break;
+        }
         default:
             throw InternalError("Unexpected field type");
             break;
@@ -165,13 +171,13 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
 void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, std::vector<TabCol> sel_cols,
                             Context *context)
 {
+    std::cout<<"开始select_form"<<std::endl;
     std::vector<std::string> captions;
     captions.reserve(sel_cols.size());
     for (auto &sel_col : sel_cols)
     {
         captions.push_back(sel_col.col_name);
     }
-
     // Print header into buffer
     RecordPrinter rec_printer(sel_cols.size());
     rec_printer.print_separator(context);

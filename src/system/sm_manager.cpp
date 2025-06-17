@@ -95,7 +95,6 @@ void SmManager::drop_db(const std::string &db_name)
  */
 void SmManager::open_db(const std::string &db_name)
 {
-    // 暂时还没索引
     if (!is_dir(db_name))
     {
         throw DatabaseNotFoundError(db_name);
@@ -111,6 +110,11 @@ void SmManager::open_db(const std::string &db_name)
     {
         const std::string &tab_name = tableTab.first;
         fhs_.emplace(tab_name, rm_manager_->open_file(tab_name));
+        for (auto &index : tableTab.second.indexes)
+        {
+            std::cout<<ix_manager_->get_index_name(index.tab_name, index.cols)<<std::endl;
+            ihs_.emplace(ix_manager_->get_index_name(index.tab_name, index.cols), ix_manager_->open_index(index.tab_name, index.cols));
+        }
     }
 }
 
@@ -129,15 +133,22 @@ void SmManager::flush_meta()
  */
 void SmManager::close_db()
 {
-    flush_meta();
     for (auto &start : fhs_)
     {
         rm_manager_->close_file(start.second.get());
     }
+     for (auto &start : ihs_)
+     {
+         ix_manager_->close_index(start.second.get());
+     }
+    flush_meta();
     db_.tabs_.clear();
     db_.name_.clear();
     ihs_.clear();
     fhs_.clear();
+    if (chdir("..") < 0) {
+    throw UnixError();
+  }
 }
 
 /**
@@ -243,7 +254,10 @@ void SmManager::drop_table(const std::string &tab_name, Context *context)
         fhs_.erase(fh_one);
     }
     rm_manager_->destroy_file(tab_name);
-    // 这里应该还有个和索引相关的暂时还没写
+    for (auto index : db_.get_table(tab_name).indexes)
+    {
+        drop_index(tab_name, index.cols, context);
+    }
     db_.tabs_.erase(tab_name);
     flush_meta();
 }
@@ -256,36 +270,43 @@ void SmManager::drop_table(const std::string &tab_name, Context *context)
  */
 void SmManager::create_index(const std::string &tab_name, const std::vector<std::string> &col_names, Context *context)
 {
-    if (ix_manager_->exists(tab_name, col_names)) {
+    if (ix_manager_->exists(tab_name, col_names))
+    {
         throw IndexExistsError(tab_name, col_names);
     }
-    TabMeta& table=db_.get_table(tab_name);
+    //不加锁会报错，加锁试试
+    // context->lock_mgr_->lock_shared_on_table(context->txn_,fhs_[tab_name]->GetFd());
+    TabMeta &table = db_.get_table(tab_name);
     std::vector<ColMeta> ColomnMetas;
     IndexMeta curIndex;
-    curIndex.col_num=col_names.size();
-    curIndex.tab_name=tab_name;
-    curIndex.col_tot_len=0;
-    for(auto &colomnIt:col_names){
+    curIndex.col_num = col_names.size();
+    curIndex.tab_name = tab_name;
+    curIndex.col_tot_len = 0;
+    for (auto &colomnIt : col_names)
+    {
         ColomnMetas.push_back(*db_.get_table(tab_name).get_col(colomnIt));
-        curIndex.col_tot_len+=db_.get_table(tab_name).get_col(colomnIt)->len;
+        curIndex.col_tot_len += db_.get_table(tab_name).get_col(colomnIt)->len;
     }
     curIndex.cols = ColomnMetas;
-    ix_manager_->create_index(tab_name,ColomnMetas);
-    auto indexHandler = ix_manager_->open_index(tab_name,ColomnMetas);
+    db_.get_table(tab_name).indexes.push_back(curIndex);
+    ix_manager_->create_index(tab_name, ColomnMetas);
+    auto indexHandler = ix_manager_->open_index(tab_name, ColomnMetas);
     auto fileHanlder = fhs_.at(tab_name).get();
     auto indexScan = RmScan(fileHanlder);
-    auto key = new char[curIndex.col_tot_len];
-    for(;!indexScan.is_end();indexScan.next()){
-        auto curRecord = fileHanlder->get_record(indexScan.rid(),context);
-            int indexOffset = 0;
-        for(int i = 0; i < curIndex.col_num; i++){
-            memcpy(key + indexOffset, curRecord->data + curIndex.cols[i].offset, curIndex.cols[i].len);
+    std::unique_ptr<char[]> key(new char[curIndex.col_tot_len]);
+    for (; !indexScan.is_end(); indexScan.next())
+    {
+        auto curRecord = fileHanlder->get_record(indexScan.rid(), context);
+        int indexOffset = 0;
+        for (int i = 0; i < curIndex.col_num; i++)
+        {
+            memcpy(key.get() + indexOffset, curRecord->data + curIndex.cols[i].offset, curIndex.cols[i].len);
             indexOffset += curIndex.cols[i].len;
         }
-        indexHandler->insert_entry(key,indexScan.rid(),context->txn_);
+        indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
     }
+    ihs_.emplace(ix_manager_->get_index_name(tab_name, ColomnMetas), std::move(indexHandler));
 }
-
 /**
  * @description: 删除索引
  * @param {string&} tab_name 表名称
@@ -294,14 +315,20 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
  */
 void SmManager::drop_index(const std::string &tab_name, const std::vector<std::string> &col_names, Context *context)
 {
-    //不知道是否需要删缓存
-    if (!db_.is_table(tab_name)) {
+    if (!db_.is_table(tab_name))
+    {
         throw TableNotFoundError(tab_name);
     }
-    ix_manager_->close_index(ihs_.at(ix_manager_->get_index_name(tab_name,col_names)).get());
-    ix_manager_->destroy_index(tab_name,col_names);
+    std::cout << "开始close_index" << std::endl;
+    auto indexName = ix_manager_->get_index_name(tab_name, col_names);
+    auto indexId = ihs_.at(indexName).get();
+    std::cout << "开始拿at" << std::endl;
+    ix_manager_->close_index(indexId);
+    std::cout << "开始destroy_index" << std::endl;
+    ix_manager_->destroy_index(tab_name, col_names);
+    std::cout << "开始erase" << std::endl;
     db_.get_table(tab_name).indexes.erase(db_.get_table(tab_name).get_index_meta(col_names));
-    ihs_.erase(ix_manager_->get_index_name(tab_name,col_names));
+    ihs_.erase(ix_manager_->get_index_name(tab_name, col_names));
 }
 
 /**
@@ -313,8 +340,33 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<std::s
 void SmManager::drop_index(const std::string &tab_name, const std::vector<ColMeta> &cols, Context *context)
 {
     std::vector<std::string> col_names;
-    for (auto colomnMeta: cols) {
+    for (auto colomnMeta : cols)
+    {
         col_names.emplace_back(colomnMeta.name);
     }
     drop_index(tab_name, col_names, context);
+}
+void SmManager::show_index(const std::string &tab_name, Context *context)
+{
+    std::fstream outfile;
+    outfile.open("output.txt", std::ios::out | std::ios::app);
+    outfile << "| Tables |\n";
+    RecordPrinter printer(3);
+    for (auto &entry : db_.get_table(tab_name).indexes)
+    {
+        printer.print_separator(context);
+        auto middle = "| " + tab_name + " | unique | (";
+        std::string cmd = "(";
+        for (auto i = 0; i < entry.cols.size() - 1; i++)
+        {
+            middle += entry.cols[i].name + ",";
+            cmd += entry.cols[i].name + ",";
+        }
+        middle += entry.cols[entry.cols.size() - 1].name + ") |\n";
+        cmd += entry.cols[entry.cols.size() - 1].name + ")";
+        printer.print_record({tab_name, "unique", cmd}, context);
+        outfile << middle;
+    }
+    printer.print_separator(context);
+    outfile.close();
 }

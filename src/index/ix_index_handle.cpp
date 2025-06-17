@@ -124,11 +124,11 @@ void IxNodeHandle::insert_pairs(int pos, const char *key, const Rid *rid, int n)
     }
     int lastNumber = page_hdr->num_key - pos;
     int len = file_hdr->col_tot_len_;
-    auto curKey=get_key(pos+n);
-    auto curRid=get_rid(pos+n);
-    memmove(get_key(pos),curKey,lastNumber*len);
+    auto curKey=get_key(pos);
+    auto curRid=get_rid(pos);
+    memmove(get_key(pos+n),curKey,lastNumber*len);
     memcpy(curKey,key,len*n);
-    memmove(get_rid(pos),curRid,lastNumber*sizeof(Rid));
+    memmove(get_rid(pos+n),curRid,lastNumber*sizeof(Rid));
     memcpy(curRid,rid,sizeof(Rid)*n);
     page_hdr->num_key+=n;
 }
@@ -365,13 +365,20 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
     // 2. 在该叶子节点中插入键值对
     // 3. 如果结点已满，分裂结点，并把新结点的相关信息插入父节点
     // 提示：记得unpin page；若当前叶子节点是最右叶子节点，则需要更新file_hdr_.last_leaf；记得处理并发的上锁
-    auto leaf = find_leaf_page(key,Operation::INSERT,transaction);
-    auto leafNode = leaf.first;
+    
+    auto leafNode = find_leaf_page(key,Operation::INSERT,transaction).first;
     bool judge = leafNode->get_size()!=leafNode->insert(key,value);
+    bool isFulled = leafNode->get_size() == leafNode->get_max_size();
     if(judge){
-        
+        if(isFulled){
+            auto rightNode = split(leafNode);
+            insert_into_parent(leafNode,rightNode->get_key(0),rightNode,transaction);
+            if(file_hdr_->last_leaf_ == leafNode->get_page_no())file_hdr_->last_leaf_ = rightNode->get_page_no();
+            buffer_pool_manager_->unpin_page(rightNode->get_page_id(),true);
+        }
     }
-    return -1;
+    buffer_pool_manager_->unpin_page(leafNode->get_page_id(),true);
+    return judge;
 }
 
 /**
@@ -386,8 +393,13 @@ bool IxIndexHandle::delete_entry(const char *key, Transaction *transaction)
     // 2. 在该叶子结点中删除键值对
     // 3. 如果删除成功需要调用CoalesceOrRedistribute来进行合并或重分配操作，并根据函数返回结果判断是否有结点需要删除
     // 4. 如果需要并发，并且需要删除叶子结点，则需要在事务的delete_page_set中添加删除结点的对应页面；记得处理并发的上锁
-
-    return false;
+    auto leafNode = find_leaf_page(key,Operation::DELETE,transaction).first;
+    bool isDeleteed = leafNode->get_size() == leafNode->remove(key);
+    //这一部分并发的判断后期可能要改。同时事务的传递也有一部分的问题
+    if(isDeleteed) coalesce_or_redistribute(leafNode,transaction);
+    //关于脏页的判断可能存在问题
+    buffer_pool_manager_->unpin_page(leafNode->get_page_id(),true);
+    return isDeleteed;
 }
 
 /**
@@ -412,8 +424,26 @@ bool IxIndexHandle::coalesce_or_redistribute(IxNodeHandle *node, Transaction *tr
     // 4. 如果node结点和兄弟结点的键值对数量之和，能够支撑两个B+树结点（即node.size+neighbor.size >=
     // NodeMinSize*2)，则只需要重新分配键值对（调用Redistribute函数）
     // 5. 如果不满足上述条件，则需要合并两个结点，将右边的结点合并到左边的结点（调用Coalesce函数）
-
-    return false;
+    if(node->is_root_page()) return adjust_root(node);
+    if(node->get_size()>=node->get_min_size()){
+        maintain_parent(node);
+        return false;
+    }
+    auto parentNode = fetch_node(node->get_parent_page_no());
+    auto nodeIdx = parentNode->find_child(node);
+    auto nextNode = nodeIdx ? fetch_node(parentNode->value_at(nodeIdx-1)):fetch_node(parentNode->value_at(nodeIdx+1));
+    if((node->get_size()+nextNode->get_size()) >= 2*(node->get_min_size())){
+        redistribute(nextNode,node,parentNode,nodeIdx);
+        buffer_pool_manager_->unpin_page(parentNode->get_page_id(),true);
+        buffer_pool_manager_->unpin_page(nextNode->get_page_id(),true);
+        return false;
+    }
+    else{
+        coalesce(&nextNode,&node,&parentNode,nodeIdx,transaction,root_is_latched);
+        buffer_pool_manager_->unpin_page(parentNode->get_page_id(),true);
+        buffer_pool_manager_->unpin_page(nextNode->get_page_id(),true);
+    }
+    return true;
 }
 
 /**
@@ -428,7 +458,19 @@ bool IxIndexHandle::adjust_root(IxNodeHandle *old_root_node)
     // 1. 如果old_root_node是内部结点，并且大小为1，则直接把它的孩子更新成新的根结点
     // 2. 如果old_root_node是叶结点，且大小为0，则直接更新root page
     // 3. 除了上述两种情况，不需要进行操作
-
+    if(!old_root_node->is_leaf_page() && old_root_node->get_size() == 1){
+        auto immediateNode = fetch_node(old_root_node->value_at(0));
+        immediateNode->set_parent_page_no(IX_NO_PAGE);
+        update_root_page_no(immediateNode->get_page_no());
+        buffer_pool_manager_->unpin_page(immediateNode->get_page_id(),true);
+        release_node_handle(*old_root_node);
+        return true;
+    }
+    else if(old_root_node->is_leaf_page() && old_root_node->get_size() == 0){
+        file_hdr_->root_page_ = IX_NO_PAGE;
+        release_node_handle(*old_root_node);
+        return true;
+    }
     return false;
 }
 
@@ -453,6 +495,20 @@ void IxIndexHandle::redistribute(IxNodeHandle *neighbor_node, IxNodeHandle *node
     // 2. 从neighbor_node中移动一个键值对到node结点中
     // 3. 更新父节点中的相关信息，并且修改移动键值对对应孩字结点的父结点信息（maintain_child函数）
     // 注意：neighbor_node的位置不同，需要移动的键值对不同，需要分类讨论
+    auto positionId = neighbor_node->get_size();
+    if(index){
+        positionId = positionId - 1; 
+        node->insert_pair(0,neighbor_node->get_key(positionId),*(neighbor_node->get_rid(positionId)));
+        neighbor_node->erase_pair(positionId);
+        maintain_child(node,0);
+        maintain_parent(node);
+    }
+    else{
+        node->insert_pair(positionId,neighbor_node->get_key(0),*(neighbor_node->get_rid(0)));
+        neighbor_node->erase_pair(0);
+        maintain_child(node,positionId);
+        maintain_parent(neighbor_node);
+    }
 }
 
 /**
@@ -477,8 +533,23 @@ bool IxIndexHandle::coalesce(IxNodeHandle **neighbor_node, IxNodeHandle **node, 
     // 2. 把node结点的键值对移动到neighbor_node中，并更新node结点孩子结点的父节点信息（调用maintain_child函数）
     // 3. 释放和删除node结点，并删除parent中node结点的信息，返回parent是否需要被删除
     // 提示：如果是叶子结点且为最右叶子结点，需要更新file_hdr_.last_leaf
-
-    return false;
+    if(index == 0){
+        std::swap(node,neighbor_node);
+        index++;
+    }
+    auto neighborNode = (*neighbor_node);
+    auto Node = (*node);
+    neighborNode->insert_pairs(neighborNode->get_size(),Node->get_key(0),Node->get_rid(0),Node->get_size());
+    if(Node->is_leaf_page() && file_hdr_->last_leaf_ == Node->get_page_no() ){
+        file_hdr_->last_leaf_ = neighborNode->get_page_no();
+    }
+    for(auto i = 0; i < Node->get_size(); i++){
+        maintain_child(neighborNode,neighborNode->get_size()+i);
+    }
+    (*parent)->erase_pair(index);
+    erase_leaf(Node);
+    release_node_handle(*Node);
+    return coalesce_or_redistribute(*parent,transaction);
 }
 
 /**
