@@ -10,6 +10,8 @@ void yyerror(YYLTYPE *locp, const char* s) {
     std::cerr << "Parser Error at line " << locp->first_line << " column " << locp->first_column << ": " << s << std::endl;
 }
 
+static std::vector<std::shared_ptr<ast::JoinExpr>> current_jointree;
+
 using namespace ast;
 %}
 
@@ -21,8 +23,8 @@ using namespace ast;
 %define parse.error verbose
 
 // keywords
-%token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC ORDER BY
-WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE
+%token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC ORDER BY 
+WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE
 // non-keywords
 %token LEQ NEQ GEQ T_EOF
 
@@ -48,7 +50,7 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN EXIT HELP TXN_BEGIN TXN_CO
 %type <sv_set_clause> setClause
 %type <sv_set_clauses> setClauses
 %type <sv_cond> condition
-%type <sv_conds> whereClause optWhereClause
+%type <sv_conds> whereClause optWhereClause opt_on_clause
 %type <sv_orderby>  order_clause opt_order_clause
 %type <sv_orderby_dir> opt_asc_desc
 %type <sv_setKnobType> set_knob_type
@@ -156,7 +158,7 @@ dml:
     }
     |   SELECT selector FROM tableList optWhereClause opt_order_clause
     {
-        $$ = std::make_shared<SelectStmt>($2, $4, $5, $6);
+        $$ = std::make_shared<SelectStmt>($2, $4, current_jointree, $5, $6);
     }
     ;
 
@@ -350,14 +352,37 @@ tableList:
         tbName
     {
         $$ = std::vector<std::string>{$1};
+        current_jointree.clear();
     }
     |   tableList ',' tbName
     {
+        $$ = std::move($1);
+        auto join = std::make_shared<JoinExpr>($$.back(), $3, std::vector<std::shared_ptr<BinaryExpr> >(), INNER_JOIN);
         $$.push_back($3);
+        current_jointree.push_back(join);
     }
-    |   tableList JOIN tbName
+    |   tableList JOIN tbName opt_on_clause
     {
+        $$ = std::move($1);
+        auto join = std::make_shared<JoinExpr>($$.back(), $3, $4, INNER_JOIN);
         $$.push_back($3);
+        current_jointree.push_back(join);
+    }
+    |   tableList SEMI JOIN tbName opt_on_clause
+    {
+        $$ = std::move($1);
+        auto join = std::make_shared<JoinExpr>($$.back(), $4, $5, SEMI_JOIN);
+        $$.push_back($4);
+        current_jointree.push_back(join);
+    }
+    ;
+
+
+opt_on_clause:
+        { /* ignore*/ }
+    |   ON whereClause
+    {
+        $$ = $2;
     }
     ;
 

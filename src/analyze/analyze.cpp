@@ -15,58 +15,63 @@ See the Mulan PSL v2 for more details. */
  * @param {shared_ptr<ast::TreeNode>} parse parser生成的结果集
  * @return {shared_ptr<Query>} Query
  */
-std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
-{
+std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse) {
     std::shared_ptr<Query> query = std::make_shared<Query>();
-    if (auto x = std::dynamic_pointer_cast<ast::SelectStmt>(parse))
-    {
+    if (auto x = std::dynamic_pointer_cast<ast::SelectStmt>(parse)) {
         // 处理表名
         query->tables = std::move(x->tabs);
+        query->jointree = std::move(x->jointree);
+
         /** TODO: 检查表是否存在 */
-        for (const auto &tabName : query->tables)
-        {
-            if (!sm_manager_->db_.is_table(tabName))
-            {
+        for (const auto &tabName : query->tables) {
+            if (!sm_manager_->db_.is_table(tabName)) {
                 throw TableNotFoundError(tabName);
             }
         }
         // 处理target list，再target list中添加上表名，例如 a.id
-        for (auto &sv_sel_col : x->cols)
-        {
+        for (auto &sv_sel_col : x->cols) {
             TabCol sel_col = {.tab_name = sv_sel_col->tab_name, .col_name = sv_sel_col->col_name};
             query->cols.push_back(sel_col);
         }
 
         std::vector<ColMeta> all_cols;
         get_all_cols(query->tables, all_cols);
-        if (query->cols.empty())
-        {
+        if (query->cols.empty()) {
             // select all columns
-            for (auto &col : all_cols)
-            {
+            for (auto &col : all_cols) {
                 TabCol sel_col = {.tab_name = col.tab_name, .col_name = col.name};
                 query->cols.push_back(sel_col);
             }
-        }
-        else
-        {
-            // infer table name from column name
-            for (auto &sel_col : query->cols)
-            {
-                sel_col = check_column(all_cols, sel_col); // 列元数据校验
+        } else {
+            // 从列名推断表名
+            if (query->jointree.at(0).get()->type == SEMI_JOIN) {
+                for (auto &sel_col : query->cols) {
+                    if (sel_col.tab_name.empty()) {
+                        //表名为空
+                        sel_col.tab_name = query->jointree.at(0)->left;
+                    }
+                }
+            } else {
+                //不是半连接
+                for (auto &sel_col : query->cols) {
+                    sel_col = check_column(all_cols, sel_col);
+                }
             }
+        }
+        // 处理连接条件，把BinaryExpr（conds）转为Condition（conds2）
+        for (auto join : x->jointree) {
+            std::vector<Condition> conds;
+            get_clause(join->conds, conds);
+            check_clause(query->tables, conds);
         }
         // 处理where条件
         get_clause(x->conds, query->conds);
         check_clause(query->tables, query->conds);
-    }
-    else if (auto x = std::dynamic_pointer_cast<ast::UpdateStmt>(parse))
-    {
+    } else if (auto x = std::dynamic_pointer_cast<ast::UpdateStmt>(parse)) {
         /** TODO: */
         std::string tabName = x->tab_name;
         auto tableMata = sm_manager_->db_.get_table(tabName);
-        for (auto &clause : x->set_clauses)
-        {
+        for (auto &clause : x->set_clauses) {
             SetClause clauseIt{
                 .lhs = {.tab_name = "", .col_name = clause->col_name},
                 .rhs = convert_sv_value(clause->val)};
@@ -75,102 +80,79 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
                 throw IncompatibleTypeError(coltype2str(lhsColomn->type), coltype2str(clauseIt.rhs.type));
             }
             clauseIt.rhs.init_raw(lhsColomn->len);
-             query->set_clauses.push_back(std::move(clauseIt));
+            query->set_clauses.push_back(std::move(clauseIt));
         }
-        
+
         get_clause(x->conds, query->conds);
         check_clause({x->tab_name}, query->conds);
-    }
-    else if (auto x = std::dynamic_pointer_cast<ast::DeleteStmt>(parse))
-    {
+    } else if (auto x = std::dynamic_pointer_cast<ast::DeleteStmt>(parse)) {
         // 处理where条件
         get_clause(x->conds, query->conds);
         check_clause({x->tab_name}, query->conds);
-    }
-    else if (auto x = std::dynamic_pointer_cast<ast::InsertStmt>(parse))
-    {
+    } else if (auto x = std::dynamic_pointer_cast<ast::InsertStmt>(parse)) {
         // 处理insert 的values值
-        for (auto &sv_val : x->vals)
-        {
+        for (auto &sv_val : x->vals) {
             query->values.push_back(convert_sv_value(sv_val));
         }
-    }
-    else
-    {
+    } else {
         // do nothing
     }
     query->parse = std::move(parse);
     return query;
 }
 
-TabCol Analyze::check_column(const std::vector<ColMeta> &all_cols, TabCol target)
-{
-    if (target.tab_name.empty())
-    {
+TabCol Analyze::check_column(const std::vector<ColMeta> &all_cols, TabCol target) {
+    if (target.tab_name.empty()) {
+        // 没写表名，自动推断
         // Table name not specified, infer table name from column name
         std::string tab_name;
-        for (auto &col : all_cols)
-        {
-            if (col.name == target.col_name)
-            {
-                if (!tab_name.empty())
-                {
+        for (auto &col : all_cols) {
+            if (col.name == target.col_name) {
+                if (!tab_name.empty()) {
                     throw AmbiguousColumnError(target.col_name);
                 }
                 tab_name = col.tab_name;
+                break;
             }
         }
-        if (tab_name.empty())
-        {
+        if (tab_name.empty()) {
             throw ColumnNotFoundError(target.col_name);
         }
         target.tab_name = tab_name;
-    }
-    else
-    {
+    } else {
         /** TODO: Make sure target column exists */
         bool judge = false;
-        for (const auto &col : all_cols)
-        {
-            if (col.tab_name == target.tab_name && col.name == target.col_name)
-            {
+        for (const auto &col : all_cols) {
+            if (col.tab_name == target.tab_name && col.name == target.col_name) {
                 judge = true;
                 break;
             }
         }
-        if (!judge)
-        {
+        if (!judge) {
             throw ColumnNotFoundError(target.tab_name + "." + target.col_name);
         }
     }
     return target;
 }
 
-void Analyze::get_all_cols(const std::vector<std::string> &tab_names, std::vector<ColMeta> &all_cols)
-{
-    for (auto &sel_tab_name : tab_names)
-    {
+void Analyze::get_all_cols(const std::vector<std::string> &tab_names, std::vector<ColMeta> &all_cols) {
+    for (auto &sel_tab_name : tab_names) {
         // 这里db_不能写成get_db(), 注意要传指针
         const auto &sel_tab_cols = sm_manager_->db_.get_table(sel_tab_name).cols;
         all_cols.insert(all_cols.end(), sel_tab_cols.begin(), sel_tab_cols.end());
     }
 }
 
-void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv_conds, std::vector<Condition> &conds)
-{
+void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv_conds, std::vector<Condition> &conds) {
     conds.clear();
-    for (auto &expr : sv_conds)
-    {
+    for (auto &expr : sv_conds) {
         Condition cond;
         cond.lhs_col = {.tab_name = expr->lhs->tab_name, .col_name = expr->lhs->col_name};
         cond.op = convert_sv_comp_op(expr->op);
-        if (auto rhs_val = std::dynamic_pointer_cast<ast::Value>(expr->rhs))
-        {
+        if (auto rhs_val = std::dynamic_pointer_cast<ast::Value>(expr->rhs)) {
             cond.is_rhs_val = true;
             cond.rhs_val = convert_sv_value(rhs_val);
-        }
-        else if (auto rhs_col = std::dynamic_pointer_cast<ast::Col>(expr->rhs))
-        {
+        } else if (auto rhs_col = std::dynamic_pointer_cast<ast::Col>(expr->rhs)) {
             cond.is_rhs_val = false;
             cond.rhs_col = {.tab_name = rhs_col->tab_name, .col_name = rhs_col->col_name};
         }
@@ -178,66 +160,50 @@ void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv
     }
 }
 
-void Analyze::check_clause(const std::vector<std::string> &tab_names, std::vector<Condition> &conds)
-{
+void Analyze::check_clause(const std::vector<std::string> &tab_names, std::vector<Condition> &conds) {
     // auto all_cols = get_all_cols(tab_names);
     std::vector<ColMeta> all_cols;
     get_all_cols(tab_names, all_cols);
     // Get raw values in where clause
-    for (auto &cond : conds)
-    {
+    for (auto &cond : conds) {
         // Infer table name from column name
         cond.lhs_col = check_column(all_cols, cond.lhs_col);
-        if (!cond.is_rhs_val)
-        {
+        if (!cond.is_rhs_val) {
             cond.rhs_col = check_column(all_cols, cond.rhs_col);
         }
         TabMeta &lhs_tab = sm_manager_->db_.get_table(cond.lhs_col.tab_name);
         auto lhs_col = lhs_tab.get_col(cond.lhs_col.col_name);
         ColType lhs_type = lhs_col->type;
         ColType rhs_type;
-        if (cond.is_rhs_val)
-        {
+        if (cond.is_rhs_val) {
             cond.rhs_val.init_raw(lhs_col->len);
             rhs_type = cond.rhs_val.type;
-        }
-        else
-        {
+        } else {
             TabMeta &rhs_tab = sm_manager_->db_.get_table(cond.rhs_col.tab_name);
             auto rhs_col = rhs_tab.get_col(cond.rhs_col.col_name);
             rhs_type = rhs_col->type;
         }
-        if (lhs_type != rhs_type)
-        {
+        if (lhs_type != rhs_type) {
             throw IncompatibleTypeError(coltype2str(lhs_type), coltype2str(rhs_type));
         }
     }
 }
 
-Value Analyze::convert_sv_value(const std::shared_ptr<ast::Value> &sv_val)
-{
+Value Analyze::convert_sv_value(const std::shared_ptr<ast::Value> &sv_val) {
     Value val;
-    if (auto int_lit = std::dynamic_pointer_cast<ast::IntLit>(sv_val))
-    {
+    if (auto int_lit = std::dynamic_pointer_cast<ast::IntLit>(sv_val)) {
         val.set_int(int_lit->val);
-    }
-    else if (auto float_lit = std::dynamic_pointer_cast<ast::FloatLit>(sv_val))
-    {
+    } else if (auto float_lit = std::dynamic_pointer_cast<ast::FloatLit>(sv_val)) {
         val.set_float(float_lit->val);
-    }
-    else if (auto str_lit = std::dynamic_pointer_cast<ast::StringLit>(sv_val))
-    {
+    } else if (auto str_lit = std::dynamic_pointer_cast<ast::StringLit>(sv_val)) {
         val.set_str(str_lit->val);
-    }
-    else
-    {
+    } else {
         throw InternalError("Unexpected sv value type");
     }
     return val;
 }
 
-CompOp Analyze::convert_sv_comp_op(ast::SvCompOp op)
-{
+CompOp Analyze::convert_sv_comp_op(ast::SvCompOp op) {
     std::map<ast::SvCompOp, CompOp> m = {
         {ast::SV_OP_EQ, OP_EQ},
         {ast::SV_OP_NE, OP_NE},
