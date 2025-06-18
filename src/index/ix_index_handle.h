@@ -228,12 +228,10 @@ class IxIndexHandle {
     DiskManager *disk_manager_;
     BufferPoolManager *buffer_pool_manager_;
     int fd_;                 // 存储B+树的文件
-       // 存了root_page，但其初始化为2（第0页存FILE_HDR_PAGE，第1页存LEAF_HEADER_PAGE）
+    IxFileHdr *file_hdr_;    // 存了root_page，但其初始化为2（第0页存FILE_HDR_PAGE，第1页存LEAF_HEADER_PAGE）
     std::mutex root_latch_;  // 根节点操作锁
 
    public:
-    //暂时放一下
-    IxFileHdr *file_hdr_; 
     IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd);
 
     // for search
@@ -269,9 +267,6 @@ class IxIndexHandle {
     Iid leaf_end() const;
 
     Iid leaf_begin() const;
-    //暂时放一下
-    IxNodeHandle *fetch_node(int page_no) const;
-
 
    private:
     // 辅助函数
@@ -284,7 +279,7 @@ class IxIndexHandle {
     }
 
     // for get/create node
-    
+    IxNodeHandle *fetch_node(int page_no) const;
 
     IxNodeHandle *create_node();
 
