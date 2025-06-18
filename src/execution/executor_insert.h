@@ -17,11 +17,11 @@ See the Mulan PSL v2 for more details. */
 
 class InsertExecutor : public AbstractExecutor {
    private:
-    TabMeta tab_;                   // 表的元数据
-    std::vector<Value> values_;     // 需要插入的数据
-    RmFileHandle *fh_;              // 表的数据文件句柄
-    std::string tab_name_;          // 表名称
-    Rid rid_;                       // 插入的位置，由于系统默认插入时不指定位置，因此当前rid_在插入后才赋值
+    TabMeta tab_;                // 表的元数据
+    std::vector<Value> values_;  // 需要插入的数据
+    RmFileHandle *fh_;           // 表的数据文件句柄
+    std::string tab_name_;       // 表名称
+    Rid rid_;                    // 插入的位置，由于系统默认插入时不指定位置，因此当前rid_在插入后才赋值
     SmManager *sm_manager_;
 
    public:
@@ -49,16 +49,31 @@ class InsertExecutor : public AbstractExecutor {
             val.init_raw(col.len);
             memcpy(rec.data + col.offset, val.raw->data, col.len);
         }
+        for (auto &indexItem : tab_.indexes) {
+            auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+            int length = indexItem.col_tot_len;
+            char key[length];
+            std::vector<Rid> r;
+            char *p = key;
+            for (int i = 0; i < indexItem.col_num; i++) {
+                const char *move = rec.data + indexItem.cols[i].offset;
+                memcpy(p, move, indexItem.cols[i].len);
+                p += indexItem.cols[i].len;
+            }
+            if (indexHandler->get_value(key, &r, context_->txn_)) {
+                throw RMDBError("index is exist");
+            }
+        }
         // Insert into record file
         rid_ = fh_->insert_record(rec.data, context_);
-        
+
         // Insert into index
-        for(size_t i = 0; i < tab_.indexes.size(); ++i) {
-            auto& index = tab_.indexes[i];
+        for (size_t i = 0; i < tab_.indexes.size(); ++i) {
+            auto &index = tab_.indexes[i];
             auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
-            char* key = new char[index.col_tot_len];
+            char *key = new char[index.col_tot_len];
             int offset = 0;
-            for(size_t i = 0; i < index.col_num; ++i) {
+            for (size_t i = 0; i < index.col_num; ++i) {
                 memcpy(key + offset, rec.data + index.cols[i].offset, index.cols[i].len);
                 offset += index.cols[i].len;
             }
@@ -66,5 +81,7 @@ class InsertExecutor : public AbstractExecutor {
         }
         return nullptr;
     }
-    Rid &rid() override { return rid_; }
+    Rid &rid() override {
+        return rid_;
+    }
 };

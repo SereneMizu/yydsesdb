@@ -75,7 +75,7 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
                 throw IncompatibleTypeError(coltype2str(lhsColomn->type), coltype2str(clauseIt.rhs.type));
             }
             clauseIt.rhs.init_raw(lhsColomn->len);
-             query->set_clauses.push_back(std::move(clauseIt));
+            query->set_clauses.push_back(std::move(clauseIt));
         }
         
         get_clause(x->conds, query->conds);

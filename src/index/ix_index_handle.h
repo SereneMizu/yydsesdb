@@ -26,11 +26,15 @@ inline int ix_compare(const char *a, const char *b, ColType type, int col_len) {
         case TYPE_INT: {
             int ia = *(int *)a;
             int ib = *(int *)b;
+            std::cout<<ia<<std::endl;
+            std::cout<<ib<<std::endl;
             return (ia < ib) ? -1 : ((ia > ib) ? 1 : 0);
         }
         case TYPE_FLOAT: {
             float fa = *(float *)a;
             float fb = *(float *)b;
+            std::cout<<fa<<std::endl;
+            std::cout<<fb<<std::endl;
             return (fa < fb) ? -1 : ((fa > fb) ? 1 : 0);
         }
         case TYPE_STRING: {
@@ -224,10 +228,12 @@ class IxIndexHandle {
     DiskManager *disk_manager_;
     BufferPoolManager *buffer_pool_manager_;
     int fd_;                 // 存储B+树的文件
-    IxFileHdr *file_hdr_;    // 存了root_page，但其初始化为2（第0页存FILE_HDR_PAGE，第1页存LEAF_HEADER_PAGE）
+       // 存了root_page，但其初始化为2（第0页存FILE_HDR_PAGE，第1页存LEAF_HEADER_PAGE）
     std::mutex root_latch_;  // 根节点操作锁
 
    public:
+    //暂时放一下
+    IxFileHdr *file_hdr_; 
     IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd);
 
     // for search
@@ -263,6 +269,9 @@ class IxIndexHandle {
     Iid leaf_end() const;
 
     Iid leaf_begin() const;
+    //暂时放一下
+    IxNodeHandle *fetch_node(int page_no) const;
+
 
    private:
     // 辅助函数
@@ -275,7 +284,7 @@ class IxIndexHandle {
     }
 
     // for get/create node
-    IxNodeHandle *fetch_node(int page_no) const;
+    
 
     IxNodeHandle *create_node();
 
@@ -290,4 +299,5 @@ class IxIndexHandle {
 
     // for index test
     Rid get_rid(const Iid &iid) const;
+    int count_leaf_pages()const;
 };
