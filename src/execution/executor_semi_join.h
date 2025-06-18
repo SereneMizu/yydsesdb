@@ -87,17 +87,17 @@ class SemiJoinExecutor : public AbstractExecutor {
 
         while (!left_->is_end()) {
             auto leftRecord = left_->Next();
-            std::cout << "检查左表记录：";
-            std::cout.write(leftRecord->data, leftRecord->size);
-            std::cout << std::endl;
+            // std::cout << "检查左表记录：";
+            // std::cout.write(leftRecord->data, leftRecord->size);
+            // std::cout << std::endl;
             // 右表全扫一遍
             right_->beginTuple();
             while (!right_->is_end()) {
                 auto rightRecord = right_->Next();
 
-                std::cout << "检查右表记录：";
-                std::cout.write(rightRecord->data, rightRecord->size);
-                std::cout << std::endl;
+                // std::cout << "检查右表记录：";
+                // std::cout.write(rightRecord->data, rightRecord->size);
+                // std::cout << std::endl;
                 bool matched = true;
 
                 // 评估所有连接条件
@@ -111,17 +111,17 @@ class SemiJoinExecutor : public AbstractExecutor {
                 }
 
                 if (matched) {
-                    std::cout << "找到了" << std::endl;
+                    // std::cout << "找到了" << std::endl;
                     return;  // 找到后选用左表下一个并返回
                 }
-                std::cout << "没找到" << std::endl;
+                // std::cout << "没找到" << std::endl;
                 right_->nextTuple();
             }
 
             left_->nextTuple();
             isend = left_->is_end();
         }
-        std::cout << "找不到，结束" << std::endl;
+        // std::cout << "找不到，结束" << std::endl;
         isend = true;
         return;
     }
@@ -181,9 +181,9 @@ class SemiJoinExecutor : public AbstractExecutor {
         return result;
     }
     std::unique_ptr<RmRecord> Next() override {
-        std::cout << "Next返回：";
-        std::cout.write(left_->Next()->data, left_->Next()->size);
-        std::cout << std::endl;
+        // std::cout << "Next返回：";
+        // std::cout.write(left_->Next()->data, left_->Next()->size);
+        // std::cout << std::endl;
         return left_->Next();
     }
 
