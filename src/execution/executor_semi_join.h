@@ -55,20 +55,22 @@ class SemiJoinExecutor : public AbstractExecutor {
         }
         // 找第一项
         auto leftRecord = left_->Next();
-        auto rightRecord = right_->Next();
-        bool matched = true;
+        if (!right_->is_end()) {
+            auto rightRecord = right_->Next();
+            bool matched = true;
 
-        if (!fed_conds_.empty()) {
-            for (auto &cond : fed_conds_) {
-                if (!mainJudge(cond, leftRecord.get(), rightRecord.get())) {
-                    matched = false;
-                    break;
+            if (!fed_conds_.empty()) {
+                for (auto &cond : fed_conds_) {
+                    if (!mainJudge(cond, leftRecord.get(), rightRecord.get())) {
+                        matched = false;
+                        break;
+                    }
                 }
             }
-        }
-        if (matched) {
-            std::cout << "第一项匹配" << std::endl;
-            return;
+            if (matched) {
+                std::cout << "第一项匹配" << std::endl;
+                return;
+            }
         }
         std::cout << "第一项不匹配去找下一个匹配项" << std::endl;
         nextTuple();
