@@ -350,7 +350,6 @@ void SmManager::show_index(const std::string &tab_name, Context *context)
 {
     std::fstream outfile;
     outfile.open("output.txt", std::ios::out | std::ios::app);
-    outfile << "| Tables |\n";
     RecordPrinter printer(3);
     for (auto &entry : db_.get_table(tab_name).indexes)
     {

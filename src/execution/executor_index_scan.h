@@ -18,13 +18,13 @@ See the Mulan PSL v2 for more details. */
 
 class IndexScanExecutor : public AbstractExecutor {
    private:
-    std::string tab_name_;                      // 表名称
-    TabMeta tab_;                               // 表的元数据
-    std::vector<Condition> conds_;              // 扫描条件
-    RmFileHandle *fh_;                          // 表的数据文件句柄
-    std::vector<ColMeta> cols_;                 // 需要读取的字段
-    size_t len_;                                // 选取出来的一条记录的长度
-    std::vector<Condition> fed_conds_;          // 扫描条件，和conds_字段相同
+    std::string tab_name_;              // 表名称
+    TabMeta tab_;                       // 表的元数据
+    std::vector<Condition> conds_;      // 扫描条件
+    RmFileHandle *fh_;                  // 表的数据文件句柄
+    std::vector<ColMeta> cols_;         // 需要读取的字段
+    size_t len_;                        // 选取出来的一条记录的长度
+    std::vector<Condition> fed_conds_;  // 扫描条件，和conds_字段相同
 
     std::vector<std::string> index_col_names_;  // index scan涉及到的索引包含的字段
     IndexMeta index_meta_;                      // index scan涉及到的索引元数据
@@ -36,20 +36,25 @@ class IndexScanExecutor : public AbstractExecutor {
 
    public:
     IndexScanExecutor(SmManager *sm_manager, std::string tab_name, std::vector<Condition> conds, std::vector<std::string> index_col_names,
-                    Context *context) {
+                      Context *context) {
         sm_manager_ = sm_manager;
         context_ = context;
         tab_name_ = std::move(tab_name);
         tab_ = sm_manager_->db_.get_table(tab_name_);
         conds_ = std::move(conds);
         // index_no_ = index_no;
-        index_col_names_ = index_col_names; 
+        index_col_names_ = index_col_names;
         index_meta_ = *(tab_.get_index_meta(index_col_names_));
         fh_ = sm_manager_->fhs_.at(tab_name_).get();
         cols_ = tab_.cols;
         len_ = cols_.back().offset + cols_.back().len;
         std::map<CompOp, CompOp> swap_op = {
-            {OP_EQ, OP_EQ}, {OP_NE, OP_NE}, {OP_LT, OP_GT}, {OP_GT, OP_LT}, {OP_LE, OP_GE}, {OP_GE, OP_LE},
+            {OP_EQ, OP_EQ},
+            {OP_NE, OP_NE},
+            {OP_LT, OP_GT},
+            {OP_GT, OP_LT},
+            {OP_LE, OP_GE},
+            {OP_GE, OP_LE},
         };
 
         for (auto &cond : conds_) {
@@ -63,21 +68,17 @@ class IndexScanExecutor : public AbstractExecutor {
         }
         fed_conds_ = conds_;
     }
-    bool mainJudge(Condition &cond, RmRecord *aim)
-    {
+    bool mainJudge(Condition &cond, RmRecord *aim) {
         ColType type;
         auto leftCol = cond.lhs_col;
         auto leftColMeta = get_col(cols_, leftCol);
         int length = leftColMeta->len;
         char *leftValue = aim->data + leftColMeta->offset;
         char *rightValue;
-        if (cond.is_rhs_val)
-        {
+        if (cond.is_rhs_val) {
             type = cond.rhs_val.type;
             rightValue = cond.rhs_val.raw->data;
-        }
-        else
-        {
+        } else {
             auto rightCol = cond.rhs_col;
             auto rightColMeta = get_col(cols_, rightCol);
             type = rightColMeta->type;
@@ -86,86 +87,65 @@ class IndexScanExecutor : public AbstractExecutor {
         int change = ix_compare(leftValue, rightValue, type, length);
         return judgeOperator(change, cond);
     }
-    bool judgeOperator(int change, Condition cond)
-    {
+    bool judgeOperator(int change, Condition cond) {
         bool result = false;
-        switch (cond.op)
-        {
-        case OP_NE:
-        {
-            if (change != 0)
-            {
-                result = true;
+        switch (cond.op) {
+            case OP_NE: {
+                if (change != 0) {
+                    result = true;
+                }
+                break;
             }
-            break;
-        }
-        case OP_LT:
-        {
-            if (change == -1)
-            {
-                result = true;
+            case OP_LT: {
+                if (change == -1) {
+                    result = true;
+                }
+                break;
             }
-            break;
-        }
-        case OP_GT:
-        {
-            if (change == 1)
-            {
-                result = true;
+            case OP_GT: {
+                if (change == 1) {
+                    result = true;
+                }
+                break;
             }
-            break;
-        }
-        case OP_LE:
-        {
-            if (change != 1)
-            {
-                result = true;
+            case OP_LE: {
+                if (change != 1) {
+                    result = true;
+                }
+                break;
             }
-            break;
-        }
-        case OP_GE:
-        {
-            if (change != -1)
-            {
-                result = true;
+            case OP_GE: {
+                if (change != -1) {
+                    result = true;
+                }
+                break;
             }
-            break;
-        }
-        case OP_EQ:
-        {
-            if (change == 0)
-            {
-                result = true;
+            case OP_EQ: {
+                if (change == 0) {
+                    result = true;
+                }
+                break;
             }
-            break;
-        }
         }
         return result;
     }
     void beginTuple() override {
-        //测试输出内容
-        std::cout<<sm_manager_->get_ix_manager()->get_index_name(tab_name_,index_col_names_)<<std::endl;
-        auto indexHandle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_,index_col_names_)).get();
-        scan_ = std::make_unique<IxScan>(indexHandle,indexHandle->leaf_begin(),indexHandle->leaf_end(),sm_manager_->get_bpm());
-        if (scan_->is_end())
-        {
+        auto indexHandle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index_col_names_)).get();
+        scan_ = std::make_unique<IxScan>(indexHandle, indexHandle->leaf_begin(), indexHandle->leaf_end(), sm_manager_->get_bpm());
+        if (scan_->is_end()) {
             return;
         }
-        while (!scan_->is_end())
-        {
+        while (!scan_->is_end()) {
             bool judge = true;
             rid_ = scan_->rid();
             auto RecordPtr = fh_->get_record(rid_, context_);
-            for (auto &it : fed_conds_)
-            {
-                if (!mainJudge(it, RecordPtr.get()))
-                {
+            for (auto &it : fed_conds_) {
+                if (!mainJudge(it, RecordPtr.get())) {
                     judge = false;
                     break;
                 }
             }
-            if (judge)
-            {
+            if (judge) {
                 break;
             }
             scan_->next();
@@ -174,26 +154,21 @@ class IndexScanExecutor : public AbstractExecutor {
     }
 
     void nextTuple() override {
-        if (scan_->is_end())
-        {
+        if (scan_->is_end()) {
             return;
         }
         scan_->next();
-        while (!scan_->is_end())
-        {
+        while (!scan_->is_end()) {
             bool judge = true;
             rid_ = scan_->rid();
             auto RecordPtr = fh_->get_record(rid_, context_);
-            for (auto &it : fed_conds_)
-            {
-                if (!mainJudge(it, RecordPtr.get()))
-                {
+            for (auto &it : fed_conds_) {
+                if (!mainJudge(it, RecordPtr.get())) {
                     judge = false;
                     break;
                 }
             }
-            if (judge)
-            {
+            if (judge) {
                 break;
             }
             scan_->next();
@@ -204,11 +179,16 @@ class IndexScanExecutor : public AbstractExecutor {
         return fh_->get_record(rid_, context_);
     }
 
-    Rid &rid() override { return rid_; }
-    bool is_end() const override { return scan_->is_end(); };
-    const std::vector<ColMeta> &cols() const
-    {
+    Rid &rid() override {
+        return rid_;
+    }
+    bool is_end() const override {
+        return scan_->is_end();
+    };
+    const std::vector<ColMeta> &cols() const {
         return cols_;
     };
-    size_t tupleLen() const { return len_; };
+    size_t tupleLen() const {
+        return len_;
+    };
 };
