@@ -49,6 +49,19 @@ class UpdateExecutor : public AbstractExecutor {
                 memcpy(newItem.get() + col_meta->offset, setItem.rhs.raw->data, col_meta->len);
             }
             for (auto &indexItem : tab_.indexes) {
+                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                int length = indexItem.col_tot_len;
+                char key[length];
+                char *p = key;
+                for (int i = 0; i < indexItem.col_num; i++) {
+                    const char *move = record->data + indexItem.cols[i].offset;
+                    memcpy(p, move, indexItem.cols[i].len);
+                    p += indexItem.cols[i].len;
+                }
+                indexHandler->delete_entry(key, context_->txn_);
+                indexHandler->insert_entry(key, it, context_->txn_);
+            }
+            for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(
                     sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
                 int length = indexItem.col_tot_len;
@@ -64,7 +77,7 @@ class UpdateExecutor : public AbstractExecutor {
                 if (indexHandler->get_value(key, &exists, context_->txn_)) {
                     bool conflict = false;
                     for (auto &rid : exists) {
-                        if (!(rid == it)) { 
+                        if (!(rid == it)) {
                             conflict = true;
                             break;
                         }
@@ -85,7 +98,6 @@ class UpdateExecutor : public AbstractExecutor {
                     memcpy(p, move, indexItem.cols[i].len);
                     p += indexItem.cols[i].len;
                 }
-                indexHandler->delete_entry(key, context_->txn_);
                 indexHandler->insert_entry(key, it, context_->txn_);
             }
         }

@@ -198,7 +198,7 @@ int IxNodeHandle::remove(const char *key) {
     int idx = lower_bound(key);
     if (idx == get_size()) return page_hdr->num_key;
     auto lens = file_hdr->col_lens_;
-    if (ix_compare(key, get_key(idx), file_hdr->col_types_, lens)) erase_pair(idx);
+    if (!ix_compare(key, get_key(idx), file_hdr->col_types_, lens)) erase_pair(idx);
     return page_hdr->num_key;
 }
 
@@ -385,18 +385,15 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
  * @param transaction 事务指针
  */
 bool IxIndexHandle::delete_entry(const char *key, Transaction *transaction) {
-    // Todo:
-    // 1. 获取该键值对所在的叶子结点
-    // 2. 在该叶子结点中删除键值对
-    // 3. 如果删除成功需要调用CoalesceOrRedistribute来进行合并或重分配操作，并根据函数返回结果判断是否有结点需要删除
-    // 4. 如果需要并发，并且需要删除叶子结点，则需要在事务的delete_page_set中添加删除结点的对应页面；记得处理并发的上锁
-    auto leafNode = find_leaf_page(key, Operation::DELETE, transaction).first;
-    bool isDeleteed = leafNode->get_size() == leafNode->remove(key);
-    // 这一部分并发的判断后期可能要改。同时事务的传递也有一部分的问题
-    if (isDeleteed) coalesce_or_redistribute(leafNode, transaction);
-    // 关于脏页的判断可能存在问题
-    buffer_pool_manager_->unpin_page(leafNode->get_page_id(), true);
-    return isDeleteed;
+    auto [leaf, root_locked] = find_leaf_page(key, Operation::DELETE, transaction);
+    int old_size = leaf->get_size();
+    bool removed = leaf->remove(key);
+    if (removed) {
+        buffer_pool_manager_->unpin_page(leaf->get_page_id(), true);
+        return true;
+    }
+    buffer_pool_manager_->unpin_page(leaf->get_page_id(), false);
+    return false;
 }
 
 /**
