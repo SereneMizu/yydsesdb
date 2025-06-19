@@ -13,24 +13,55 @@ See the Mulan PSL v2 for more details. */
 #include <memory>
 
 #include "execution/executor_delete.h"
-#include "execution/executor_index_scan.h"
-#include "execution/executor_insert.h"
-#include "execution/executor_nestedloop_join.h"
-#include "execution/executor_projection.h"
-#include "execution/executor_seq_scan.h"
-#include "execution/executor_update.h"
 #include "index/ix.h"
 #include "record_printer.h"
 
-// 目前的索引匹配规则为：完全匹配索引字段，且全部为单点查询，不会自动调整where条件的顺序
-bool Planner::get_index_cols(std::string tab_name, std::vector<Condition> curr_conds, std::vector<std::string>& index_col_names) {
+
+bool Planner::get_index_cols(
+    std::string tab_name, 
+    std::vector<Condition> curr_conds, 
+    std::vector<std::string>& index_col_names) {
+    
     index_col_names.clear();
-    for(auto& cond: curr_conds) {
-        if(cond.is_rhs_val && cond.op == OP_EQ && cond.lhs_col.tab_name.compare(tab_name) == 0)
-            index_col_names.push_back(cond.lhs_col.col_name);
+
+    TabMeta &tab = sm_manager_->db_.get_table(tab_name); 
+
+    int index_count = tab.indexes.size();
+    for (int idx_meta_iter_i = 0; idx_meta_iter_i < index_count; ++idx_meta_iter_i) {
+        const auto &idxMeta = tab.indexes[idx_meta_iter_i];
+
+        std::vector<std::string> idx_col_names;
+        idx_col_names.reserve(idxMeta.cols.size());
+        for (const auto &col : idxMeta.cols) {
+            idx_col_names.push_back(col.name);
+        }
+
+        bool is_index = true; 
+
+        std::sort(curr_conds.begin(), curr_conds.end(), 
+            [&](const Condition &a, const Condition &b) {
+                return std::find(idx_col_names.begin(), idx_col_names.end(), a.lhs_col.col_name) <
+                       std::find(idx_col_names.begin(), idx_col_names.end(), b.lhs_col.col_name);
+            });
+
+        size_t conds_size = curr_conds.size();
+        size_t idx_cols_size = idx_col_names.size();
+
+        for (size_t i = 0; i < conds_size; ++i) {
+            if (i >= idx_cols_size) {
+                break;
+            }
+            if (curr_conds[i].lhs_col.col_name != idx_col_names[i]) {
+                is_index = false;
+                break;
+            }
+        }
+
+        if (is_index) {
+            index_col_names.assign(idx_col_names.begin(), idx_col_names.end()); // Use assign for variation
+            return true; 
+        }
     }
-    TabMeta& tab = sm_manager_->db_.get_table(tab_name);
-    if(tab.is_index(index_col_names)) return true;
     return false;
 }
 
@@ -150,11 +181,13 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
         // int index_no = get_indexNo(tables[i], curr_conds);
         std::vector<std::string> index_col_names;
         bool index_exist = get_index_cols(tables[i], curr_conds, index_col_names);
-        if (index_exist == false) {  // 该表没有索引
+        if (index_exist == false) {
+            // 该表没有索引
             index_col_names.clear();
             table_scan_executors[i] = 
                 std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, tables[i], curr_conds, index_col_names);
-        } else {  // 存在索引
+        } else {  
+            // 存在索引
             table_scan_executors[i] =
                 std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, tables[i], curr_conds, index_col_names);
         }
@@ -265,7 +298,7 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
 std::shared_ptr<Plan> Planner::generate_sort_plan(std::shared_ptr<Query> query, std::shared_ptr<Plan> plan)
 {
     auto x = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
-    if(!x->has_sort) {
+    if(!x->is_sort) {
         return plan;
     }
     std::vector<std::string> tables = query->tables;
@@ -299,8 +332,20 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
     //物理优化
     auto sel_cols = query->cols;
     std::shared_ptr<Plan> plannerRoot = physical_optimization(query, context);
-    plannerRoot = std::make_shared<ProjectionPlan>(T_Projection, std::move(plannerRoot), 
-                                                        std::move(sel_cols));
+    //生成聚合算子Plan
+    if(query->is_agg || query->is_group){
+        for(auto &col : query->group_cols){
+        col.tab_name = query->tables[0];
+        }
+        for(auto &col : query->agg_cols){
+        col.col.tab_name = query->tables[0];
+        }
+        plannerRoot = std::make_shared<AggPlan>(T_Aggregation, std::move(plannerRoot),
+                                                        std::move(query->group_cols), std::move(query->agg_cols),std::move(query->having_conds));
+    }
+    plannerRoot = std::make_shared<ProjectionPlan>(T_Projection, std::move(plannerRoot),
+                                                    std::move(sel_cols),query->is_agg || query->is_group);
+
 
     return plannerRoot;
 }
@@ -379,6 +424,12 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
     } else if (auto x = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse)) {
 
         std::shared_ptr<plannerInfo> root = std::make_shared<plannerInfo>(x);
+        //生成子查询查询计划
+        for(auto& cond: query->conds) {
+        if(cond.query != nullptr) {
+            cond.plan = generate_select_plan(cond.query,context);
+        }
+        }
         // 生成select语句的查询执行计划
         std::shared_ptr<Plan> projection = generate_select_plan(std::move(query), context);
         plannerRoot = std::make_shared<DMLPlan>(T_select, projection, std::string(), std::vector<Value>(),

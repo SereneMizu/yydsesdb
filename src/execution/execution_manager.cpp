@@ -167,9 +167,14 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
 {
     std::vector<std::string> captions;
     captions.reserve(sel_cols.size());
-    for (auto &sel_col : sel_cols)
-    {
-        captions.push_back(sel_col.col_name);
+    // 输出别名
+    for (auto &sel_col : sel_cols) {
+        if(sel_col.alias.empty()){
+            captions.push_back(sel_col.col_name);
+        }
+        else{
+            captions.push_back(sel_col.alias);
+        }
     }
 
     // Print header into buffer
@@ -186,6 +191,8 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
         outfile << " " << captions[i] << " |";
     }
     outfile << "\n";
+    
+    bool printed_header = false;
 
     // Print records
     size_t num_rec = 0;
@@ -193,6 +200,9 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     for (executorTreeRoot->beginTuple(); !executorTreeRoot->is_end(); executorTreeRoot->nextTuple())
     {
         auto Tuple = executorTreeRoot->Next();
+        if(!printed_header) {
+            printed_header = true;
+        }
         std::vector<std::string> columns;
         for (auto &col : executorTreeRoot->cols())
         {

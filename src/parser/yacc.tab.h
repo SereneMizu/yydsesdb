@@ -35,8 +35,8 @@
    especially those whose name start with YY_ or yy_.  They are
    private implementation details that can be changed or removed.  */
 
-#ifndef YY_YY_HOME_ZKWYN_DB_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED
-# define YY_YY_HOME_ZKWYN_DB_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED
+#ifndef YY_YY_HOME_BIRLIIGANT_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED
+# define YY_YY_HOME_BIRLIIGANT_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED
 /* Debug traces.  */
 #ifndef YYDEBUG
 # define YYDEBUG 0
@@ -91,11 +91,20 @@ extern int yydebug;
     NEQ = 292,                     /* NEQ  */
     GEQ = 293,                     /* GEQ  */
     T_EOF = 294,                   /* T_EOF  */
-    IDENTIFIER = 295,              /* IDENTIFIER  */
-    VALUE_STRING = 296,            /* VALUE_STRING  */
-    VALUE_INT = 297,               /* VALUE_INT  */
-    VALUE_FLOAT = 298,             /* VALUE_FLOAT  */
-    VALUE_BOOL = 299               /* VALUE_BOOL  */
+    AVG = 295,                     /* AVG  */
+    SUM = 296,                     /* SUM  */
+    COUNT = 297,                   /* COUNT  */
+    MAX = 298,                     /* MAX  */
+    MIN = 299,                     /* MIN  */
+    AS = 300,                      /* AS  */
+    GROUP = 301,                   /* GROUP  */
+    HAVING = 302,                  /* HAVING  */
+    IN = 303,                      /* IN  */
+    IDENTIFIER = 304,              /* IDENTIFIER  */
+    VALUE_STRING = 305,            /* VALUE_STRING  */
+    VALUE_INT = 306,               /* VALUE_INT  */
+    VALUE_FLOAT = 307,             /* VALUE_FLOAT  */
+    VALUE_BOOL = 308               /* VALUE_BOOL  */
   };
   typedef enum yytokentype yytoken_kind_t;
 #endif
@@ -122,4 +131,4 @@ struct YYLTYPE
 int yyparse (void);
 
 
-#endif /* !YY_YY_HOME_ZKWYN_DB_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED  */
+#endif /* !YY_YY_HOME_BIRLIIGANT_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED  */

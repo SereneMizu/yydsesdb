@@ -10,20 +10,20 @@ See the Mulan PSL v2 for more details. */
 
 #pragma once
 
-#include <cerrno>
-#include <cstring>
+
 #include <string>
-#include "optimizer/plan.h"
+#include "common/common.h"
+#include "execution/execution_agg.h"
+#include "execution/execution_sort.h"
 #include "execution/executor_abstract.h"
+#include "execution/executor_delete.h"
+#include "execution/executor_index_scan.h"
+#include "execution/executor_insert.h"
 #include "execution/executor_nestedloop_join.h"
 #include "execution/executor_projection.h"
 #include "execution/executor_seq_scan.h"
-#include "execution/executor_index_scan.h"
 #include "execution/executor_update.h"
-#include "execution/executor_insert.h"
-#include "execution/executor_delete.h"
-#include "execution/execution_sort.h"
-#include "common/common.h"
+#include "optimizer/plan.h"
 
 typedef enum portalTag
 {
@@ -190,11 +190,15 @@ public:
         {
             std::cout << "开始 ProjectionPlan" << std::endl;
             return std::make_unique<ProjectionExecutor>(convert_plan_executor(x->subplan_, context),
-                                                        x->sel_cols_);
+                                                        x->sel_cols_, x->is_agg_);
         }
         else if (auto x = std::dynamic_pointer_cast<ScanPlan>(plan))
         {
             std::cout << "开始 ScanPlan" << std::endl;
+            //子查询计划转化为算子
+            for(auto& cond:x->conds_) {
+                cond.exec = convert_plan_executor(cond.plan, context);
+            }
             if (x->tag == T_SeqScan)
             {
                 std::cout << "结束 ScanPlan T_SeqScan" << std::endl;
@@ -221,6 +225,9 @@ public:
             std::cout << "开始 SortPlan" << std::endl;
             return std::make_unique<SortExecutor>(convert_plan_executor(x->subplan_, context),
                                                   x->sel_col_, x->is_desc_);
+        }
+        else if(auto x = std::dynamic_pointer_cast<AggPlan>(plan)) {
+            return std::make_unique<AggExecutor>(convert_plan_executor(x->plan_,context), x->agg_cols_, x->group_cols_, x->having_conds_,sm_manager_,context);
         }
         return nullptr;
     }

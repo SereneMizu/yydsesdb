@@ -12,16 +12,29 @@ See the Mulan PSL v2 for more details. */
 
 #include <cassert>
 #include <cstring>
+#include <ctime>
+// #include <iomanip>
+#include <iostream>
 #include <memory>
+// #include <sstream>
 #include <string>
-#include <vector>
 #include "defs.h"
+#include "parser/ast.h"
 #include "record/rm_defs.h"
+#include "system/sm_meta.h"
 
+constexpr std::size_t FNV_OFFSET_BASIS = 14695981039346656037ULL;
+constexpr std::size_t FNV_PRIME = 1099511628211ULL;
+
+class Query;
+class AbstractExecutor;
+class Plan;
+class Analyze;
 
 struct TabCol {
     std::string tab_name;
     std::string col_name;
+    std::string alias;
 
     friend bool operator<(const TabCol &x, const TabCol &y) {
         return std::make_pair(x.tab_name, x.col_name) < std::make_pair(y.tab_name, y.col_name);
@@ -37,6 +50,32 @@ struct Value {
     std::string str_val;  // string value
 
     std::shared_ptr<RmRecord> raw;  // raw record buffer
+
+    Value(const ColType& t, const char* val, int len) {
+        type = t;
+        switch (t) {
+            case TYPE_INT:
+                assert(len == sizeof(int));
+                int_val = *(int*)(val);
+            break;
+            case TYPE_FLOAT:
+                assert(len == sizeof(float));
+                float_val = *(float*)(val);
+            break;
+            case TYPE_STRING:
+                str_val = std::string(val, len);
+            break;
+            default:
+                break;
+        }
+    }
+
+    Value() {
+        type = TYPE_NONE;
+        int_val = 0;
+        float_val = 0;
+        str_val = "";
+    }
 
     void set_int(int int_val_) {
         type = TYPE_INT;
@@ -70,6 +109,104 @@ struct Value {
             memcpy(raw->data, str_val.c_str(), str_val.size());
         }
     }
+
+    size_t get_len() const {
+        switch (type)
+        {
+        case TYPE_INT:
+            return sizeof(int);
+        case TYPE_FLOAT:
+            return sizeof(float);
+        case TYPE_STRING:
+            return str_val.size();
+        default:
+            throw std::runtime_error("Unknown type Error");
+        }
+        return 0;
+    }
+
+    char* get_data() {
+        switch (type)
+        {
+        case TYPE_INT:
+            return (char*)&int_val;
+        case TYPE_FLOAT:
+            return (char*)&float_val;
+        case TYPE_STRING:
+           return (char*)str_val.c_str();
+        default:
+            throw std::runtime_error("Unknown type Error");
+        }
+        return nullptr;
+    }
+
+    std::size_t hash() const {
+        std::size_t hash = FNV_OFFSET_BASIS; 
+        switch (type) {
+            case TYPE_INT: {
+                const char* data_ptr = reinterpret_cast<const char*>(&int_val);
+                for (std::size_t i = 0; i < sizeof(int); ++i) {
+                    hash ^= static_cast<std::size_t>(data_ptr[i]);
+                    hash *= FNV_PRIME;
+                }
+                break;
+            }
+            case TYPE_FLOAT: {
+                const char* data_ptr = reinterpret_cast<const char*>(&float_val);
+                for (std::size_t i = 0; i < sizeof(float); ++i) {
+                    hash ^= static_cast<std::size_t>(data_ptr[i]);
+                    hash *= FNV_PRIME;
+                }
+                break;
+            }
+            case TYPE_STRING: {
+                for (char ch : str_val) {
+                    hash ^= static_cast<std::size_t>(ch);
+                    hash *= FNV_PRIME;
+                }
+                break;
+            }
+            case TYPE_NONE:
+                throw InternalError("Cannot hash value with TYPE_NONE. Unknown type for hashing.");
+            default:
+                 throw InternalError("Unknown value type encountered during hashing.");
+        }
+        return hash;
+    }
+
+    bool operator==(const Value& other) const {
+        if (type != other.type) {
+            return false;
+        }
+        switch (type) {
+        case TYPE_INT:
+            return int_val == other.int_val;
+        case TYPE_FLOAT:
+            return float_val == other.float_val;
+        case TYPE_STRING:
+            return str_val == other.str_val;
+        case TYPE_NONE:
+            throw InternalError("Unknown type Error");
+        }
+        return false;
+    }
+};
+
+
+struct AggrValue : public Value {
+  int count_val = 0;
+  bool min_flag = false;
+  bool max_flag = false;
+  std::string col_name;
+
+  char* data = nullptr;
+  size_t length = 0;
+    
+  AggrValue(const ColType& t, const char* val, int len): min_flag(false), max_flag(false), Value(t, val, len),  count_val(0) {
+  }
+
+  AggrValue(): min_flag(false), max_flag(false), Value(), count_val(0) {} // 确保基类也被正确初始化
+  
 };
 
 enum CompOp { OP_EQ, OP_NE, OP_LT, OP_GT, OP_LE, OP_GE };
@@ -80,9 +217,34 @@ struct Condition {
     bool is_rhs_val;  // true if right-hand side is a value (not a column)
     TabCol rhs_col;   // right-hand side column
     Value rhs_val;    // right-hand side value
+
+    std::shared_ptr<AbstractExecutor> exec;
+    std::vector<std::shared_ptr<Value>> values;
+    std::shared_ptr<Query> query;
+    std::shared_ptr<Plan> plan;
+
+    bool is_agg = false;
+    bool is_in = false;
 };
 
 struct SetClause {
     TabCol lhs;
     Value rhs;
+};
+
+struct AggColumn {
+  ast::AggType agg_type;
+  TabCol col;
+  std::string alias;
+};
+
+struct AggColumnMeta {
+  ast::AggType agg_type;
+  ColMeta col;
+  std::string alias;
+};
+
+struct HavingCondition : Condition {
+  ast::AggType agg_type;
+  AggColumnMeta agg_col;
 };

@@ -13,6 +13,7 @@ See the Mulan PSL v2 for more details. */
 #include <mutex>
 #include <condition_variable>
 #include "transaction/transaction.h"
+#include "transaction/concurrency/lock_manager.h"
 
 static const std::string GroupLockModeStr[10] = {"NON_LOCK", "IS", "IX", "S", "X", "SIX"};
 

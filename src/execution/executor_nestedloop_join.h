@@ -15,6 +15,7 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "system/sm.h"
 
+
 class NestedLoopJoinExecutor : public AbstractExecutor
 {
 private:
@@ -32,12 +33,12 @@ public:
     {
         left_ = std::move(left);
         right_ = std::move(right);
-        len_ = left_->tupleLen() + right_->tupleLen();
+        len_ = left_->len() + right_->len();
         cols_ = left_->cols();
         auto right_cols = right_->cols();
         for (auto &col : right_cols)
         {
-            col.offset += left_->tupleLen();
+            col.offset += left_->len();
         }
 
         cols_.insert(cols_.end(), right_cols.begin(), right_cols.end());

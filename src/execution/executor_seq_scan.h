@@ -130,7 +130,7 @@ public:
     {
         return fh_->get_record(rid_, context_);
     }
-    size_t tupleLen() const { return len_; };
+    size_t len() const { return len_; };
     Rid &rid() override { return rid_; }
     bool judgeOperator(int change, Condition cond)
     {

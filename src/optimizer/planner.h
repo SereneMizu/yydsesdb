@@ -26,6 +26,7 @@ See the Mulan PSL v2 for more details. */
 #include "common/common.h"
 #include "analyze/analyze.h"
 
+
 class Planner {
    private:
     SmManager *sm_manager_;

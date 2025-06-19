@@ -21,6 +21,7 @@ See the Mulan PSL v2 for more details. */
 #include "planner.h"
 #include "plan.h"
 
+
 class Optimizer {
    private:
     SmManager *sm_manager_;

@@ -19,6 +19,8 @@ See the Mulan PSL v2 for more details. */
 
 #include "parser/parser.h"
 
+#include <common/common.h>
+
 typedef enum PlanTag{
     T_Invalid = 1,
     T_Help,
@@ -42,7 +44,8 @@ typedef enum PlanTag{
     T_NestLoop,
     T_SortMerge,    // sort merge join
     T_Sort,
-    T_Projection
+    T_Projection,
+    T_Aggregation,
 } PlanTag;
 
 // 查询执行计划
@@ -69,6 +72,8 @@ class ScanPlan : public Plan
         
         }
         ~ScanPlan(){}
+
+
         // 以下变量同ScanExecutor中的变量
         std::string tab_name_;                     
         std::vector<ColMeta> cols_;                
@@ -104,16 +109,34 @@ class JoinPlan : public Plan
 class ProjectionPlan : public Plan
 {
     public:
-        ProjectionPlan(PlanTag tag, std::shared_ptr<Plan> subplan, std::vector<TabCol> sel_cols)
+        ProjectionPlan(PlanTag tag, std::shared_ptr<Plan> subplan, std::vector<TabCol> sel_cols, bool is_agg)
         {
             Plan::tag = tag;
             subplan_ = std::move(subplan);
             sel_cols_ = std::move(sel_cols);
+            is_agg_ = is_agg;
         }
         ~ProjectionPlan(){}
         std::shared_ptr<Plan> subplan_;
         std::vector<TabCol> sel_cols_;
-        
+        bool is_agg_;
+};
+
+class AggPlan : public Plan{
+ public:
+  AggPlan(PlanTag tag, std::shared_ptr<Plan> plan, std::vector<TabCol> group_cols, std::vector<AggColumn> agg_cols,std::vector<HavingCondition> having_conds)
+        {
+                Plan::tag = tag;
+                plan_ = std::move(plan);
+                group_cols_ = std::move(group_cols);
+                agg_cols_ = std::move(agg_cols);
+                having_conds_ = std::move(having_conds);
+        }
+        ~AggPlan(){}
+        std::shared_ptr<Plan> plan_;
+        std::vector<TabCol> group_cols_;
+        std::vector<AggColumn> agg_cols_;
+        std::vector<HavingCondition> having_conds_;
 };
 
 class SortPlan : public Plan

@@ -26,6 +26,8 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN EXIT HELP TXN_BEGIN TXN_CO
 // non-keywords
 %token LEQ NEQ GEQ T_EOF
 
+%token AVG SUM COUNT MAX MIN AS GROUP HAVING IN
+
 // type-specific tokens
 %token <sv_str> IDENTIFIER VALUE_STRING
 %token <sv_int> VALUE_INT
@@ -44,14 +46,17 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN EXIT HELP TXN_BEGIN TXN_CO
 %type <sv_str> tbName colName
 %type <sv_strs> tableList colNameList
 %type <sv_col> col
-%type <sv_cols> colList selector
+%type <sv_cols> colList selector group_col_list
 %type <sv_set_clause> setClause
 %type <sv_set_clauses> setClauses
 %type <sv_cond> condition
-%type <sv_conds> whereClause optWhereClause
+%type <sv_conds> whereClause  optWhereClause having_clause
 %type <sv_orderby>  order_clause opt_order_clause
 %type <sv_orderby_dir> opt_asc_desc
 %type <sv_setKnobType> set_knob_type
+%type <sv_aggType> agg_type
+%type <sv_groupBy> opt_group_clause
+%type <sv_selectStmt> select_stmt
 
 %%
 start:
@@ -74,6 +79,73 @@ start:
     {
         parse_tree = nullptr;
         YYACCEPT;
+    }
+    ;
+
+select_stmt:
+        SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause
+    {
+        $$ = std::make_shared<SelectStmt>($2, $4, $5, $6, $7);
+    }
+    ;
+
+agg_type:
+    SUM
+    {
+        $$ = AggType::SUM;
+    }
+    | COUNT
+    {
+        $$ = AggType::COUNT;
+    }
+    | MIN
+    {
+        $$ = AggType::MIN;
+    }
+    | MAX
+    {
+        $$ = AggType::MAX;
+    }
+    | AVG // <<<<<<<<<<<<<< 添加这一行
+    {
+        $$ = AggType::AVG; // <<<<<<<<<<<<<< 添加这一行
+    }
+    ;
+
+opt_group_clause:
+    /* epsilon */ { /* ignore*/ }
+    |
+    GROUP BY group_col_list
+    {
+       $$ =  std::make_shared<GroupBy>($3);
+    }
+    |
+    GROUP BY group_col_list having_clause
+    {
+        $$ = std::make_shared<GroupBy>($3, $4);
+    }
+    ;
+
+group_col_list:
+    col
+    {
+        $$ = std::vector<std::shared_ptr<Col>>{$1};
+    }
+    | group_col_list ',' col
+    {
+        $$.push_back($3);
+    }
+    ;
+
+having_clause:
+    HAVING condition
+    {
+        $$ = std::vector<std::shared_ptr<BinaryExpr>>{$2};
+    }
+    |
+    having_clause AND condition
+    {
+        $$.push_back($3);
     }
     ;
 
@@ -109,6 +181,10 @@ dbStmt:
     {
         $$ = std::make_shared<ShowTables>();
     }
+    /* |   SHOW INDEX FROM tbName
+    {
+        $$ = std::make_shared<ShowIndex>($4);
+    } */
     ;
 
 setStmt:
@@ -154,9 +230,9 @@ dml:
     {
         $$ = std::make_shared<UpdateStmt>($2, $4, $5);
     }
-    |   SELECT selector FROM tableList optWhereClause opt_order_clause
+    |   SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause
     {
-        $$ = std::make_shared<SelectStmt>($2, $4, $5, $6);
+        $$ = std::make_shared<SelectStmt>($2, $4, $5, $6, $7);
     }
     ;
 
@@ -239,6 +315,18 @@ condition:
     {
         $$ = std::make_shared<BinaryExpr>($1, $2, $3);
     }
+    |   col op '(' select_stmt ')'
+    {
+        $$ = std::make_shared<BinaryExpr>($1, $2, $4);
+    }
+    |   col IN '(' select_stmt ')'
+    {
+        $$ = std::make_shared<BinaryExpr>($1, $4);
+    }
+    |   col IN '(' valueList ')'
+    {
+        $$ = std::make_shared<BinaryExpr>($1, $4);
+    }
     ;
 
 optWhereClause:
@@ -269,6 +357,18 @@ col:
     {
         $$ = std::make_shared<Col>("", $1);
     }
+    |   agg_type '(' colName ')'
+    {
+        $$ = std::make_shared<Col>("", $3, $1);
+    }
+    |   agg_type '(' tbName '.' colName ')'
+    {
+        $$ = std::make_shared<Col>("", $5, $1);
+    }
+    |   agg_type '(' '*' ')'
+    {
+        $$ = std::make_shared<Col>("", "*", $1);
+    }
     ;
 
 colList:
@@ -278,6 +378,16 @@ colList:
     }
     |   colList ',' col
     {
+        $$.push_back($3);
+    }
+    | col AS colName
+    {
+        $1->alias = $3;
+        $$ = std::vector<std::shared_ptr<Col>>{$1};
+    }
+    |  colList ',' col AS colName
+    {
+        $3->alias = $5;
         $$.push_back($3);
     }
     ;
@@ -317,6 +427,7 @@ expr:
     |   col
     {
         $$ = std::static_pointer_cast<Expr>($1);
+        $$->isAgg = $1->isAgg;
     }
     ;
 
@@ -341,9 +452,12 @@ setClause:
 selector:
         '*'
     {
-        $$ = {};
+        $$ = std::vector<std::shared_ptr<Col>>();
     }
     |   colList
+    {
+        $$ = $1;
+    }
     ;
 
 tableList:
