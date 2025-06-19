@@ -70,35 +70,35 @@ class IndexScanExecutor : public AbstractExecutor {
         }
         fed_conds_ = conds_;
 
-        RmRecord lowKey(index_meta_.col_tot_len), highKey(index_meta_.col_tot_len);
+        // RmRecord lowKey(index_meta_.col_tot_len), highKey(index_meta_.col_tot_len);
 
-        size_t offset = 0;
-        for (const auto &col : index_meta_.cols) {
-            Value high = create_bound_value(col.type, true, col.len);
-            Value low = create_bound_value(col.type, false, col.len);
-            for (auto cond : fed_conds_) {
-                if (cond.lhs_col.col_name == col.name && cond.is_rhs_val) {
-                    TabCol rightCol;
-                    rightCol.col_name = cond.lhs_col.col_name;
-                    rightCol.tab_name = tab_name_;
-                    auto rightColMeta = get_col(cols_, rightCol);
-                    if (cond.op == OP_EQ) {
-                        if (ix_compare(cond.rhs_val.raw->data, low.raw->data, rightColMeta->type, col.len) == 1) low = cond.rhs_val;
-                        if (ix_compare(cond.rhs_val.raw->data, high.raw->data, rightColMeta->type, col.len) == -1) high = cond.rhs_val;
-                    } else if (cond.op == OP_GT || cond.op == OP_GE) {
-                        if (ix_compare(cond.rhs_val.raw->data, low.raw->data, rightColMeta->type, col.len) == 1) low = cond.rhs_val;
-                    } else if (cond.op == OP_LT || cond.op == OP_LE) {
-                        if (ix_compare(cond.rhs_val.raw->data, high.raw->data, rightColMeta->type, col.len) == -1) high = cond.rhs_val;
-                    }
-                }
-            }
-            memcpy(highKey.data + offset, high.raw->data, col.len);
-            memcpy(lowKey.data + offset, low.raw->data, col.len);
-            offset += col.len;
-        }
-        auto ih_ = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index_col_names_)).get();
-        left = ih_->lower_bound(lowKey.data);
-        right = ih_->upper_bound(highKey.data);
+        // size_t offset = 0;
+        // for (const auto &col : index_meta_.cols) {
+        //     Value high = create_bound_value(col.type, true, col.len);
+        //     Value low = create_bound_value(col.type, false, col.len);
+        //     for (auto cond : fed_conds_) {
+        //         if (cond.lhs_col.col_name == col.name && cond.is_rhs_val) {
+        //             TabCol rightCol;
+        //             rightCol.col_name = cond.lhs_col.col_name;
+        //             rightCol.tab_name = tab_name_;
+        //             auto rightColMeta = get_col(cols_, rightCol);
+        //             if (cond.op == OP_EQ) {
+        //                 if (ix_compare(cond.rhs_val.raw->data, low.raw->data, rightColMeta->type, col.len) == 1) low = cond.rhs_val;
+        //                 if (ix_compare(cond.rhs_val.raw->data, high.raw->data, rightColMeta->type, col.len) == -1) high = cond.rhs_val;
+        //             } else if (cond.op == OP_GT || cond.op == OP_GE) {
+        //                 if (ix_compare(cond.rhs_val.raw->data, low.raw->data, rightColMeta->type, col.len) == 1) low = cond.rhs_val;
+        //             } else if (cond.op == OP_LT || cond.op == OP_LE) {
+        //                 if (ix_compare(cond.rhs_val.raw->data, high.raw->data, rightColMeta->type, col.len) == -1) high = cond.rhs_val;
+        //             }
+        //         }
+        //     }
+        //     memcpy(highKey.data + offset, high.raw->data, col.len);
+        //     memcpy(lowKey.data + offset, low.raw->data, col.len);
+        //     offset += col.len;
+        // }
+        // auto ih_ = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index_col_names_)).get();
+        // left = ih_->lower_bound(lowKey.data);
+        // right = ih_->upper_bound(highKey.data);
     }
     Value create_bound_value(ColType type, bool is_upper, size_t len) {
         Value val;
