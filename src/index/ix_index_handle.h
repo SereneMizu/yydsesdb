@@ -223,10 +223,10 @@ class IxIndexHandle {
     int fd_;                 // 存储B+树的文件
     
     std::mutex root_latch_;  // 根节点操作锁
+    IxFileHdr *file_hdr_;    // 存了root_page，但其初始化为2（第0页存FILE_HDR_PAGE，第1页存LEAF_HEADER_PAGE）
 
    public:
-   //暂时放出来
-   IxFileHdr *file_hdr_;    // 存了root_page，但其初始化为2（第0页存FILE_HDR_PAGE，第1页存LEAF_HEADER_PAGE）
+
     IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd);
 
     // for search

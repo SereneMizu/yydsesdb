@@ -183,7 +183,8 @@ class IndexScanExecutor : public AbstractExecutor {
     }
     void beginTuple() override {
         auto indexHandle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index_col_names_)).get();
-        scan_ = std::make_unique<IxScan>(indexHandle, left, right, sm_manager_->get_bpm());
+        // scan_ = std::make_unique<IxScan>(indexHandle, left, right, sm_manager_->get_bpm());
+        scan_ = std::make_unique<IxScan>(indexHandle, indexHandle->leaf_begin(), indexHandle->leaf_end(), sm_manager_->get_bpm());
         if (scan_->is_end()) {
             return;
         }
