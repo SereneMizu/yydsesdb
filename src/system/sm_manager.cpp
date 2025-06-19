@@ -272,10 +272,6 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
         indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
     }
     ihs_.emplace(ix_manager_->get_index_name(tab_name, ColomnMetas), std::move(indexHandler));
-    // 尝试加个回车
-    std::fstream outfile;
-    outfile.open("output.txt", std::ios::out | std::ios::trunc);  // 清空文件
-    outfile.close();
 }
 /**
  * @description: 删除索引
