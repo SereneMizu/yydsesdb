@@ -37,84 +37,79 @@ bool Planner::get_index_cols(std::string tab_name, std::vector<Condition> curr_c
     return false;
 }
 bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> curr_conds, std::vector<std::string> &index_col_names, std::vector<Condition> &left_conds) {
-
     TabMeta &table = sm_manager_->db_.get_table(tab_name);
-    if (curr_conds.empty() || table.indexes.empty()) {
+    if (curr_conds.empty() || table.indexes.empty())
         return false;
-    }
-
     index_col_names.clear();
-    left_conds.clear();
-    size_t max_match_size = 0;
-    std::vector<std::string> best_col_names;
-    std::vector<Condition> best_conds;
-    bool best_has_range = false;
-
-    for (auto &index_meta : table.indexes) {
-        std::vector<std::string> tmp_col_names;
-        for (const auto &col : index_meta.cols) {
-            tmp_col_names.push_back(col.name);
+    unsigned long max = 0;
+    for (auto &indexMeta : table.indexes) {
+        std::vector<std::string> middleColomnNames;
+        for (const ColMeta &col : indexMeta.cols) {
+            middleColomnNames.push_back(col.name);
         }
+        std::vector<MatchState> isEqual(middleColomnNames.size(), {false, static_cast<size_t>(-1)});
+        std::vector<MatchState> isNotEqual(middleColomnNames.size(), {false, static_cast<size_t>(-1)});
 
-        std::vector<bool> has_eq(tmp_col_names.size(), false);
-        std::vector<bool> has_range(tmp_col_names.size(), false);
-
-        for (const auto &cond : curr_conds) {
-            if (!cond.is_rhs_val || cond.op == OP_NE) continue;
-
-            auto it = std::find(tmp_col_names.begin(), tmp_col_names.end(), cond.lhs_col.col_name);
-            if (it == tmp_col_names.end()) continue;
-            size_t pos = std::distance(tmp_col_names.begin(), it);
-
-            if (cond.op == OP_EQ) {
-                has_eq[pos] = true;
-            } else if (cond.op == OP_LT || cond.op == OP_GT ||
-                       cond.op == OP_LE || cond.op == OP_GE) {
-                has_range[pos] = true;
+        unsigned long i = 0;
+        for (auto &cond : curr_conds) {
+            auto it = std::find(middleColomnNames.begin(), middleColomnNames.end(), cond.lhs_col.col_name);
+            if (it == middleColomnNames.end()) continue;
+            unsigned long position = std::distance(middleColomnNames.begin(), std::find(middleColomnNames.begin(), middleColomnNames.end(), cond.lhs_col.col_name));
+            switch (cond.op) {
+                case OP_EQ:
+                    isEqual[position] = {true, i};
+                    break;
+                case OP_NE:
+                    continue;
+                case OP_LT:
+                    isNotEqual[position] = {true, i};
+                    break;
+                case OP_GT:
+                    isNotEqual[position] = {true, i};
+                    break;
+                case OP_LE:
+                    isNotEqual[position] = {true, i};
+                    break;
+                case OP_GE:
+                    isNotEqual[position] = {true, i};
+                    break;
+                default:
+                    break;
             }
+            i++;
         }
-        size_t match_size = 0;
-        bool has_range_scan = false;
-        while (match_size < tmp_col_names.size() && has_eq[match_size]) {
-            match_size++;
+        unsigned long curPosition = 0;
+        bool isBetween = false;
+        while (curPosition < middleColomnNames.size()) {
+            if (!isEqual[curPosition].matched) {
+                break;
+            }
+            curPosition++;
         }
-        if (match_size < tmp_col_names.size() && has_range[match_size]) {
-            has_range_scan = true;
-            match_size++;
+        if (isNotEqual[max].matched == true && curPosition < middleColomnNames.size()) {
+            isBetween = true;
+            max++;
         }
-        if (match_size > max_match_size) {
-            max_match_size = match_size;
-            best_col_names = tmp_col_names;
-            best_has_range = has_range_scan;
-            best_conds.clear();
-            for (size_t i = 0; i < match_size - (has_range_scan ? 1 : 0); i++) {
-                for (const auto &cond : curr_conds) {
-                    if (cond.is_rhs_val &&
-                        cond.lhs_col.col_name == tmp_col_names[i] &&
-                        cond.op == OP_EQ) {
-                        best_conds.push_back(cond);
+        if (curPosition > max) {
+            max = curPosition;
+            index_col_names = std::move(middleColomnNames);
+            left_conds.clear();
+            for (unsigned long i = 0; i < curPosition; i++) {
+                if (isEqual[i].matched) {
+                    left_conds.push_back(curr_conds[isEqual[i].condId]);
+                }
+            }
+            if (isNotEqual[i].matched) {
+                for (auto &cond : curr_conds) {
+                    if (cond.lhs_col.col_name == index_col_names[i]) {
+                        left_conds.push_back(cond);
                     }
                 }
             }
-            if (has_range_scan) {
-                const std::string &range_col = tmp_col_names[match_size - 1];
-                for (const auto &cond : curr_conds) {
-                    if (cond.is_rhs_val &&
-                        cond.lhs_col.col_name == range_col &&
-                        (cond.op == OP_LT || cond.op == OP_GT ||
-                         cond.op == OP_LE || cond.op == OP_GE)) {
-                        best_conds.push_back(cond);
-                    }
-                }
-            }
         }
+        middleColomnNames.clear();
     }
-    if (max_match_size > 0) {
-        index_col_names = std::move(best_col_names);
-        left_conds = std::move(best_conds);
-        return true;
-    }
-    return false;
+    return !index_col_names.empty();
 }
 
 /**
@@ -224,16 +219,16 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query) {
         auto curr_conds = pop_conds(query->conds, tables[i]);
         // int index_no = get_indexNo(tables[i], curr_conds);
         std::vector<std::string> index_col_names;
-        // std::vector<Condition> left_cols;
-        // bool index_exist = get_index_cols_left(tables[i], curr_conds, index_col_names, left_cols);
-        bool index_exist = get_index_cols(tables[i], curr_conds, index_col_names);
+        std::vector<Condition> left_cols;
+        bool index_exist = get_index_cols_left(tables[i], curr_conds, index_col_names, left_cols);
+        // bool index_exist = get_index_cols(tables[i], curr_conds, index_col_names);
         if (index_exist == false) {  // 该表没有索引
             index_col_names.clear();
             table_scan_executors[i] =
                 std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, tables[i], curr_conds, index_col_names);
         } else {  // 存在索引
             table_scan_executors[i] =
-                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, tables[i], curr_conds, index_col_names);
+                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, tables[i], left_cols, index_col_names);
         }
     }
     // 只有一个表，不需要join。
@@ -419,7 +414,9 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
         // 只有一张表，不需要进行物理优化了
         // int index_no = get_indexNo(x->tab_name, query->conds);
         std::vector<std::string> index_col_names;
-        bool index_exist = get_index_cols(x->tab_name, query->conds, index_col_names);
+        std::vector<Condition> left_cols;
+        bool index_exist = get_index_cols_left(x->tab_name, query->conds, index_col_names, left_cols);
+        // bool index_exist = get_index_cols(x->tab_name, query->conds, index_col_names);
 
         if (index_exist == false) {  // 该表没有索引
             index_col_names.clear();
@@ -427,7 +424,7 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
                 std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, x->tab_name, query->conds, index_col_names);
         } else {  // 存在索引
             table_scan_executors =
-                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, x->tab_name, query->conds, index_col_names);
+                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, x->tab_name, left_cols, index_col_names);
         }
 
         plannerRoot = std::make_shared<DMLPlan>(T_Delete, table_scan_executors, x->tab_name,
@@ -439,7 +436,9 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
         // 只有一张表，不需要进行物理优化了
         // int index_no = get_indexNo(x->tab_name, query->conds);
         std::vector<std::string> index_col_names;
-        bool index_exist = get_index_cols(x->tab_name, query->conds, index_col_names);
+        std::vector<Condition> left_cols;
+        bool index_exist = get_index_cols_left(x->tab_name, query->conds, index_col_names, left_cols);
+        // bool index_exist = get_index_cols(x->tab_name, query->conds, index_col_names);
 
         if (index_exist == false) {  // 该表没有索引
             index_col_names.clear();
@@ -447,7 +446,7 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
                 std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, x->tab_name, query->conds, index_col_names);
         } else {  // 存在索引
             table_scan_executors =
-                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, x->tab_name, query->conds, index_col_names);
+                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, x->tab_name, left_cols, index_col_names);
         }
         plannerRoot = std::make_shared<DMLPlan>(T_Update, table_scan_executors, x->tab_name,
                                                 std::vector<Value>(), query->conds,
