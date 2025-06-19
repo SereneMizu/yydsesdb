@@ -57,35 +57,27 @@ public:
     std::shared_ptr<PortalStmt> start(std::shared_ptr<Plan> plan, Context *context)
     {
         // 这里可以将select进行拆分，例如：一个select，带有return的select等
-        std::cout << "开始 获取算子" << std::endl;
         if (auto x = std::dynamic_pointer_cast<OtherPlan>(plan))
         {
-            std::cout << "开始 dynamic_pointer_cast OtherPlan" << std::endl;
             return std::make_shared<PortalStmt>(PORTAL_CMD_UTILITY, std::vector<TabCol>(), std::unique_ptr<AbstractExecutor>(), plan);
         }
         else if (auto x = std::dynamic_pointer_cast<SetKnobPlan>(plan))
         {
-            std::cout << "开始 dynamic_pointer_cast SetKnobPlan" << std::endl;
             return std::make_shared<PortalStmt>(PORTAL_CMD_UTILITY, std::vector<TabCol>(), std::unique_ptr<AbstractExecutor>(), plan);
         }
         else if (auto x = std::dynamic_pointer_cast<DDLPlan>(plan))
         {
-            std::cout << "开始 dynamic_pointer_cast DDLPlan" << std::endl;
             return std::make_shared<PortalStmt>(PORTAL_MULTI_QUERY, std::vector<TabCol>(), std::unique_ptr<AbstractExecutor>(), plan);
         }
         else if (auto x = std::dynamic_pointer_cast<DMLPlan>(plan))
         {
-            std::cout << "开始 dynamic_pointer_cast DMLPlan" << std::endl;
+
             switch (x->tag)
             {
             case T_select:
             {
-                std::cout << "开始 T_select" << std::endl;
-                std::cout << "开始 dynamic_pointer_cast" << std::endl;
                 std::shared_ptr<ProjectionPlan> p = std::dynamic_pointer_cast<ProjectionPlan>(x->subplan_);
-                std::cout << "开始 convert_plan_executor" << std::endl;
                 std::unique_ptr<AbstractExecutor> root = convert_plan_executor(p, context);
-                std::cout << "开始 make_shared" << std::endl;
                 return std::make_shared<PortalStmt>(PORTAL_ONE_SELECT, std::move(p->sel_cols_), std::move(root), plan);
             }
 
@@ -118,10 +110,8 @@ public:
 
             case T_Insert:
             {
-                std::cout << "开始 make_unique" << std::endl;
                 std::unique_ptr<AbstractExecutor> root =
                     std::make_unique<InsertExecutor>(sm_manager_, x->tab_name_, x->values_, context);
-                std::cout << "开始 make_shared" << std::endl;
                 return std::make_shared<PortalStmt>(PORTAL_DML_WITHOUT_SELECT, std::vector<TabCol>(), std::move(root), plan);
             }
 
@@ -140,37 +130,28 @@ public:
     // 遍历算子树并执行算子生成执行结果
     void run(std::shared_ptr<PortalStmt> portal, QlManager *ql, txn_id_t *txn_id, Context *context)
     {
-        printf("开始 run\n");
         switch (portal->tag)
         {
         case PORTAL_ONE_SELECT:
         {
-            printf("开始 PORTAL_ONE_SELECT\n");
             ql->select_from(std::move(portal->root), std::move(portal->sel_cols), context);
-            printf("结束 PORTAL_ONE_SELECT\n");
             break;
         }
 
         case PORTAL_DML_WITHOUT_SELECT:
         {
-            printf("开始 PORTAL_DML_WITHOUT_SELECT\n");
             ql->run_dml(std::move(portal->root));
-            printf("结束 PORTAL_DML_WITHOUT_SELECT\n");
             break;
         }
         case PORTAL_MULTI_QUERY:
         {
-            printf("开始 PORTAL_MULTI_QUERY\n");
             ql->run_mutli_query(portal->plan, context);
-            printf("结束 PORTAL_MULTI_QUERY\n");
 
             break;
         }
         case PORTAL_CMD_UTILITY:
         {
-            printf("开始 PORTAL_CMD_UTILITY\n");
             ql->run_cmd_utility(portal->plan, txn_id, context);
-            printf("结束 PORTAL_CMD_UTILITY\n");
             break;
         }
         default:
@@ -178,7 +159,6 @@ public:
             throw InternalError("Unexpected field type");
         }
         }
-        printf("结束 run\n");
     }
 
     // 清空资源
@@ -188,27 +168,22 @@ public:
     {
         if (auto x = std::dynamic_pointer_cast<ProjectionPlan>(plan))
         {
-            std::cout << "开始 ProjectionPlan" << std::endl;
             return std::make_unique<ProjectionExecutor>(convert_plan_executor(x->subplan_, context),
                                                         x->sel_cols_);
         }
         else if (auto x = std::dynamic_pointer_cast<ScanPlan>(plan))
         {
-            std::cout << "开始 ScanPlan" << std::endl;
             if (x->tag == T_SeqScan)
             {
-                std::cout << "结束 ScanPlan T_SeqScan" << std::endl;
                 return std::make_unique<SeqScanExecutor>(sm_manager_, x->tab_name_, x->conds_, context);
             }
             else
             {
-                std::cout << "结束 ScanPlan 其他" << std::endl;
                 return std::make_unique<IndexScanExecutor>(sm_manager_, x->tab_name_, x->conds_, x->index_col_names_, context);
             }
         }
         else if (auto x = std::dynamic_pointer_cast<JoinPlan>(plan))
         {
-            std::cout << "开始 JoinPlan" << std::endl;
             std::unique_ptr<AbstractExecutor> left = convert_plan_executor(x->left_, context);
             std::unique_ptr<AbstractExecutor> right = convert_plan_executor(x->right_, context);
             std::unique_ptr<AbstractExecutor> join = std::make_unique<NestedLoopJoinExecutor>(
@@ -218,7 +193,6 @@ public:
         }
         else if (auto x = std::dynamic_pointer_cast<SortPlan>(plan))
         {
-            std::cout << "开始 SortPlan" << std::endl;
             return std::make_unique<SortExecutor>(convert_plan_executor(x->subplan_, context),
                                                   x->sel_col_, x->is_desc_);
         }

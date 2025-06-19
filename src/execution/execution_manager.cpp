@@ -47,7 +47,6 @@ const char *help_info = "Supported SQL syntax:\n"
 // 主要负责执行DDL语句
 void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context)
 {
-    printf("开始 QlManager::run_mutli_query\n");
 
     if (auto x = std::dynamic_pointer_cast<DDLPlan>(plan))
     {
@@ -55,32 +54,26 @@ void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context)
         {
         case T_CreateTable:
         {
-            printf("开始 T_CreateTable\n");
             sm_manager_->create_table(x->tab_name_, x->cols_, context);
-            printf("结束 T_CreateTable\n");
             break;
         }
         case T_DropTable:
         {
-            printf("开始 T_DropTable\n");
             sm_manager_->drop_table(x->tab_name_, context);
             break;
         }
         case T_CreateIndex:
         {
-            printf("开始 T_CreateIndex\n");
             sm_manager_->create_index(x->tab_name_, x->tab_col_names_, context);
             break;
         }
         case T_DropIndex:
         {
-            printf("开始 T_DropIndex\n");
             sm_manager_->drop_index(x->tab_name_, x->tab_col_names_, context);
             break;
         }
         case T_ShowIndex:
         {
-            printf("开始 T_ShowIndex\n");
             sm_manager_->show_index(x->tab_name_, context);
             break;
         }
@@ -89,7 +82,6 @@ void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context)
             break;
         }
     }
-    printf("结束 QlManager::run_mutli_query\n");
 }
 
 // 执行help; show tables; desc table; begin; commit; abort;语句
@@ -171,7 +163,6 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
 void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, std::vector<TabCol> sel_cols,
                             Context *context)
 {
-    std::cout<<"开始select_form"<<std::endl;
     std::vector<std::string> captions;
     captions.reserve(sel_cols.size());
     for (auto &sel_col : sel_cols)
