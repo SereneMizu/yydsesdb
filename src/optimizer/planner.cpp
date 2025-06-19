@@ -102,6 +102,7 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
                 }
             }
         }
+        middleColomnNames.clear();
     }
     return !index_col_names.empty();
 }
