@@ -79,35 +79,29 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
             i++;
         }
         unsigned long curPosition = 0;
-        bool isRange = false;
         while (curPosition < middleColomnNames.size()) {
-            if (!isEqual[curPosition].matched) {
+            if (!isEqual[curPosition].matched && !isNotEqual[curPosition].matched) {
                 break;
             }
             curPosition++;
-        }
-        if (max < middleColomnNames.size() && isEqual[curPosition].matched) {
-            isRange = true;
-            curPosition += 1;
         }
         if (curPosition > max) {
             max = curPosition;
             index_col_names = std::move(middleColomnNames);
             left_conds.clear();
-            for (unsigned long i = 0; i < curPosition-1; i++) {
+            for (unsigned long i = 0; i < curPosition; i++) {
                 if (isEqual[i].matched) {
                     left_conds.push_back(curr_conds[isEqual[i].condId]);
                 }
-            }
-            if (isRange) {
-                for (auto &cond : curr_conds) {
-                    if (cond.lhs_col.col_name == index_col_names[i]) {
-                        left_conds.push_back(cond);
+                if (isNotEqual[i].matched) {
+                    for (auto &cond : curr_conds) {
+                        if (cond.lhs_col.col_name == index_col_names[i]) {
+                            left_conds.push_back(cond);
+                        }
                     }
                 }
             }
         }
-        middleColomnNames.clear();
     }
     return !index_col_names.empty();
 }
