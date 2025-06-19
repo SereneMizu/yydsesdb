@@ -179,14 +179,10 @@ class IndexScanExecutor : public AbstractExecutor {
             offset += col.len;
         }
         auto ih_ = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index_col_names_)).get();
-        left = ih_->lower_bound(lowKey.data);
-        right = ih_->upper_bound(highKey.data);
-        if(left.page_no>right.page_no||(left.page_no==right.page_no && left.slot_no>=right.slot_no)){
-            scan_ = std::make_unique<IxScan>(ih_, ih_->leaf_begin(), ih_->leaf_end(), sm_manager_->get_bpm());
-        }
-        else{
-            scan_ = std::make_unique<IxScan>(ih_, left, right, sm_manager_->get_bpm());
-        }
+        // left = ih_->lower_bound(lowKey.data);
+        // right = ih_->upper_bound(highKey.data);
+        scan_ = std::make_unique<IxScan>(ih_, ih_->leaf_begin(), ih_->leaf_end(), sm_manager_->get_bpm());
+        // scan_ = std::make_unique<IxScan>(ih_, left, right, sm_manager_->get_bpm());
         if (scan_->is_end()) {
             return;
         }
