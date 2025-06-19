@@ -36,7 +36,7 @@ bool Planner::get_index_cols(std::string tab_name, std::vector<Condition> curr_c
     if (tab.is_index(index_col_names)) return true;
     return false;
 }
-bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> curr_conds, std::vector<std::string> &index_col_names,std::vector<Condition> &left_conds) {
+bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> curr_conds, std::vector<std::string> &index_col_names, std::vector<Condition> &left_conds) {
     TabMeta &table = sm_manager_->db_.get_table(tab_name);
     if (curr_conds.empty() || table.indexes.empty())
         return false;
@@ -52,13 +52,15 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
 
         unsigned long i = 0;
         for (auto &cond : curr_conds) {
+            auto it = std::find(middleColomnNames.begin(), middleColomnNames.end(), cond.lhs_col.col_name);
+            if (it == middleColomnNames.end()) continue;
             unsigned long position = std::distance(middleColomnNames.begin(), std::find(middleColomnNames.begin(), middleColomnNames.end(), cond.lhs_col.col_name));
             switch (cond.op) {
                 case OP_EQ:
                     isEqual[position] = {true, i};
                     break;
                 case OP_NE:
-                    break;
+                    continue;
                 case OP_LT:
                     isNotEqual[position] = {true, i};
                     break;
@@ -77,23 +79,23 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
             i++;
         }
         unsigned long curPosition = 0;
-        while(curPosition < middleColomnNames.size()){
-            if(!isEqual[curPosition].matched&&!isNotEqual[curPosition].matched){
+        while (curPosition < middleColomnNames.size()) {
+            if (!isEqual[curPosition].matched && !isNotEqual[curPosition].matched) {
                 break;
             }
             curPosition++;
         }
-        if(curPosition > max){
+        if (curPosition > max) {
             max = curPosition;
             index_col_names = std::move(middleColomnNames);
             left_conds.clear();
-            for(unsigned long i = 0;i < curPosition; i++){
-                if(isEqual[i].matched){
+            for (unsigned long i = 0; i < curPosition; i++) {
+                if (isEqual[i].matched) {
                     left_conds.push_back(curr_conds[isEqual[i].condId]);
                 }
-                if(isNotEqual[i].matched){
-                    for(auto &cond:curr_conds){
-                        if(cond.lhs_col.col_name == index_col_names[i]){
+                if (isNotEqual[i].matched) {
+                    for (auto &cond : curr_conds) {
+                        if (cond.lhs_col.col_name == index_col_names[i]) {
                             left_conds.push_back(cond);
                         }
                     }
@@ -212,7 +214,7 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query) {
         // int index_no = get_indexNo(tables[i], curr_conds);
         std::vector<std::string> index_col_names;
         std::vector<Condition> left_cols;
-        bool index_exist = get_index_cols_left(tables[i], curr_conds, index_col_names,left_cols);
+        bool index_exist = get_index_cols_left(tables[i], curr_conds, index_col_names, left_cols);
         // bool index_exist = get_index_cols(tables[i], curr_conds, index_col_names);
         if (index_exist == false) {  // 该表没有索引
             index_col_names.clear();
