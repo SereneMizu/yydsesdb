@@ -70,7 +70,7 @@ class UpdateExecutor : public AbstractExecutor {
                         }
                     }
                     if (conflict) {
-                        throw RMDBError("Unique index violation on update.");
+                        throw RMDBError("index is exist");
                     }
                 }
             }

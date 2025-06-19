@@ -584,7 +584,21 @@ Rid IxIndexHandle::get_rid(const Iid &iid) const {
  * 可用*(int *)key转换回去
  */
 Iid IxIndexHandle::lower_bound(const char *key) {
-    return Iid{-1, -1};
+    auto page = find_leaf_page(key, Operation::FIND, nullptr).first;
+    if (!page) {
+        return Iid{-1, -1};
+    }
+    Iid result;
+    const int idx = page->lower_bound(key);
+    if (idx == page->get_size() && page->get_page_no() != file_hdr_->last_leaf_) {
+        result.page_no = page->get_next_leaf();
+        result.slot_no = 0;
+    } else {
+        result.page_no = page->get_page_no();
+        result.slot_no = idx;
+    }
+    buffer_pool_manager_->unpin_page(page->get_page_id(), false);
+    return result;
 }
 
 /**
@@ -594,7 +608,21 @@ Iid IxIndexHandle::lower_bound(const char *key) {
  * @return Iid
  */
 Iid IxIndexHandle::upper_bound(const char *key) {
-    return Iid{-1, -1};
+    auto page = find_leaf_page(key, Operation::FIND, nullptr).first;
+    if (!page) {
+        return Iid{-1, -1};
+    }
+    Iid result;
+    const int idx = page->upper_bound(key);
+    if (idx == page->get_size() && page->get_page_no() != file_hdr_->last_leaf_) {
+        result.page_no = page->get_next_leaf();
+        result.slot_no = 0;
+    } else {
+        result.page_no = page->get_page_no();
+        result.slot_no = idx;
+    }
+    buffer_pool_manager_->unpin_page(page->get_page_id(), false);
+    return result;
 }
 
 /**

@@ -1,20 +1,20 @@
-/* Copyright (c) 2023 Renmin University of China
-RMDB is licensed under Mulan PSL v2.
-You can use this software according to the terms and conditions of the Mulan PSL v2.
-You may obtain a copy of Mulan PSL v2 at:
-        http://license.coscl.org.cn/MulanPSL2
-THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
-EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
-MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
-See the Mulan PSL v2 for more details. */
+// /* Copyright (c) 2023 Renmin University of China
+// RMDB is licensed under Mulan PSL v2.
+// You can use this software according to the terms and conditions of the Mulan PSL v2.
+// You may obtain a copy of Mulan PSL v2 at:
+//         http://license.coscl.org.cn/MulanPSL2
+// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+// EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+// MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+// See the Mulan PSL v2 for more details. */
 
-#pragma once
+// #pragma once
 
-#include "execution_defs.h"
-#include "execution_manager.h"
-#include "executor_abstract.h"
-#include "index/ix.h"
-#include "system/sm.h"
+// #include "execution_defs.h"
+// #include "execution_manager.h"
+// #include "executor_abstract.h"
+// #include "index/ix.h"
+// #include "system/sm.h"
 
 class IndexScanExecutor : public AbstractExecutor {
    private:
@@ -26,13 +26,15 @@ class IndexScanExecutor : public AbstractExecutor {
     size_t len_;                        // 选取出来的一条记录的长度
     std::vector<Condition> fed_conds_;  // 扫描条件，和conds_字段相同
 
-    std::vector<std::string> index_col_names_;  // index scan涉及到的索引包含的字段
-    IndexMeta index_meta_;                      // index scan涉及到的索引元数据
+    std::vector<std::string> index_col_names_;
+    IndexMeta index_meta_;
 
     Rid rid_;
     std::unique_ptr<RecScan> scan_;
 
     SmManager *sm_manager_;
+    Iid left;
+    Iid right;
 
    public:
     IndexScanExecutor(SmManager *sm_manager, std::string tab_name, std::vector<Condition> conds, std::vector<std::string> index_col_names,
@@ -67,6 +69,56 @@ class IndexScanExecutor : public AbstractExecutor {
             }
         }
         fed_conds_ = conds_;
+
+        RmRecord lowKey(index_meta_.col_tot_len), highKey(index_meta_.col_tot_len);
+
+        int offset = 0;
+        for (const auto &col : index_meta_.cols) {
+            Value high = create_bound_value(col.type, true, col.len);
+            Value low = create_bound_value(col.type, false, col.len);
+            for (auto cond : fed_conds_) {
+                if (cond.lhs_col.col_name == col.name && cond.is_rhs_val) {
+                    TabCol rightCol;
+                    rightCol.col_name = cond.lhs_col.col_name;
+                    rightCol.tab_name = tab_name_;
+                    auto rightColMeta = get_col(cols_, rightCol);
+                    if (cond.op == OP_EQ) {
+                        if (ix_compare(cond.rhs_val.raw->data, low.raw->data, rightColMeta->type, col.len) == 1) low = cond.rhs_val;
+                        if (ix_compare(cond.rhs_val.raw->data, high.raw->data, rightColMeta->type, col.len) == -1) high = cond.rhs_val;
+                    } else if (cond.op == OP_GT || cond.op == OP_GE) {
+                        if (ix_compare(cond.rhs_val.raw->data, low.raw->data, rightColMeta->type, col.len) == 1) low = cond.rhs_val;
+                    } else if (cond.op == OP_LT || cond.op == OP_LE) {
+                        if (ix_compare(cond.rhs_val.raw->data, high.raw->data, rightColMeta->type, col.len) == -1) high = cond.rhs_val;
+                    }
+                }
+            }
+            memcpy(highKey.data + offset, high.raw->data, col.len);
+            memcpy(lowKey.data + offset, low.raw->data, col.len);
+            offset += col.len;
+        }
+        auto ih_ = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index_col_names_)).get();
+        left = ih_->lower_bound(lowKey.data);
+        right = ih_->upper_bound(highKey.data);
+    }
+    Value create_bound_value(ColType type, bool is_upper, size_t len) {
+        Value val;
+        switch (type) {
+            case TYPE_INT:
+                val.set_int(is_upper ? INT32_MAX : INT32_MIN);
+                break;
+            case TYPE_FLOAT:
+                val.set_float(is_upper ? __FLT_MAX__ : -__FLT_MAX__);
+                break;
+            case TYPE_STRING: {
+                char fill_char = is_upper ? static_cast<char>(255) : static_cast<char>(0);
+                val.set_str(std::string(len, fill_char));
+                break;
+            }
+            default:
+                throw RMDBError("Unsupported column type for index scan");
+        }
+        val.init_raw(len);
+        return val;
     }
     bool mainJudge(Condition &cond, RmRecord *aim) {
         ColType type;
@@ -131,7 +183,7 @@ class IndexScanExecutor : public AbstractExecutor {
     }
     void beginTuple() override {
         auto indexHandle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index_col_names_)).get();
-        scan_ = std::make_unique<IxScan>(indexHandle, indexHandle->leaf_begin(), indexHandle->leaf_end(), sm_manager_->get_bpm());
+        scan_ = std::make_unique<IxScan>(indexHandle, left, right, sm_manager_->get_bpm());
         if (scan_->is_end()) {
             return;
         }
