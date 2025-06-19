@@ -79,29 +79,35 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
             i++;
         }
         unsigned long curPosition = 0;
+        bool isRange = false;
         while (curPosition < middleColomnNames.size()) {
-            if (!isEqual[curPosition].matched && !isNotEqual[curPosition].matched) {
+            if (!isEqual[curPosition].matched) {
                 break;
             }
             curPosition++;
+        }
+        if (max < middleColomnNames.size() && isEqual[curPosition].matched) {
+            isRange = true;
+            curPosition += 1;
         }
         if (curPosition > max) {
             max = curPosition;
             index_col_names = std::move(middleColomnNames);
             left_conds.clear();
-            for (unsigned long i = 0; i < curPosition; i++) {
+            for (unsigned long i = 0; i < curPosition-1; i++) {
                 if (isEqual[i].matched) {
                     left_conds.push_back(curr_conds[isEqual[i].condId]);
                 }
-                if (isNotEqual[i].matched) {
-                    for (auto &cond : curr_conds) {
-                        if (cond.lhs_col.col_name == index_col_names[i]) {
-                            left_conds.push_back(cond);
-                        }
+            }
+            if (isRange) {
+                for (auto &cond : curr_conds) {
+                    if (cond.lhs_col.col_name == index_col_names[i]) {
+                        left_conds.push_back(cond);
                     }
                 }
             }
         }
+        middleColomnNames.clear();
     }
     return !index_col_names.empty();
 }
@@ -214,15 +220,15 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query) {
         // int index_no = get_indexNo(tables[i], curr_conds);
         std::vector<std::string> index_col_names;
         std::vector<Condition> left_cols;
-        // bool index_exist = get_index_cols_left(tables[i], curr_conds, index_col_names, left_cols);
-        bool index_exist = get_index_cols(tables[i], curr_conds, index_col_names);
+        bool index_exist = get_index_cols_left(tables[i], curr_conds, index_col_names, left_cols);
+        // bool index_exist = get_index_cols(tables[i], curr_conds, index_col_names);
         if (index_exist == false) {  // 该表没有索引
             index_col_names.clear();
             table_scan_executors[i] =
                 std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, tables[i], curr_conds, index_col_names);
         } else {  // 存在索引
             table_scan_executors[i] =
-                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, tables[i], curr_conds, index_col_names);
+                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, tables[i], left_cols, index_col_names);
         }
     }
     // 只有一个表，不需要join。
