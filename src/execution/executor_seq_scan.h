@@ -69,6 +69,7 @@ class SeqScanExecutor : public AbstractExecutor {
         if (scan_->is_end()) {
             return;
         }
+        usleep(1000);
         while (!scan_->is_end()) {
             bool judge = true;
             rid_ = scan_->rid();
