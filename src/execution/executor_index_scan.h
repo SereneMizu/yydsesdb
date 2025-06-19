@@ -201,6 +201,9 @@ class IndexScanExecutor : public AbstractExecutor {
                 break;
             }
             scan_->next();
+            if (scan_->is_end()) {
+                break;
+            }
         }
         return;
     }
@@ -224,6 +227,9 @@ class IndexScanExecutor : public AbstractExecutor {
                 break;
             }
             scan_->next();
+            if (scan_->is_end()) {
+                break;
+            }
         }
     }
 

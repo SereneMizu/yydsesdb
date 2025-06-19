@@ -1,12 +1,12 @@
-/* Copyright (c) 2023 Renmin University of China
-RMDB is licensed under Mulan PSL v2.
-You can use this software according to the terms and conditions of the Mulan PSL v2.
-You may obtain a copy of Mulan PSL v2 at:
-        http://license.coscl.org.cn/MulanPSL2
-THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
-EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
-MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
-See the Mulan PSL v2 for more details. */
+// /* Copyright (c) 2023 Renmin University of China
+// RMDB is licensed under Mulan PSL v2.
+// You can use this software according to the terms and conditions of the Mulan PSL v2.
+// You may obtain a copy of Mulan PSL v2 at:
+//         http://license.coscl.org.cn/MulanPSL2
+// THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
+// EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
+// MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+// See the Mulan PSL v2 for more details. */
 
 #include "ix_index_handle.h"
 
@@ -22,15 +22,6 @@ int IxNodeHandle::lower_bound(const char *target) const {
     // Todo:
     // 查找当前节点中第一个大于等于target的key，并返回key的位置给上层
     // 提示: 可以采用多种查找方式，如顺序遍历、二分查找等；使用ix_compare()函数进行比较
-    // for (int i = 0; i < page_hdr->num_key; i++)
-    // {
-    //     int res = ix_compare(get_key(i), target, file_hdr->col_types_, file_hdr->col_lens_);
-    //     if (res == 1 || res == 0)
-    //     {
-    //         return i;
-    //     }
-    // }
-    // return page_hdr->num_key;
     int low = 0;
     int high = page_hdr->num_key - 1;
     int result = page_hdr->num_key;
@@ -59,13 +50,6 @@ int IxNodeHandle::upper_bound(const char *target) const {
     // Todo:
     // 查找当前节点中第一个大于target的key，并返回key的位置给上层
     // 提示: 可以采用多种查找方式：顺序遍历、二分查找等；使用ix_compare()函数进行比较
-    // for (int i = 0; i < page_hdr->num_key; i++) {
-    //     int res = ix_compare(get_key(i), target, file_hdr->col_types_, file_hdr->col_lens_);
-    //     if (res == 1) {
-    //         return i;
-    //     }
-    // }
-    // return page_hdr->num_key;
     int low = 0;
     int high = page_hdr->num_key - 1;
     int result = page_hdr->num_key;
@@ -353,10 +337,11 @@ void IxIndexHandle::insert_into_parent(IxNodeHandle *old_node, const char *key, 
         update_root_page_no(newRootNode->get_page_no());
         old_node->page_hdr->parent = newRootNode->get_page_no();
         new_node->page_hdr->parent = newRootNode->get_page_no();
+        file_hdr_->root_page_ = newRootNode->get_page_no();
         buffer_pool_manager_->unpin_page(newRootNode->get_page_id(), true);
     } else {
         auto newRootNode = fetch_node(old_node->page_hdr->parent);
-        newRootNode->insert_pair(newRootNode->find_child(old_node), key, {new_node->get_page_no(), -1});
+        newRootNode->insert_pair(newRootNode->find_child(old_node) + 1, key, {new_node->get_page_no(), -1});
         if (newRootNode->get_size() >= newRootNode->get_max_size()) {
             auto newRootNodeNext = split(newRootNode);
             insert_into_parent(newRootNode, newRootNodeNext->get_key(0), newRootNodeNext, transaction);
