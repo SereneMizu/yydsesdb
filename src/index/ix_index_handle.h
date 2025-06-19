@@ -26,21 +26,14 @@ inline int ix_compare(const char *a, const char *b, ColType type, int col_len) {
         case TYPE_INT: {
             int ia = *(int *)a;
             int ib = *(int *)b;
-            std::cout<<ia<<std::endl;
-            std::cout<<ib<<std::endl;
             return (ia < ib) ? -1 : ((ia > ib) ? 1 : 0);
         }
         case TYPE_FLOAT: {
             float fa = *(float *)a;
             float fb = *(float *)b;
-            std::cout<<fa<<std::endl;
-            std::cout<<fb<<std::endl;
             return (fa < fb) ? -1 : ((fa > fb) ? 1 : 0);
         }
         case TYPE_STRING: {
-            std::cout<<a<<std::endl;
-            std::cout<<b<<std::endl;
-            std::cout<< memcmp(a, b, col_len)<<std::endl;
             if(memcmp(a, b, col_len)<0){
                 return -1;
             }

@@ -72,7 +72,7 @@ class IndexScanExecutor : public AbstractExecutor {
 
         RmRecord lowKey(index_meta_.col_tot_len), highKey(index_meta_.col_tot_len);
 
-        int offset = 0;
+        size_t offset = 0;
         for (const auto &col : index_meta_.cols) {
             Value high = create_bound_value(col.type, true, col.len);
             Value low = create_bound_value(col.type, false, col.len);
