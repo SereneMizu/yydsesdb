@@ -306,6 +306,10 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
         indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
     }
     ihs_.emplace(ix_manager_->get_index_name(tab_name, ColomnMetas), std::move(indexHandler));
+    //尝试加个回车
+    std::fstream outfile;
+    outfile.open("output.txt", std::ios::out | std::ios::app);
+    outfile << '\n';
 }
 /**
  * @description: 删除索引
@@ -329,6 +333,7 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<std::s
     std::cout << "开始erase" << std::endl;
     db_.get_table(tab_name).indexes.erase(db_.get_table(tab_name).get_index_meta(col_names));
     ihs_.erase(ix_manager_->get_index_name(tab_name, col_names));
+    
 }
 
 /**

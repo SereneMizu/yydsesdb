@@ -3016,6 +3016,23 @@ select * from warehouse where w_id = 12;
 select * from warehouse where w_id = 13;
 select * from warehouse where w_id = 14;
 select * from warehouse where w_id = 15;
+
+delete from warehouse where w_id = 930;
+delete from warehouse where w_id = 931;
+delete from warehouse where w_id = 932;
+delete from warehouse where w_id = 933;
+delete from warehouse where w_id = 934;
+delete from warehouse where w_id = 935;
+delete from warehouse where w_id = 936;
+delete from warehouse where w_id = 937;
+delete from warehouse where w_id = 938;
+delete from warehouse where w_id = 939;
+delete from warehouse where w_id = 940;
+delete from warehouse where w_id = 941;
+delete from warehouse where w_id = 942;
+delete from warehouse where w_id = 943;
+delete from warehouse where w_id = 944;
+
 select * from warehouse where w_id = 16;
 select * from warehouse where w_id = 17;
 select * from warehouse where w_id = 18;
@@ -6003,7 +6020,24 @@ select * from warehouse where w_id = 2999;
 select * from warehouse where w_id = 3000;
 -- 后台计时结束
 
-create index warehouse(w_id);
+
+select from warehouse where w_id = 930;
+select from warehouse where w_id = 931;
+select from warehouse where w_id = 932;
+select from warehouse where w_id = 933;
+select from warehouse where w_id = 934;
+select from warehouse where w_id = 935;
+select from warehouse where w_id = 936;
+select from warehouse where w_id = 937;
+select from warehouse where w_id = 938;
+select from warehouse where w_id = 939;
+select from warehouse where w_id = 940;
+select from warehouse where w_id = 941;
+select from warehouse where w_id = 942;
+select from warehouse where w_id = 943;
+select from warehouse where w_id = 944;
+
+create index warehouse(w_id,name);
 
 -- 后台计时开始
 select * from warehouse where w_id = 1;
@@ -6018,6 +6052,21 @@ select * from warehouse where w_id = 9;
 select * from warehouse where w_id = 10;
 select * from warehouse where w_id = 11;
 select * from warehouse where w_id = 12;
+delete from warehouse where w_id = 930;
+delete from warehouse where w_id = 931;
+delete from warehouse where w_id = 932;
+delete from warehouse where w_id = 933;
+delete from warehouse where w_id = 934;
+delete from warehouse where w_id = 935;
+delete from warehouse where w_id = 936;
+delete from warehouse where w_id = 937;
+delete from warehouse where w_id = 938;
+delete from warehouse where w_id = 939;
+delete from warehouse where w_id = 940;
+delete from warehouse where w_id = 941;
+delete from warehouse where w_id = 942;
+delete from warehouse where w_id = 943;
+delete from warehouse where w_id = 944;
 select * from warehouse where w_id = 13;
 select * from warehouse where w_id = 14;
 select * from warehouse where w_id = 15;
