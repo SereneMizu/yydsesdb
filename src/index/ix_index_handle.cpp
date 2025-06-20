@@ -103,7 +103,13 @@ page_id_t IxNodeHandle::internal_lookup(const char *key) {
     // 3. 返回页面编号
     // 获取key的下一个位置，即子树的位置
     int idx = upper_bound(key);
-    auto id = value_at(idx - 1);
+    page_id_t id;
+    if(idx == 0){
+        id = value_at(0);
+    }
+    else{
+        id = value_at(idx - 1);
+    }
     return id;
 }
 
@@ -290,9 +296,9 @@ IxNodeHandle *IxIndexHandle::split(IxNodeHandle *node) {
     node->page_hdr->num_key = leftLength;
     if (nextNode->is_leaf_page()) {
         nextNode->page_hdr->next_leaf = node->get_next_leaf();
-        nextNode->page_hdr->prev_leaf = node->get_page_no();
         auto nextLeaf = fetch_node(nextNode->get_next_leaf());
         node->page_hdr->next_leaf = nextNode->get_page_no();
+        nextNode->page_hdr->prev_leaf = node->get_page_no();
         nextLeaf->page_hdr->prev_leaf = nextNode->get_page_no();
         buffer_pool_manager_->unpin_page(nextLeaf->get_page_id(), true);
     } else {
