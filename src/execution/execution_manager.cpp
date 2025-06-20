@@ -193,13 +193,13 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
           if (Tuple == nullptr) {
             break;
         }
-        
+
         // 打印表头
         if(!printed_header) {
+
             rec_printer.print_separator(context);
             rec_printer.print_record(captions, context);
             rec_printer.print_separator(context);
-
             
             outfile << "|";
             for (int i = 0; i < captions.size(); ++i)
