@@ -83,7 +83,7 @@ bool IxNodeHandle::leaf_lookup(const char *key, Rid **value) {
     // 3. 如果存在，获取key对应的Rid，并赋值给传出参数value
     // 提示：可以调用lower_bound()和get_rid()函数。
     int idx = lower_bound(key);
-    if (idx == page_hdr->num_key|| ix_compare(key,get_key(idx),file_hdr->col_types_,file_hdr->col_lens_)) {
+    if (idx == page_hdr->num_key|| ix_compare(key,get_key(idx),file_hdr->col_types_,file_hdr->col_lens_)!=0) {
         // 超了
         return false;
     }
@@ -376,6 +376,7 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
     if (judge) {
         if (isFulled) {
             auto rightNode = split(leafNode);
+            
             if (file_hdr_->last_leaf_ == leafNode->get_page_no()) file_hdr_->last_leaf_ = rightNode->get_page_no();
            
             insert_into_parent(leafNode, rightNode->get_key(0), rightNode, transaction);
@@ -383,7 +384,7 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
         }
     }
     buffer_pool_manager_->unpin_page(leafNode->get_page_id(), true);
-    return judge;
+    return leafNode->get_page_id().page_no;
 }
 
 /**
