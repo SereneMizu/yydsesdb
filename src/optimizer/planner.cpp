@@ -49,21 +49,17 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
         }
         std::vector<MatchState> isEqual(middleColomnNames.size(), {false, static_cast<size_t>(-1)});
         std::vector<MatchState> isNotEqual(middleColomnNames.size(), {false, static_cast<size_t>(-1)});
-
         unsigned long i = 0;
         for (auto &cond : curr_conds) {
             auto it = std::find(middleColomnNames.begin(), middleColomnNames.end(), cond.lhs_col.col_name);
             if (it == middleColomnNames.end()) continue;
             unsigned long position = std::distance(middleColomnNames.begin(), std::find(middleColomnNames.begin(), middleColomnNames.end(), cond.lhs_col.col_name));
-            switch (cond.op) {
-                case OP_EQ:
-                    isEqual[position] = {true, i};
-                    break;
-                case OP_NE:
-                    continue;
-                default:
+            if (cond.op == OP_EQ) {
+                isEqual[position] = {true, i};
+            } else if (cond.op == OP_NE) {
+                continue;
+            } else {
                 isNotEqual[position] = {true, i};
-                    break;
             }
             i++;
         }
@@ -77,7 +73,7 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
             curPosition++;
         }
         while (curPosition < middleColomnNames.size()) {
-            if (!isNotEqual[isNotPosition+curPosition].matched) {
+            if (!isNotEqual[isNotPosition + curPosition].matched) {
                 break;
             }
             isBetween = true;
@@ -91,11 +87,10 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
                 for (unsigned long i = 0; i < curPosition; i++) {
                     left_conds.push_back(curr_conds[isEqual[i].condId]);
                 }
-                for(unsigned long i = 0; i < isNotPosition; i++){
-                    left_conds.push_back(curr_conds[isNotEqual[i+curPosition].condId]);
+                for (unsigned long i = 0; i < isNotPosition; i++) {
+                    left_conds.push_back(curr_conds[isNotEqual[i + curPosition].condId]);
                 }
-            }
-            else{
+            } else {
                 for (unsigned long i = 0; i < curPosition; i++) {
                     left_conds.push_back(curr_conds[isEqual[i].condId]);
                 }
