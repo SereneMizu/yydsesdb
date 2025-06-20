@@ -26,7 +26,7 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN EXIT HELP TXN_BEGIN TXN_CO
 // non-keywords
 %token LEQ NEQ GEQ T_EOF
 
-%token AVG SUM COUNT MAX MIN AS GROUP HAVING IN
+%token AVG SUM COUNT MAX MIN AS GROUP HAVING IN LIMIT
 
 // type-specific tokens
 %token <sv_str> IDENTIFIER VALUE_STRING
@@ -59,6 +59,7 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN EXIT HELP TXN_BEGIN TXN_CO
 %type <orderby_clause_ptr> opt_order_clause
 %type <orderby_item_ptr> order_single_item
 %type <orderby_item_vec_ptr> order_item_list 
+%type <sv_limit> limit_clause limit_clause_opt
 
 %%
 start:
@@ -85,11 +86,39 @@ start:
     ;
 
 select_stmt:
-        SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause
+        SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause limit_clause_opt
     {
-        $$ = std::make_shared<SelectStmt>($2, $4, $5, $6, $7);
+        // $$ = std::make_shared<SelectStmt>($2, $4, $5, $6, $7, $8);
+        $$ = std::make_shared<SelectStmt>(
+            std::move($2), // selector -> cols_
+            std::move($4), // tableList -> tabs_
+            std::move($5), // optWhereClause -> conds_
+            std::move($6), // opt_order_clause -> order_
+            std::move($7), // opt_group_clause -> group_by_
+            std::move($8)  // limit_clause_opt -> limit_clause_
+        );
+        // $$ = std::make_shared<SelectStmt>(); // 暂时只调用默认构造函数，看是否能编译通过
     }
     ;
+
+limit_clause_opt:
+        limit_clause                       // 如果存在LIMIT子句
+    |   /* empty */                        // 如果不存在LIMIT子句
+    {
+        $$ = nullptr;  // <--- 这里我们明确赋值了 nullptr
+    }
+    ;
+
+// 5. 定义 limit_clause 规则
+limit_clause:
+    LIMIT VALUE_INT             // LIMIT <整数>
+    {
+        // 这里需要创建一个 AST 节点来表示 LIMIT 信息 (例如 StartRow, RowCount)
+        // 假设你在 ast.h 中定义了一个 LimitClause AST 节点
+        $$ = std::make_shared<ast::LimitClause>($2); // $2 是 INTEGER_LITERAL 的值
+    }
+    ;
+
 
 agg_type:
     SUM
@@ -232,10 +261,21 @@ dml:
     {
         $$ = std::make_shared<UpdateStmt>($2, $4, $5);
     }
-    |   SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause
+    /* |   SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause
     {
         $$ = std::make_shared<SelectStmt>($2, $4, $5, $6, $7);
-    }
+    } */
+    |   SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause limit_clause_opt
+    {
+        $$ = std::make_shared<SelectStmt>(
+            std::move($2), // selector -> cols_
+            std::move($4), // tableList -> tabs_
+            std::move($5), // optWhereClause -> conds_
+            std::move($6), // opt_order_clause -> order_
+            std::move($7), // opt_group_clause -> group_by_
+            std::move($8)  // limit_clause_opt -> limit_clause_
+        );
+        }
     ;
 
 fieldList:

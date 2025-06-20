@@ -100,11 +100,12 @@ extern int yydebug;
     GROUP = 301,                   /* GROUP  */
     HAVING = 302,                  /* HAVING  */
     IN = 303,                      /* IN  */
-    IDENTIFIER = 304,              /* IDENTIFIER  */
-    VALUE_STRING = 305,            /* VALUE_STRING  */
-    VALUE_INT = 306,               /* VALUE_INT  */
-    VALUE_FLOAT = 307,             /* VALUE_FLOAT  */
-    VALUE_BOOL = 308               /* VALUE_BOOL  */
+    LIMIT = 304,                   /* LIMIT  */
+    IDENTIFIER = 305,              /* IDENTIFIER  */
+    VALUE_STRING = 306,            /* VALUE_STRING  */
+    VALUE_INT = 307,               /* VALUE_INT  */
+    VALUE_FLOAT = 308,             /* VALUE_FLOAT  */
+    VALUE_BOOL = 309               /* VALUE_BOOL  */
   };
   typedef enum yytokentype yytoken_kind_t;
 #endif

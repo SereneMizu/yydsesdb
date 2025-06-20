@@ -46,6 +46,7 @@ typedef enum PlanTag{
     T_Sort,
     T_Projection,
     T_Aggregation,
+    T_Limit,
 } PlanTag;
 
 // 查询执行计划
@@ -54,6 +55,13 @@ class Plan
 public:
     PlanTag tag;
     virtual ~Plan() = default;
+
+    virtual std::shared_ptr<Plan> get_subplan() const {
+        // 对于没有任何子计划的 Plan (如 ScanPlan, DDLPlan)，可以返回 nullptr
+        // 或者为了更严格的类型检查，可以抛出异常
+        // throw std::runtime_error("This Plan type does not support get_subplan().");
+        return nullptr; 
+    }
 };
 
 class ScanPlan : public Plan
@@ -81,7 +89,7 @@ class ScanPlan : public Plan
         size_t len_;                               
         std::vector<Condition> fed_conds_;
         std::vector<std::string> index_col_names_;
-    
+
 };
 
 class JoinPlan : public Plan
@@ -120,23 +128,32 @@ class ProjectionPlan : public Plan
         std::shared_ptr<Plan> subplan_;
         std::vector<TabCol> sel_cols_;
         bool is_agg_;
+
+        std::shared_ptr<Plan> get_subplan() const override { // <--- 覆盖并返回 subplan_
+            return subplan_;
+        }
 };
 
 class AggPlan : public Plan{
  public:
-  AggPlan(PlanTag tag, std::shared_ptr<Plan> plan, std::vector<TabCol> group_cols, std::vector<AggColumn> agg_cols,std::vector<HavingCondition> having_conds)
+  AggPlan(PlanTag tag, std::shared_ptr<Plan> subplan, std::vector<TabCol> group_cols, std::vector<AggColumn> agg_cols,std::vector<HavingCondition> having_conds)
         {
                 Plan::tag = tag;
-                plan_ = std::move(plan);
+                subplan_ = std::move(subplan);
                 group_cols_ = std::move(group_cols);
                 agg_cols_ = std::move(agg_cols);
                 having_conds_ = std::move(having_conds);
         }
         ~AggPlan(){}
-        std::shared_ptr<Plan> plan_;
+        std::shared_ptr<Plan> subplan_;
         std::vector<TabCol> group_cols_;
         std::vector<AggColumn> agg_cols_;
         std::vector<HavingCondition> having_conds_;
+
+        
+        std::shared_ptr<Plan> get_subplan() const override { // <--- 覆盖并返回 subplan_
+            return subplan_;
+        }
 };
 
 class SortPlan : public Plan
@@ -161,7 +178,31 @@ class SortPlan : public Plan
         // TabCol sel_col_;
         // bool is_desc_;
         std::shared_ptr<ast::OrderBy> order_by_; // <-- 新增
-        
+
+        std::shared_ptr<Plan> get_subplan() const override { // <--- 覆盖并返回 subplan_
+            return subplan_;
+        }
+};
+
+// 在 Plan 类层次中添加 LimitPlan
+class LimitPlan : public Plan {
+    public:
+        std::shared_ptr<Plan> subplan_;
+        int limit_count_; // 限制的行数
+
+        LimitPlan(PlanTag tag, std::shared_ptr<Plan> subplan, int limit_count)
+        {
+            Plan::tag = tag;
+            subplan_ = std::move(subplan);
+            limit_count_ = limit_count;
+        }
+
+    // ... 其他方法 ...
+
+    
+        std::shared_ptr<Plan> get_subplan() const override { // <--- 覆盖并返回 subplan_
+            return subplan_;
+        }
 };
 
 // dml语句，包括insert; delete; update; select语句　
@@ -185,6 +226,11 @@ class DMLPlan : public Plan
         std::vector<Value> values_;
         std::vector<Condition> conds_;
         std::vector<SetClause> set_clauses_;
+
+        
+        std::shared_ptr<Plan> get_subplan() const override { // <--- 覆盖并返回 subplan_
+            return subplan_;
+        }
 };
 
 // ddl语句, 包括create/drop table; create/drop index;

@@ -130,7 +130,7 @@ std::shared_ptr<Query> Analyze::do_analyze(
         std::vector<ColMeta> cols_meta;
         get_all_cols(query->tables, cols_meta);
 
-                // --- 核心新增逻辑：处理 ORDER BY 中的列的表名推断和校验 ---
+        // --- 核心新增逻辑：处理 ORDER BY 中的列的表名推断和校验 ---
         if (x->order) { // 确保有 ORDER BY 子句
             for (auto& order_item : x->order->items) {
                 // order_item->col 是 ast::Col 类型
@@ -197,6 +197,12 @@ std::shared_ptr<Query> Analyze::do_analyze(
             get_having(x->group_by->conds, query->having_conds);
             check_having(query->tables, query->having_conds);
         }
+
+
+        // --- 核心修正：添加 query->limit_clause 的赋值 ---
+        // 这是在处理完所有 SelectStmt 成员（包括 limit_clause_）后，
+        // 将其赋值给 Query 对象的合适位置。
+        query->limit_clause = std::move(x->limit_clause); 
     } 
     else if (auto x = std::dynamic_pointer_cast<ast::UpdateStmt>(parse))
     {

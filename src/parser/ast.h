@@ -258,6 +258,14 @@ struct OrderBy : public TreeNode
     OrderBy() = default;
 };
 
+struct LimitClause : public TreeNode
+{
+    int limit_count;;
+    // int offset; // 如果需要支持 LIMIT offset, count
+
+    LimitClause(int count) : limit_count(count) {}
+};
+
 struct GroupBy : public TreeNode
 {
     std::vector<std::shared_ptr<Col>> cols;
@@ -323,16 +331,24 @@ struct SelectStmt : public TreeNode {
     bool is_group;
     std::shared_ptr<GroupBy> group_by;
 
+    std::shared_ptr<LimitClause> limit_clause; // <--- 添加 LimitClause 成员
 
-    SelectStmt(std::vector<std::shared_ptr<Col>> cols_,
-                   std::vector<std::string> tabs_,
-                   std::vector<std::shared_ptr<BinaryExpr>> conds_,
-                   std::shared_ptr<OrderBy> order_,
-                //    std::vector<std::shared_ptr<OrderBy>> orders_, 
-                   std::shared_ptr<GroupBy> group_by_) :
-            cols(std::move(cols_)), tabs(std::move(tabs_)), conds(std::move(conds_)),
-            order(std::move(order_)),group_by(std::move(group_by_))
+
+    SelectStmt( std::vector<std::shared_ptr<Col>> cols_,
+                std::vector<std::string> tabs_,
+                std::vector<std::shared_ptr<BinaryExpr>> conds_,
+                std::shared_ptr<OrderBy> order_,
+            //    std::vector<std::shared_ptr<OrderBy>> orders_, 
+                std::shared_ptr<GroupBy> group_by_,
+                std::shared_ptr<LimitClause> limit_clause_
+    ) :
+            cols(std::move(cols_)),
+            tabs(std::move(tabs_)),
+            conds(std::move(conds_)),
+            order(std::move(order_)),
+            group_by(std::move(group_by_)),
             // orders(std::move(orders_)),group_by(std::move(group_by_))
+            limit_clause(std::move(limit_clause_))
     {
         is_sort = (bool) order;
         // is_sort = (bool) orders.empty();
@@ -401,6 +417,7 @@ struct SemValue {
     std::shared_ptr<OrderByItem> orderby_item_ptr;
     std::shared_ptr<std::vector<std::shared_ptr<ast::OrderByItem>>>  orderby_item_vec_ptr;
     std::shared_ptr<GroupBy> sv_groupBy;
+    std::shared_ptr<LimitClause> sv_limit;
 };
 
 extern std::shared_ptr<ast::TreeNode> parse_tree;

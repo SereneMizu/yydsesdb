@@ -37,6 +37,8 @@ class Query{
     std::vector<AggColumn> agg_cols;
     std::vector<TabCol> group_cols;
     std::vector<HavingCondition> having_conds;
+    
+    std::shared_ptr<ast::LimitClause> limit_clause;
 
     bool is_agg = false;
     bool is_group = false;

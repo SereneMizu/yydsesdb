@@ -196,14 +196,20 @@ class SortExecutor : public AbstractExecutor {
     }
 
     void nextTuple() override {
-        position++;
+        // position++;
     }
 
     std::unique_ptr<RmRecord> Next() override {
         if (is_end()) { // 增加检查，避免越界访问
             return nullptr;
         }
-        return std::move(tuples_[position]);
+        // 从 vector 中移动当前记录，并递增 position
+        // 这样下次调用 Next() 时就会是下一条
+        return std::move(tuples_[position++]); // <-- 关键修改：移动并自增 position
+    
+        // std::shared_ptr<RmRecord> record = tuples_[position]; // 返回 shared_ptr 的副本
+        // // Next() 不推进 position，position 由 nextTuple() 推进
+        // return record;
     }
 
     const std::vector<ColMeta>& cols()  const override {

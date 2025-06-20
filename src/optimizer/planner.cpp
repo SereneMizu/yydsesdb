@@ -349,7 +349,16 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
     }
     plannerRoot = std::make_shared<ProjectionPlan>(T_Projection, std::move(plannerRoot),
                                                     std::move(sel_cols),query->is_agg || query->is_group);
-
+    // 添加 LimitPlan (在所有其他操作之后)
+    if (query->limit_clause) { // 假设 query 中存储了 LimitClause 信息
+        plannerRoot = std::make_shared<LimitPlan>(T_Limit, std::move(plannerRoot), query->limit_clause->limit_count);
+        // 新增调试输出
+        std::cout << "[DEBUG_PLANNER] Final Plan is LimitPlan. Limit Count: " << query->limit_clause->limit_count << std::endl;
+    } 
+    else {
+        // 新增调试输出
+        std::cout << "[DEBUG_PLANNER] No LimitClause found." << std::endl;
+    }
 
     return plannerRoot;
 }
