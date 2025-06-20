@@ -348,7 +348,7 @@ void IxIndexHandle::insert_into_parent(IxNodeHandle *old_node, const char *key, 
     } else {
         auto newRootNode = fetch_node(old_node->page_hdr->parent);
         newRootNode->insert_pair(newRootNode->find_child(old_node) + 1, key, {new_node->get_page_no(), -1});
-        if (newRootNode->get_size() >= newRootNode->get_max_size()) {
+        if (newRootNode->get_size() == newRootNode->get_max_size()) {
             auto newRootNodeNext = split(newRootNode);
             insert_into_parent(newRootNode, newRootNodeNext->get_key(0), newRootNodeNext, transaction);
             buffer_pool_manager_->unpin_page(newRootNodeNext->get_page_id(), true);
@@ -376,9 +376,10 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
     if (judge) {
         if (isFulled) {
             auto rightNode = split(leafNode);
-            insert_into_parent(leafNode, rightNode->get_key(0), rightNode, transaction);
             if (file_hdr_->last_leaf_ == leafNode->get_page_no()) file_hdr_->last_leaf_ = rightNode->get_page_no();
-            buffer_pool_manager_->unpin_page(rightNode->get_page_id(), true);
+           
+            insert_into_parent(leafNode, rightNode->get_key(0), rightNode, transaction);
+             buffer_pool_manager_->unpin_page(rightNode->get_page_id(), true);
         }
     }
     buffer_pool_manager_->unpin_page(leafNode->get_page_id(), true);
@@ -459,12 +460,12 @@ bool IxIndexHandle::adjust_root(IxNodeHandle *old_root_node) {
         auto immediateNode = fetch_node(old_root_node->value_at(0));
         immediateNode->set_parent_page_no(IX_NO_PAGE);
         update_root_page_no(immediateNode->get_page_no());
-        buffer_pool_manager_->unpin_page(immediateNode->get_page_id(), true);
         release_node_handle(*old_root_node);
+        buffer_pool_manager_->unpin_page(immediateNode->get_page_id(), true);
         return true;
     } else if (old_root_node->is_leaf_page() && old_root_node->get_size() == 0) {
-        file_hdr_->root_page_ = IX_NO_PAGE;
         release_node_handle(*old_root_node);
+        file_hdr_->root_page_ = IX_NO_PAGE;
         return true;
     }
     return false;
@@ -498,9 +499,9 @@ void IxIndexHandle::redistribute(IxNodeHandle *neighbor_node, IxNodeHandle *node
         maintain_child(node, 0);
         maintain_parent(node);
     } else {
-        node->insert_pair(positionId, neighbor_node->get_key(0), *(neighbor_node->get_rid(0)));
+        node->insert_pair(node->get_size(), neighbor_node->get_key(0), *(neighbor_node->get_rid(0)));
         neighbor_node->erase_pair(0);
-        maintain_child(node, positionId);
+        maintain_child(node, node->get_size() - 1);
         maintain_parent(neighbor_node);
     }
 }
@@ -532,17 +533,20 @@ bool IxIndexHandle::coalesce(IxNodeHandle **neighbor_node, IxNodeHandle **node, 
     }
     auto neighborNode = (*neighbor_node);
     auto Node = (*node);
-    neighborNode->insert_pairs(neighborNode->get_size(), Node->get_key(0), Node->get_rid(0), Node->get_size());
+    auto startLength = neighborNode->get_size();
+    neighborNode->insert_pairs(startLength, Node->get_key(0), Node->get_rid(0), Node->get_size());
+    auto nextLength = neighborNode->get_size();
+    for (auto i = startLength; i < nextLength; i++) {
+        maintain_child(neighborNode, i);
+    }
     if (Node->is_leaf_page() && file_hdr_->last_leaf_ == Node->get_page_no()) {
         file_hdr_->last_leaf_ = neighborNode->get_page_no();
     }
-    for (auto i = 0; i < Node->get_size(); i++) {
-        maintain_child(neighborNode, neighborNode->get_size() + i);
-    }
     (*parent)->erase_pair(index);
+    if(Node->is_leaf_page())
     erase_leaf(Node);
     release_node_handle(*Node);
-    return coalesce_or_redistribute(*parent, transaction);
+    return coalesce_or_redistribute(*parent, transaction,root_is_latched);
 }
 
 /**
