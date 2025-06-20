@@ -223,8 +223,10 @@ public:
         else if (auto x = std::dynamic_pointer_cast<SortPlan>(plan))
         {
             std::cout << "开始 SortPlan" << std::endl;
+            // return std::make_unique<SortExecutor>(convert_plan_executor(x->subplan_, context),
+                                                //   x->sel_col_, x->is_desc_);
             return std::make_unique<SortExecutor>(convert_plan_executor(x->subplan_, context),
-                                                  x->sel_col_, x->is_desc_);
+                                                  x->order_by_);
         }
         else if(auto x = std::dynamic_pointer_cast<AggPlan>(plan)) {
             return std::make_unique<AggExecutor>(convert_plan_executor(x->plan_,context), x->agg_cols_, x->group_cols_, x->having_conds_,sm_manager_,context);

@@ -223,12 +223,39 @@ struct BinaryExpr : public TreeNode {
     }
 };
 
+struct OrderByItem : public TreeNode { // 给它一个新名字，避免与新的 OrderBy 混淆
+    
+    std::shared_ptr<Col> col; // 要排序的列的 AST 节点
+    OrderByDir direction;     // 排序方向：ASC 或 DESC
+
+    // OrderByItem(std::shared_ptr<Col> c, OrderByDir d) :
+    //     col(std::move(c)), direction(d) {}
+    OrderByItem(
+        std::shared_ptr<Col> cols_,
+        OrderByDir direction_
+    ) :
+    col(std::move(cols_)), direction(std::move(direction_)) {}
+};
+
 struct OrderBy : public TreeNode
 {
-    std::shared_ptr<Col> cols;
-    OrderByDir orderby_dir;
-    OrderBy( std::shared_ptr<Col> cols_, OrderByDir orderby_dir_) :
-       cols(std::move(cols_)), orderby_dir(std::move(orderby_dir_)) {}
+    // std::shared_ptr<Col> cols;
+    // std::vector<std::shared_ptr<Col>> cols;
+    // OrderByDir orderby_dir;
+    std::vector<std::shared_ptr<OrderByItem>> items; // <-- 关键改变：包含多个 OrderByItem
+    
+    // OrderBy(
+    //         std::shared_ptr<Col> cols_,
+    //         // std::vector<std::shared_ptr<Col>> cols_,
+    //         OrderByDir orderby_dir_
+    // ) :
+    //    cols(std::move(cols_)), orderby_dir(std::move(orderby_dir_)) {}
+    // 构造函数，接收一个 OrderByItem 的向量
+    OrderBy(std::vector<std::shared_ptr<OrderByItem>> items_) :
+        items(std::move(items_)) {}
+    
+    // 如果需要在 yacc action 中一个一个 push_back，可以添加默认构造函数
+    OrderBy() = default;
 };
 
 struct GroupBy : public TreeNode
@@ -289,6 +316,7 @@ struct SelectStmt : public TreeNode {
 
     
     bool is_sort;
+    // std::vector<std::shared_ptr<OrderBy>> orders;
     std::shared_ptr<OrderBy> order;
 
     
@@ -300,13 +328,18 @@ struct SelectStmt : public TreeNode {
                    std::vector<std::string> tabs_,
                    std::vector<std::shared_ptr<BinaryExpr>> conds_,
                    std::shared_ptr<OrderBy> order_,
+                //    std::vector<std::shared_ptr<OrderBy>> orders_, 
                    std::shared_ptr<GroupBy> group_by_) :
             cols(std::move(cols_)), tabs(std::move(tabs_)), conds(std::move(conds_)),
             order(std::move(order_)),group_by(std::move(group_by_))
+            // orders(std::move(orders_)),group_by(std::move(group_by_))
     {
         is_sort = (bool) order;
+        // is_sort = (bool) orders.empty();
         is_group = (bool) group_by;
     }
+
+    SelectStmt() = default;
 
     bool is_agg(){
         for(auto col: cols){
@@ -363,7 +396,10 @@ struct SemValue {
 
     std::shared_ptr<SelectStmt> sv_selectStmt;
     AggType sv_aggType;
-    std::shared_ptr<OrderBy> sv_orderby;
+    std::shared_ptr<OrderBy> orderby_clause_ptr;
+    // std::vector<std::shared_ptr<ast::OrderBy>>  sv_orderby_vec;
+    std::shared_ptr<OrderByItem> orderby_item_ptr;
+    std::shared_ptr<std::vector<std::shared_ptr<ast::OrderByItem>>>  orderby_item_vec_ptr;
     std::shared_ptr<GroupBy> sv_groupBy;
 };
 

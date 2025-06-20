@@ -51,12 +51,14 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN EXIT HELP TXN_BEGIN TXN_CO
 %type <sv_set_clauses> setClauses
 %type <sv_cond> condition
 %type <sv_conds> whereClause  optWhereClause having_clause
-%type <sv_orderby>  order_clause opt_order_clause
 %type <sv_orderby_dir> opt_asc_desc
 %type <sv_setKnobType> set_knob_type
 %type <sv_aggType> agg_type
 %type <sv_groupBy> opt_group_clause
 %type <sv_selectStmt> select_stmt
+%type <orderby_clause_ptr> opt_order_clause
+%type <orderby_item_ptr> order_single_item
+%type <orderby_item_vec_ptr> order_item_list 
 
 %%
 start:
@@ -476,17 +478,41 @@ tableList:
     ;
 
 opt_order_clause:
-    ORDER BY order_clause      
+    ORDER BY order_item_list
     { 
-        $$ = $3; 
+        // 将 vector 的智能指针解引用，然后移动给 ast::OrderBy 的构造函数
+        $$ = std::make_shared<OrderBy>(std::move(*$3)); 
+        // $$ = new std::vector<std::shared_ptr<OrderBy>>($3);
     }
-    |   /* epsilon */ { /* ignore*/ }
+    |   /* epsilon */ 
+    { 
+        /* ignore*/ 
+        $$ = nullptr; // 没有 ORDER BY，返回 nullptr
+    }
     ;
 
-order_clause:
+order_item_list:
+    order_single_item                           // 匹配第一个排序项
+    {
+        // $$ = std::vector<OrderBy>{$1}; //  // 创建包含第一个项的 vector
+        // 创建一个 vector 的智能指针，包含第一个 OrderByItem
+        $$ = std::make_shared<std::vector<std::shared_ptr<OrderByItem>>>(
+            std::vector<std::shared_ptr<OrderByItem>>{ $1 }
+        ); 
+    }
+    |   order_item_list ',' order_single_item   // 多个项，递归添加
+    {
+        // $1->push_back($3); // 将新项添加到现有 vector 中 (通过指针访问)
+        // 通过智能指针访问 vector，并 push_back
+        $1->push_back($3); 
+        $$ = $1; // 返回更新后的 vector 的智能指针
+    }
+    ;
+
+order_single_item:
       col  opt_asc_desc 
     { 
-        $$ = std::make_shared<OrderBy>($1, $2);
+        $$ = std::make_shared<OrderByItem>($1, $2); // 构建单个 OrderByItem
     }
     ;   
 
