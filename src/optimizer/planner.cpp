@@ -73,9 +73,6 @@ bool Planner::get_index_cols(
  * @return std::vector<Condition>
  */
 std::vector<Condition> pop_conds(std::vector<Condition> &conds, std::string tab_names) {
-    // auto has_tab = [&](const std::string &tab_name) {
-    //     return std::find(tab_names.begin(), tab_names.end(), tab_name) != tab_names.end();
-    // };
     std::vector<Condition> solved_conds;
     auto it = conds.begin();
     while (it != conds.end()) {
@@ -298,27 +295,10 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
 std::shared_ptr<Plan> Planner::generate_sort_plan(std::shared_ptr<Query> query, std::shared_ptr<Plan> plan)
 {
     auto x = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
-    // if(!x->is_sort) {
-    //     return plan;
-    // }
-    if (!x->order || x->order->items.empty()) { // 检查是否有排序子句，且是否为空
+    if (!x->order || x->order->items.empty()) {
         return plan;
     }
-    // std::vector<std::string> tables = query->tables;
-    // std::vector<ColMeta> all_cols;
-    // for (auto &sel_tab_name : tables) {
-    //     // 这里db_不能写成get_db(), 注意要传指针
-    //     const auto &sel_tab_cols = sm_manager_->db_.get_table(sel_tab_name).cols;
-    //     all_cols.insert(all_cols.end(), sel_tab_cols.begin(), sel_tab_cols.end());
-    // }
-    // TabCol sel_col;
-    // for (auto &col : all_cols) {
-    //     if(col.name.compare(x->order->cols->col_name) == 0 )
-    //     sel_col = {.tab_name = col.tab_name, .col_name = col.name};
-    // }
-    // return std::make_shared<SortPlan>(T_Sort, std::move(plan), sel_col, 
-    //                                 x->order->orderby_dir == ast::OrderBy_DESC);
-     return std::make_shared<SortPlan>(T_Sort, std::move(plan), x->order); // <-- 关键修改
+     return std::make_shared<SortPlan>(T_Sort, std::move(plan), x->order);
 }
 
 
@@ -349,16 +329,13 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
     }
     plannerRoot = std::make_shared<ProjectionPlan>(T_Projection, std::move(plannerRoot),
                                                     std::move(sel_cols),query->is_agg || query->is_group);
-    // 添加 LimitPlan (在所有其他操作之后)
-    if (query->limit_clause) { // 假设 query 中存储了 LimitClause 信息
+    if (query->limit_clause) {
         plannerRoot = std::make_shared<LimitPlan>(T_Limit, std::move(plannerRoot), query->limit_clause->limit_count);
-        // 新增调试输出
-        std::cout << "[DEBUG_PLANNER] Final Plan is LimitPlan. Limit Count: " << query->limit_clause->limit_count << std::endl;
+        // std::cout << "[DEBUG_PLANNER] Final Plan is LimitPlan. Limit Count: " << query->limit_clause->limit_count << std::endl;
     } 
-    else {
-        // 新增调试输出
-        std::cout << "[DEBUG_PLANNER] No LimitClause found." << std::endl;
-    }
+    // else {
+    //     std::cout << "[DEBUG_PLANNER] No LimitClause found." << std::endl;
+    // }
 
     return plannerRoot;
 }

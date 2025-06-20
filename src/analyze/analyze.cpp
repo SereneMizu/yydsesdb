@@ -130,25 +130,18 @@ std::shared_ptr<Query> Analyze::do_analyze(
         std::vector<ColMeta> cols_meta;
         get_all_cols(query->tables, cols_meta);
 
-        // --- 核心新增逻辑：处理 ORDER BY 中的列的表名推断和校验 ---
-        if (x->order) { // 确保有 ORDER BY 子句
+        if (x->order) {
             for (auto& order_item : x->order->items) {
-                // order_item->col 是 ast::Col 类型
-                // 获取 ast::Col 对应的 TabCol，并进行校验
                 TabCol order_by_col = {.tab_name = order_item->col->tab_name, .col_name = order_item->col->col_name};
 
-                // 放行 COUNT(*) 这样的情况 (但 ORDER BY 应该不会有 COUNT(*))
-                if (order_by_col.col_name == "*") { // 尽管 ORDER BY 应该不会有 *，但为了健壮性
+                if (order_by_col.col_name == "*") {
                     throw InternalError("ORDER BY does not support '*'.");
                 }
                 
-                // 使用 check_column 函数来推断表名并校验列是否存在
-                // 此时 all_retrieved_columns_metadata 应该已经准备好
                 order_by_col = check_column(cols_meta, order_by_col);
 
-                // 将校验后的完整 TabCol 信息更新回 ast::Col 节点
                 order_item->col->tab_name = order_by_col.tab_name;
-                order_item->col->col_name = order_by_col.col_name; // 确保列名也更新，比如大小写规范化
+                order_item->col->col_name = order_by_col.col_name;
             }
         }
         
@@ -161,7 +154,7 @@ std::shared_ptr<Query> Analyze::do_analyze(
             if (query->is_group) {
                 for (const auto& ori_col : cols_meta) {
                     bool flag = false;
-                    for (const auto& group_by_col : x->group_by->cols) { // 变量名修改
+                    for (const auto& group_by_col : x->group_by->cols) {
                         if (ori_col.name == group_by_col->col_name) {
                             TabCol grp_col_info = {
                                 .tab_name = ori_col.tab_name,
@@ -198,10 +191,6 @@ std::shared_ptr<Query> Analyze::do_analyze(
             check_having(query->tables, query->having_conds);
         }
 
-
-        // --- 核心修正：添加 query->limit_clause 的赋值 ---
-        // 这是在处理完所有 SelectStmt 成员（包括 limit_clause_）后，
-        // 将其赋值给 Query 对象的合适位置。
         query->limit_clause = std::move(x->limit_clause); 
     } 
     else if (auto x = std::dynamic_pointer_cast<ast::UpdateStmt>(parse))

@@ -226,33 +226,6 @@ class AggExecutor : public AbstractExecutor {
           col.type = aCol.col.type;
           col.len = aCol.col.len;
         }
-        
-    //   switch(aCol.agg_type){
-    //     case ast::AggType::SUM:
-    //       col.type = aCol.col.type;
-    //       col.len = aCol.col.len;
-    //       break;
-    //     case ast::AggType::COUNT:
-    //       col.type = TYPE_INT;
-    //       col.len = sizeof(int);
-    //       break;
-    //     case ast::AggType::COUNT_ALL:
-    //       col.type = TYPE_INT;
-    //       col.len = sizeof(int);
-    //       break;
-    //     case ast::AggType::AVG:
-    //       col.type = TYPE_FLOAT;
-    //       col.len = sizeof(float);
-    //       break;
-    //     case ast::AggType::MIN:
-    //       col.type = aCol.col.type;
-    //       col.len = aCol.col.len;
-    //       break;
-    //     case ast::AggType::MAX:
-    //       col.type = aCol.col.type;
-    //       col.len = aCol.col.len;
-    //       break;
-    //   }
     }
 
 
@@ -279,26 +252,6 @@ class AggExecutor : public AbstractExecutor {
         {
             len += a_col.col.len;
         }  
-        // switch (a_col.agg_type) {
-        //   case ast::AggType::SUM:
-        //     len += a_col.col.len;
-        //     break;
-        //   case ast::AggType::COUNT:
-        //     len += sizeof(int);
-        //     break;
-        //   case ast::AggType::COUNT_ALL:
-        //     len += sizeof(int);
-        //     break;
-        //   case ast::AggType::AVG:
-        //     len += sizeof(float);
-        //     break;
-        //   case ast::AggType::MIN:
-        //     len += a_col.col.len;
-        //     break;
-        //   case ast::AggType::MAX:
-        //     len += a_col.col.len;
-        //     break;
-        // }
       }
       return len;
     }

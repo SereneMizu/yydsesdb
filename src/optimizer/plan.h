@@ -57,9 +57,6 @@ public:
     virtual ~Plan() = default;
 
     virtual std::shared_ptr<Plan> get_subplan() const {
-        // 对于没有任何子计划的 Plan (如 ScanPlan, DDLPlan)，可以返回 nullptr
-        // 或者为了更严格的类型检查，可以抛出异常
-        // throw std::runtime_error("This Plan type does not support get_subplan().");
         return nullptr; 
     }
 };
@@ -129,7 +126,7 @@ class ProjectionPlan : public Plan
         std::vector<TabCol> sel_cols_;
         bool is_agg_;
 
-        std::shared_ptr<Plan> get_subplan() const override { // <--- 覆盖并返回 subplan_
+        std::shared_ptr<Plan> get_subplan() const override {
             return subplan_;
         }
 };
@@ -151,7 +148,7 @@ class AggPlan : public Plan{
         std::vector<HavingCondition> having_conds_;
 
         
-        std::shared_ptr<Plan> get_subplan() const override { // <--- 覆盖并返回 subplan_
+        std::shared_ptr<Plan> get_subplan() const override {
             return subplan_;
         }
 };
@@ -159,14 +156,6 @@ class AggPlan : public Plan{
 class SortPlan : public Plan
 {
     public:
-        // SortPlan(PlanTag tag, std::shared_ptr<Plan> subplan, TabCol sel_col, bool is_desc)
-        // {
-        //     Plan::tag = tag;
-        //     subplan_ = std::move(subplan);
-        //     sel_col_ = sel_col;
-        //     is_desc_ = is_desc;
-        // }
-        // 新构造函数：
         SortPlan(PlanTag tag, std::shared_ptr<Plan> subplan, std::shared_ptr<ast::OrderBy> order_by)
         {
             Plan::tag = tag;
@@ -175,20 +164,17 @@ class SortPlan : public Plan
         }
         ~SortPlan(){}
         std::shared_ptr<Plan> subplan_;
-        // TabCol sel_col_;
-        // bool is_desc_;
-        std::shared_ptr<ast::OrderBy> order_by_; // <-- 新增
+        std::shared_ptr<ast::OrderBy> order_by_;
 
-        std::shared_ptr<Plan> get_subplan() const override { // <--- 覆盖并返回 subplan_
+        std::shared_ptr<Plan> get_subplan() const override {
             return subplan_;
         }
 };
 
-// 在 Plan 类层次中添加 LimitPlan
 class LimitPlan : public Plan {
     public:
         std::shared_ptr<Plan> subplan_;
-        int limit_count_; // 限制的行数
+        int limit_count_;
 
         LimitPlan(PlanTag tag, std::shared_ptr<Plan> subplan, int limit_count)
         {
@@ -196,11 +182,8 @@ class LimitPlan : public Plan {
             subplan_ = std::move(subplan);
             limit_count_ = limit_count;
         }
-
-    // ... 其他方法 ...
-
     
-        std::shared_ptr<Plan> get_subplan() const override { // <--- 覆盖并返回 subplan_
+        std::shared_ptr<Plan> get_subplan() const override {
             return subplan_;
         }
 };
@@ -228,7 +211,7 @@ class DMLPlan : public Plan
         std::vector<SetClause> set_clauses_;
 
         
-        std::shared_ptr<Plan> get_subplan() const override { // <--- 覆盖并返回 subplan_
+        std::shared_ptr<Plan> get_subplan() const override {
             return subplan_;
         }
 };

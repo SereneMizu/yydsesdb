@@ -223,10 +223,10 @@ struct BinaryExpr : public TreeNode {
     }
 };
 
-struct OrderByItem : public TreeNode { // 给它一个新名字，避免与新的 OrderBy 混淆
+struct OrderByItem : public TreeNode {
     
-    std::shared_ptr<Col> col; // 要排序的列的 AST 节点
-    OrderByDir direction;     // 排序方向：ASC 或 DESC
+    std::shared_ptr<Col> col;
+    OrderByDir direction;
 
     // OrderByItem(std::shared_ptr<Col> c, OrderByDir d) :
     //     col(std::move(c)), direction(d) {}
@@ -242,7 +242,7 @@ struct OrderBy : public TreeNode
     // std::shared_ptr<Col> cols;
     // std::vector<std::shared_ptr<Col>> cols;
     // OrderByDir orderby_dir;
-    std::vector<std::shared_ptr<OrderByItem>> items; // <-- 关键改变：包含多个 OrderByItem
+    std::vector<std::shared_ptr<OrderByItem>> items;
     
     // OrderBy(
     //         std::shared_ptr<Col> cols_,
@@ -250,18 +250,15 @@ struct OrderBy : public TreeNode
     //         OrderByDir orderby_dir_
     // ) :
     //    cols(std::move(cols_)), orderby_dir(std::move(orderby_dir_)) {}
-    // 构造函数，接收一个 OrderByItem 的向量
     OrderBy(std::vector<std::shared_ptr<OrderByItem>> items_) :
         items(std::move(items_)) {}
     
-    // 如果需要在 yacc action 中一个一个 push_back，可以添加默认构造函数
     OrderBy() = default;
 };
 
 struct LimitClause : public TreeNode
 {
     int limit_count;;
-    // int offset; // 如果需要支持 LIMIT offset, count
 
     LimitClause(int count) : limit_count(count) {}
 };

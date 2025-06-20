@@ -43,9 +43,6 @@ class AbstractExecutor {
 
     virtual std::unique_ptr<RmRecord> Next() = 0;
 
-    // virtual ColMeta get_col_offset(const TabCol &target) {
-    //     return ColMeta();
-    // };
     virtual ColMeta get_col_offset(const TabCol &target) {
         const auto& output_cols = this->cols();
         for (const auto& col_meta : output_cols) {
@@ -101,26 +98,9 @@ class AbstractExecutor {
             cmp = ix_compare(left, right_float_buf, left_t, leftCol.len);
             delete[] right_float_buf;
         }
-        else { // 如果类型匹配，或者是不支持的类型交叉转换但不是 INT/FLOAT
+        else {
             cmp = ix_compare(left, right, right_t, leftCol.len);
         }
-    //   if (left_t == ColType::TYPE_INT && right_t == ColType::TYPE_FLOAT) {
-    //     char *left_float = new char[4];
-    //     *(float *)left_float = *(int *)left;
-    //     cmp = ix_compare(left_float, right, right_t, leftCol.len);
-    //     delete[] left_float;
-    //   } 
-    //   else if (left_t == ColType::TYPE_FLOAT && right_t == ColType::TYPE_INT) {
-    //     char *right_float = new char[4];
-    //     *(float *)right_float = *(int *)right;
-    //     cmp = ix_compare(left, right_float, left_t, leftCol.len);
-    //     delete[] right_float;
-    //   } 
-    //   else if (left_t != right_t) {
-    //     throw InternalError("Type mismatch");
-    //   } else {
-    //     cmp = ix_compare(left, right, right_t, leftCol.len);
-    //   }
       
         switch (cond.op) {
             case OP_NE:
@@ -147,78 +127,6 @@ class AbstractExecutor {
       return res;
     }
 
-    // bool Check(const std::vector<ColMeta>& rec_cols,
-    //         const std::vector<Condition> &conds, 
-    //         const std::unique_ptr<RmRecord> &rec) {
-    //   bool res = true;
-    //   for (auto &cond : conds) {
-    //       auto cond_col = cond.lhs_col;
-    //       auto &left_col = *get_col(rec_cols, cond_col);
-
-    //       ColType left_t = left_col.type;
-    //       char *left = rec->data + left_col.offset;
-
-    //       ColType right_t;
-    //       char *right;
-
-    //       std::unique_ptr<RmRecord> query_rec;
-
-    //       if (cond.is_rhs_val && cond.query == nullptr && !cond.is_in) {
-    //           right_t = cond.rhs_val.type;
-    //           right = cond.rhs_val.raw->data;
-    //       }else if(cond.exec != nullptr && !cond.is_in) {
-    //           cond.exec->beginTuple();
-    //           query_rec= cond.exec->Next();
-    //           cond.exec->nextTuple();
-    //           auto cols = cond.exec->cols();
-    //           if(query_rec == nullptr) return false;
-    //           if(!cond.exec->is_end()) {
-    //               throw InternalError("Subquery return more than one row");
-    //           }
-    //           if(cols.size()>1) {
-    //               throw InternalError("Subquery return more than one column");
-    //           }
-    //           right_t = cols[0].type;
-    //           right = query_rec->data;
-    //       }else if(cond.exec != nullptr && cond.is_in) {
-    //           bool in_res = false;
-    //           cond.exec->beginTuple();
-    //           while(!cond.exec->is_end()) {
-    //               query_rec = cond.exec->Next();
-    //               if(query_rec == nullptr) return false;
-    //               auto cols = cond.exec->cols();
-    //               if(cols.size()>1) {
-    //                   throw InternalError("Subquery return more than one column");
-    //               }
-    //              if(Compare(cond,left_col,left_t,left,cols[0].type,query_rec->data)) {
-    //                 in_res = true;
-    //                 break;
-    //              }
-    //               cond.exec->nextTuple();
-    //           }
-    //           if(!in_res) return false;
-    //           continue;
-    //       }else if(cond.is_in && !cond.values.empty()) {
-    //           bool in_res = false;
-    //           for(auto& val : cond.values) {
-    //               if(Compare(cond,left_col,left_t,left,val->type,val->raw->data)) {
-    //                   in_res = true;
-    //                   break;
-    //               }
-    //           }
-    //           if(!in_res) return false;
-    //           continue;
-    //       }
-    //       else{
-    //       auto right_col = *get_col(rec_cols, cond.rhs_col);
-    //       right = rec->data + right_col.offset;
-    //       right_t = right_col.type;
-    //       }
-    //       res = Compare(cond,left_col,left_t,left,right_t,right);
-    //       if(!res) break;
-    //   }
-    //   return res;
-    // }
     bool Check(const std::vector<ColMeta>& rec_cols,
                const std::vector<Condition> &conds,
                const std::unique_ptr<RmRecord> &rec) {

@@ -88,34 +88,30 @@ start:
 select_stmt:
         SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause limit_clause_opt
     {
-        // $$ = std::make_shared<SelectStmt>($2, $4, $5, $6, $7, $8);
         $$ = std::make_shared<SelectStmt>(
-            std::move($2), // selector -> cols_
-            std::move($4), // tableList -> tabs_
-            std::move($5), // optWhereClause -> conds_
-            std::move($6), // opt_order_clause -> order_
-            std::move($7), // opt_group_clause -> group_by_
-            std::move($8)  // limit_clause_opt -> limit_clause_
+            std::move($2),
+            std::move($4),
+            std::move($5),
+            std::move($6),
+            std::move($7),
+            std::move($8)
         );
-        // $$ = std::make_shared<SelectStmt>(); // 暂时只调用默认构造函数，看是否能编译通过
     }
     ;
 
 limit_clause_opt:
-        limit_clause                       // 如果存在LIMIT子句
-    |   /* empty */                        // 如果不存在LIMIT子句
+        limit_clause
+    |   /* empty */
     {
-        $$ = nullptr;  // <--- 这里我们明确赋值了 nullptr
+        $$ = nullptr;
     }
     ;
 
-// 5. 定义 limit_clause 规则
+
 limit_clause:
-    LIMIT VALUE_INT             // LIMIT <整数>
+    LIMIT VALUE_INT
     {
-        // 这里需要创建一个 AST 节点来表示 LIMIT 信息 (例如 StartRow, RowCount)
-        // 假设你在 ast.h 中定义了一个 LimitClause AST 节点
-        $$ = std::make_shared<ast::LimitClause>($2); // $2 是 INTEGER_LITERAL 的值
+        $$ = std::make_shared<ast::LimitClause>($2);
     }
     ;
 
@@ -137,9 +133,9 @@ agg_type:
     {
         $$ = AggType::MAX;
     }
-    | AVG // <<<<<<<<<<<<<< 添加这一行
+    | AVG
     {
-        $$ = AggType::AVG; // <<<<<<<<<<<<<< 添加这一行
+        $$ = AggType::AVG;
     }
     ;
 
@@ -268,12 +264,12 @@ dml:
     |   SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause limit_clause_opt
     {
         $$ = std::make_shared<SelectStmt>(
-            std::move($2), // selector -> cols_
-            std::move($4), // tableList -> tabs_
-            std::move($5), // optWhereClause -> conds_
-            std::move($6), // opt_order_clause -> order_
-            std::move($7), // opt_group_clause -> group_by_
-            std::move($8)  // limit_clause_opt -> limit_clause_
+            std::move($2),
+            std::move($4),
+            std::move($5),
+            std::move($6),
+            std::move($7),
+            std::move($8) 
         );
         }
     ;
@@ -520,39 +516,33 @@ tableList:
 opt_order_clause:
     ORDER BY order_item_list
     { 
-        // 将 vector 的智能指针解引用，然后移动给 ast::OrderBy 的构造函数
         $$ = std::make_shared<OrderBy>(std::move(*$3)); 
-        // $$ = new std::vector<std::shared_ptr<OrderBy>>($3);
     }
     |   /* epsilon */ 
     { 
         /* ignore*/ 
-        $$ = nullptr; // 没有 ORDER BY，返回 nullptr
+        $$ = nullptr;
     }
     ;
 
 order_item_list:
-    order_single_item                           // 匹配第一个排序项
+    order_single_item
     {
-        // $$ = std::vector<OrderBy>{$1}; //  // 创建包含第一个项的 vector
-        // 创建一个 vector 的智能指针，包含第一个 OrderByItem
         $$ = std::make_shared<std::vector<std::shared_ptr<OrderByItem>>>(
             std::vector<std::shared_ptr<OrderByItem>>{ $1 }
         ); 
     }
-    |   order_item_list ',' order_single_item   // 多个项，递归添加
+    |   order_item_list ',' order_single_item
     {
-        // $1->push_back($3); // 将新项添加到现有 vector 中 (通过指针访问)
-        // 通过智能指针访问 vector，并 push_back
         $1->push_back($3); 
-        $$ = $1; // 返回更新后的 vector 的智能指针
+        $$ = $1;
     }
     ;
 
 order_single_item:
       col  opt_asc_desc 
     { 
-        $$ = std::make_shared<OrderByItem>($1, $2); // 构建单个 OrderByItem
+        $$ = std::make_shared<OrderByItem>($1, $2);
     }
     ;   
 

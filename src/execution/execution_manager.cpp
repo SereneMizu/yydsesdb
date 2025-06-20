@@ -179,28 +179,34 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
 
     // Print header into buffer
     RecordPrinter rec_printer(sel_cols.size());
-    rec_printer.print_separator(context);
-    rec_printer.print_record(captions, context);
-    rec_printer.print_separator(context);
     // print header into file
     std::fstream outfile;
     outfile.open("output.txt", std::ios::out | std::ios::app);
-    outfile << "|";
-    for (int i = 0; i < captions.size(); ++i)
-    {
-        outfile << " " << captions[i] << " |";
-    }
-    outfile << "\n";
     
     bool printed_header = false;
-
     // Print records
     size_t num_rec = 0;
     // 执行query_plan
     for (executorTreeRoot->beginTuple(); !executorTreeRoot->is_end(); executorTreeRoot->nextTuple())
     {
         auto Tuple = executorTreeRoot->Next();
+          if (Tuple == nullptr) {
+            break;
+        }
+        
+        // 打印表头
         if(!printed_header) {
+            rec_printer.print_separator(context);
+            rec_printer.print_record(captions, context);
+            rec_printer.print_separator(context);
+
+            
+            outfile << "|";
+            for (int i = 0; i < captions.size(); ++i)
+            {
+                outfile << " " << captions[i] << " |";
+            }
+            outfile << "\n";
             printed_header = true;
         }
         std::vector<std::string> columns;
