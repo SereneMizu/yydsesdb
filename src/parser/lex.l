@@ -79,7 +79,9 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "FLOAT" { return FLOAT; }
 "INDEX" { return INDEX; }
 "AND" { return AND; }
+"SEMI" { return SEMI; }
 "JOIN" {return JOIN;}
+"ON" {return ON;}
 "EXIT" { return EXIT; }
 "HELP" { return HELP; }
 "ORDER" { return ORDER; }
