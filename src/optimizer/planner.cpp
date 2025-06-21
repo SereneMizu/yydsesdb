@@ -21,7 +21,6 @@ See the Mulan PSL v2 for more details. */
 #include "execution/executor_update.h"
 #include "index/ix.h"
 #include "record_printer.h"
-
 // 目前的索引匹配规则为：完全匹配索引字段，且全部为单点查询，不会自动调整where条件的顺序
 bool Planner::get_index_cols(std::string tab_name, std::vector<Condition> curr_conds, std::vector<std::string> &index_col_names) {
     index_col_names.clear();
@@ -32,6 +31,74 @@ bool Planner::get_index_cols(std::string tab_name, std::vector<Condition> curr_c
     TabMeta &tab = sm_manager_->db_.get_table(tab_name);
     if (tab.is_index(index_col_names)) return true;
     return false;
+}
+bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> curr_conds, std::vector<std::string> &index_col_names, std::vector<Condition> &left_conds) {
+    struct MatchState {
+        bool matched;
+        size_t condId;
+    };
+    TabMeta &table = sm_manager_->db_.get_table(tab_name);
+    if (curr_conds.empty() || table.indexes.empty())
+        return false;
+    index_col_names.clear();
+    unsigned long max = 0;
+    for (auto &indexMeta : table.indexes) {
+        std::vector<std::string> middleColomnNames;
+        for (const ColMeta &col : indexMeta.cols) {
+            middleColomnNames.push_back(col.name);
+        }
+        std::vector<MatchState> isEqual(middleColomnNames.size(), {false, static_cast<size_t>(-1)});
+        std::vector<MatchState> isNotEqual(middleColomnNames.size(), {false, static_cast<size_t>(-1)});
+        unsigned long i = 0;
+        for (auto &cond : curr_conds) {
+            auto it = std::find(middleColomnNames.begin(), middleColomnNames.end(), cond.lhs_col.col_name);
+            if (it == middleColomnNames.end()) continue;
+            unsigned long position = std::distance(middleColomnNames.begin(), std::find(middleColomnNames.begin(), middleColomnNames.end(), cond.lhs_col.col_name));
+            if (cond.op == OP_EQ) {
+                isEqual[position] = {true, i};
+            } else if (cond.op == OP_NE) {
+                continue;
+            } else {
+                isNotEqual[position] = {true, i};
+            }
+            i++;
+        }
+        unsigned long curPosition = 0;
+        unsigned long isNotPosition = 0;
+        bool isBetween = false;
+        while (curPosition < middleColomnNames.size()) {
+            if (!isEqual[curPosition].matched) {
+                break;
+            }
+            curPosition++;
+        }
+        while (curPosition < middleColomnNames.size()) {
+            if (!isNotEqual[isNotPosition + curPosition].matched) {
+                break;
+            }
+            isBetween = true;
+            isNotPosition++;
+        }
+        if (curPosition > max) {
+            max = curPosition;
+            index_col_names = std::move(middleColomnNames);
+            left_conds.clear();
+            if (isBetween) {
+                for (unsigned long i = 0; i < curPosition; i++) {
+                    left_conds.push_back(curr_conds[isEqual[i].condId]);
+                }
+                for (unsigned long i = 0; i < isNotPosition; i++) {
+                    left_conds.push_back(curr_conds[isNotEqual[i + curPosition].condId]);
+                }
+            } else {
+                for (unsigned long i = 0; i < curPosition; i++) {
+                    left_conds.push_back(curr_conds[isEqual[i].condId]);
+                }
+            }
+        }
+        middleColomnNames.clear();
+    }
+    return !index_col_names.empty();
 }
 
 /**
@@ -141,14 +208,16 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query) {
         auto curr_conds = pop_conds(query->conds, tables[i]);
         // int index_no = get_indexNo(tables[i], curr_conds);
         std::vector<std::string> index_col_names;
-        bool index_exist = get_index_cols(tables[i], curr_conds, index_col_names);
+        std::vector<Condition> left_cols;
+        bool index_exist = get_index_cols_left(tables[i], curr_conds, index_col_names, left_cols);
+        // bool index_exist = get_index_cols(tables[i], curr_conds, index_col_names);
         if (index_exist == false) {  // 该表没有索引
             index_col_names.clear();
             table_scan_executors[i] =
                 std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, tables[i], curr_conds, index_col_names);
         } else {  // 存在索引
             table_scan_executors[i] =
-                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, tables[i], curr_conds, index_col_names);
+                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, tables[i], left_cols, index_col_names);
         }
     }
     // 只有一个表，不需要join。
@@ -220,8 +289,8 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query) {
             left = pop_scan(scantbl, it->lhs_col.tab_name, joined_tables, table_scan_executors);
             right = pop_scan(scantbl, it->rhs_col.tab_name, joined_tables, table_scan_executors);
             std::vector<Condition> join_conds{*it};
-            //建立join
-            // 判断使用哪种join方式
+            // 建立join
+            //  判断使用哪种join方式
             if (enable_nestedloop_join && enable_sortmerge_join) {
                 // 默认nested loop join
                 table_join_executors = std::make_shared<JoinPlan>(T_NestLoop, std::move(left), std::move(right), join_conds);
@@ -289,7 +358,7 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query) {
         scantbl[0] = 1;
     }
 
-    //连接剩余表
+    // 连接剩余表
     for (size_t i = 0; i < tables.size(); i++) {
         if (scantbl[i] == -1) {
             table_join_executors = std::make_shared<JoinPlan>(T_NestLoop, std::move(table_scan_executors[i]),
@@ -329,10 +398,10 @@ std::shared_ptr<Plan> Planner::generate_sort_plan(std::shared_ptr<Query> query, 
  * @param conds select plan 选取条件
  */
 std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query, Context *context) {
-    //逻辑优化
+    // 逻辑优化
     query = logical_optimization(std::move(query), context);
 
-    //物理优化
+    // 物理优化
     auto sel_cols = query->cols;
     std::shared_ptr<Plan> plannerRoot = physical_optimization(query, context);
     plannerRoot = std::make_shared<ProjectionPlan>(T_Projection, std::move(plannerRoot),
@@ -371,6 +440,8 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
         // insert;
         plannerRoot = std::make_shared<DMLPlan>(T_Insert, std::shared_ptr<Plan>(), x->tab_name,
                                                 query->values, std::vector<Condition>(), std::vector<SetClause>());
+    } else if (auto x = std::dynamic_pointer_cast<ast::ShowIndex>(query->parse)) {
+        plannerRoot = std::make_shared<DDLPlan>(T_ShowIndex, x->tab_name, std::vector<std::string>(), std::vector<ColDef>());
     } else if (auto x = std::dynamic_pointer_cast<ast::DeleteStmt>(query->parse)) {
         // delete;
         // 生成表扫描方式
@@ -378,7 +449,9 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
         // 只有一张表，不需要进行物理优化了
         // int index_no = get_indexNo(x->tab_name, query->conds);
         std::vector<std::string> index_col_names;
-        bool index_exist = get_index_cols(x->tab_name, query->conds, index_col_names);
+        std::vector<Condition> left_cols;
+        bool index_exist = get_index_cols_left(x->tab_name, query->conds, index_col_names, left_cols);
+        // bool index_exist = get_index_cols(x->tab_name, query->conds, index_col_names);
 
         if (index_exist == false) {  // 该表没有索引
             index_col_names.clear();
@@ -386,7 +459,7 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
                 std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, x->tab_name, query->conds, index_col_names);
         } else {  // 存在索引
             table_scan_executors =
-                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, x->tab_name, query->conds, index_col_names);
+                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, x->tab_name, left_cols, index_col_names);
         }
 
         plannerRoot = std::make_shared<DMLPlan>(T_Delete, table_scan_executors, x->tab_name,
@@ -398,7 +471,9 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
         // 只有一张表，不需要进行物理优化了
         // int index_no = get_indexNo(x->tab_name, query->conds);
         std::vector<std::string> index_col_names;
-        bool index_exist = get_index_cols(x->tab_name, query->conds, index_col_names);
+        std::vector<Condition> left_cols;
+        bool index_exist = get_index_cols_left(x->tab_name, query->conds, index_col_names, left_cols);
+        // bool index_exist = get_index_cols(x->tab_name, query->conds, index_col_names);
 
         if (index_exist == false) {  // 该表没有索引
             index_col_names.clear();
@@ -406,7 +481,7 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
                 std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, x->tab_name, query->conds, index_col_names);
         } else {  // 存在索引
             table_scan_executors =
-                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, x->tab_name, query->conds, index_col_names);
+                std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, x->tab_name, left_cols, index_col_names);
         }
         plannerRoot = std::make_shared<DMLPlan>(T_Update, table_scan_executors, x->tab_name,
                                                 std::vector<Value>(), query->conds,

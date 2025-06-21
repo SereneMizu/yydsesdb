@@ -37,15 +37,31 @@ class DeleteExecutor : public AbstractExecutor {
     }
 
     std::unique_ptr<RmRecord> Next() override {
-        for(auto it:rids_){
-            auto ridRecord=fh_->get_record(it,context_);
+        for (auto it : rids_) {
+            auto ridRecord = fh_->get_record(it, context_);
             RmRecord delete_record(ridRecord->size);
             memcpy(delete_record.data, ridRecord->data, ridRecord->size);
             //留了加索引相关的位置
+            for (auto &indexItem : tab_.indexes) {
+                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                int length = indexItem.col_tot_len;
+                char key[length];
+                char *p = key;
+                for (int i = 0; i < indexItem.col_num; i++) {
+                    const char *move = ridRecord->data + indexItem.cols[i].offset;
+                    memcpy(p, move, indexItem.cols[i].len);
+                    p += indexItem.cols[i].len;
+                }
+                indexHandler->delete_entry(key, context_->txn_);
+            }
             fh_->delete_record(it, context_);
+            // 事务
+            context_->txn_->append_write_record(new WriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record));
         }
         return nullptr;
     }
 
-    Rid &rid() override { return _abstract_rid; }
+    Rid &rid() override {
+        return _abstract_rid;
+    }
 };
