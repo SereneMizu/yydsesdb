@@ -58,17 +58,11 @@ void sigint_handler(int signo) {
 
 // 判断当前正在执行的是显式事务还是单条SQL语句的事务，并更新事务ID
 void SetTransaction(txn_id_t *txn_id, Context *context) {
-    printf("开始 get_transaction\n");
     context->txn_ = txn_manager->get_transaction(*txn_id);
     if (context->txn_ == nullptr || context->txn_->get_state() == TransactionState::COMMITTED ||
         context->txn_->get_state() == TransactionState::ABORTED) {
-        printf("开始 txn_manager->begin\n");
-
         context->txn_ = txn_manager->begin(nullptr, context->log_mgr_);
-        printf("开始 context->txn_->get_transaction_id\n");
-        printf("context=%d, context->txn_=%d\n", context, context->txn_);
         *txn_id = context->txn_->get_transaction_id();
-        printf("开始 context->txn_->set_txn_mode\n");
         context->txn_->set_txn_mode(false);
     }
 }
@@ -105,7 +99,6 @@ void *client_handler(void *sock_fd) {
             break;
         }
 
-        printf("i_recvBytes: %d \n ", i_recvBytes);
 
         if (strcmp(data_recv, "exit") == 0) {
             std::cout << "Client exit." << std::endl;
@@ -120,40 +113,35 @@ void *client_handler(void *sock_fd) {
 
         memset(data_send, '\0', BUFFER_LENGTH);
         offset = 0;
-        printf("开始 开启事务\n");
 
         // 开启事务，初始化系统所需的上下文信息（包括事务对象指针、锁管理器指针、日志管理器指针、存放结果的buffer、记录结果长度的变量）
         Context *context = new Context(lock_manager.get(), log_manager.get(), nullptr, data_send, &offset);
-        printf("开始 SetTransaction（已被注释）\n");
         SetTransaction(&txn_id, context);
 
         // 用于判断是否已经调用了yy_delete_buffer来删除buf
         bool finish_analyze = false;
         pthread_mutex_lock(buffer_mutex);
+        //main：创建词法缓冲区
         YY_BUFFER_STATE buf = yy_scan_string(data_recv);
-        printf("开始 yyparse()\n");
         if (yyparse() == 0) {
             if (ast::parse_tree != nullptr) {
                 try {
-                    printf("开始 try\n");
                     // analyze and rewrite
+                    //main：构造语义树
                     std::shared_ptr<Query> query = analyze->do_analyze(ast::parse_tree);
                     yy_delete_buffer(buf);
                     finish_analyze = true;
                     pthread_mutex_unlock(buffer_mutex);
                     // 优化器
-                    printf("开始 优化\n");
+                    //main：优化器生成逻辑计划
                     std::shared_ptr<Plan> plan = optimizer->plan_query(query, context);
-                    printf("结束 优化\n");
                     // portal
-                    printf("开始 portal\n");
+                    //main：执行
                     std::shared_ptr<PortalStmt> portalStmt = portal->start(plan, context);
-                    std::cout << "开始 portal run" << std::endl;
+                    //main：获取结果
                     portal->run(portalStmt, ql_manager.get(), &txn_id, context);
-                    printf("开始 portal drop\n");
                     portal->drop();
                 } catch (TransactionAbortException &e) {
-                    printf("开始 TransactionAbortException\n");
                     // 事务需要回滚，需要把abort信息返回给客户端并写入output.txt文件中
                     std::string str = "abort\n";
                     memcpy(data_send, str.c_str(), str.length());
@@ -169,7 +157,6 @@ void *client_handler(void *sock_fd) {
                     outfile << str;
                     outfile.close();
                 } catch (RMDBError &e) {
-                    printf("开始 RMDBError\n");
 
                     // 遇到异常，需要打印failure到output.txt文件中，并发异常信息返回给客户端
                     std::cerr << e.what() << std::endl;
@@ -187,7 +174,6 @@ void *client_handler(void *sock_fd) {
                 }
             }
         }
-        printf("结束 yyparse() \n");
 
         if (finish_analyze == false) {
             yy_delete_buffer(buf);
@@ -308,13 +294,10 @@ int main(int argc, char **argv) {
         std::string db_name = argv[1];
         if (!sm_manager->is_dir(db_name)) {
             // Database not found, create a new one
-            std::cout << "开始 create_db" << std::endl;
             sm_manager->create_db(db_name);
         }
         // Open database
-        std::cout << "开始 open_db" << std::endl;
         sm_manager->open_db(db_name);
-        std::cout << "开始 analyze" << std::endl;
         // recovery database
         recovery->analyze();
         recovery->redo();

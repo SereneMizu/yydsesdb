@@ -38,21 +38,75 @@ class UpdateExecutor : public AbstractExecutor {
         context_ = context;
     }
     std::unique_ptr<RmRecord> Next() override {
-        for(auto &it:rids_){
-            auto record = fh_->get_record(it,context_);
+        for (auto &it : rids_) {
+            auto record = fh_->get_record(it, context_);
             RmRecord updateRecord(record->size);
             memcpy(updateRecord.data, record->data, record->size);
             std::unique_ptr<char[]> newItem(new char[record->size]);
             memcpy(newItem.get(), record->data, record->size);
-            for(auto &setItem:set_clauses_){
-                auto colomnMetaData = tab_.get_col(setItem.lhs.col_name);
-                memcpy(newItem.get() + colomnMetaData->offset,setItem.rhs.raw->data,colomnMetaData->len);
+            for (SetClause &setItem : set_clauses_) {
+                auto col_meta = tab_.get_col(setItem.lhs.col_name);
+                memcpy(newItem.get() + col_meta->offset, setItem.rhs.raw->data, col_meta->len);
+            }
+            for (auto &indexItem : tab_.indexes) {
+                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                int length = indexItem.col_tot_len;
+                char key[length];
+                char *p = key;
+                for (int i = 0; i < indexItem.col_num; i++) {
+                    const char *move = record->data + indexItem.cols[i].offset;
+                    memcpy(p, move, indexItem.cols[i].len);
+                    p += indexItem.cols[i].len;
+                }
+                indexHandler->delete_entry(key, context_->txn_);
+                indexHandler->insert_entry(key, it, context_->txn_);
+            }
+            for (auto &indexItem : tab_.indexes) {
+                auto &indexHandler = sm_manager_->ihs_.at(
+                    sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                int length = indexItem.col_tot_len;
+                char key[length];
+                char *p = key;
+                for (int i = 0; i < indexItem.col_num; i++) {
+                    const char *move = newItem.get() + indexItem.cols[i].offset;
+                    memcpy(p, move, indexItem.cols[i].len);
+                    p += indexItem.cols[i].len;
+                }
+
+                std::vector<Rid> exists;
+                if (indexHandler->get_value(key, &exists, context_->txn_)) {
+                    bool conflict = false;
+                    for (auto &rid : exists) {
+                        if (!(rid == it)) {
+                            conflict = true;
+                            break;
+                        }
+                    }
+                    if (conflict) {
+                        throw RMDBError("index is exist");
+                    }
+                }
             }
             fh_->update_record(it, newItem.get(), context_);
-            //可能还要加上表达式的情况
+            // 事务
+            context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
+            for (auto &indexItem : tab_.indexes) {
+                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                int length = indexItem.col_tot_len;
+                char key[length];
+                char *p = key;
+                for (int i = 0; i < indexItem.col_num; i++) {
+                    const char *move = newItem.get() + indexItem.cols[i].offset;
+                    memcpy(p, move, indexItem.cols[i].len);
+                    p += indexItem.cols[i].len;
+                }
+                indexHandler->insert_entry(key, it, context_->txn_);
+            }
         }
         return nullptr;
     }
 
-    Rid &rid() override { return _abstract_rid; }
+    Rid &rid() override {
+        return _abstract_rid;
+    }
 };
