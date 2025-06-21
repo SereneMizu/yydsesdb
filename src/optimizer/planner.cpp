@@ -236,44 +236,34 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query) {
     // 测试semi join
     auto jointree = std::move(query->jointree);
 
-    // for (auto join : jointree) {
-    //     auto it = conds.begin();
-    //     std::vector<std::string> joined_tables(tables.size());
-    //     std::shared_ptr<Plan> left, right;
-    //     left = pop_scan(scantbl, it->lhs_col.tab_name, joined_tables, table_scan_executors);
-    //     right = pop_scan(scantbl, it->rhs_col.tab_name, joined_tables, table_scan_executors);
-    //     std::vector<Condition> join_conds{*it};
-    //     table_join_executors = std::make_shared<JoinPlan>(T_SemiJoin, std::move(left), std::move(right), join->conds2);
-    // }
+    // FIXME: 大于两个表的多表连接怎么办？
     auto join = jointree.back();
-    std::vector<Condition> joinconds;
-    get_clause(join->conds, joinconds);
-    auto it = joinconds.begin();
-    std::cout << "joinconds.size() = " << joinconds.size() << std::endl;
-    while (it != joinconds.end()) {
-        std::vector<Condition> join_conds{*it};
-        std::vector<std::string> joined_tables(tables.size());
-        std::shared_ptr<Plan> left, right;
-        std::cout << "开始 left = pop_scan" << std::endl;
-        std::cout << "开始 right = pop_scan" << std::endl;
-        left = pop_scan(scantbl, it->lhs_col.tab_name, joined_tables, table_scan_executors);
-        right = pop_scan(scantbl, it->rhs_col.tab_name, joined_tables, table_scan_executors);
-        std::cout << "开始 make_shared<JoinPlan>(T_SemiJoin" << std::endl;
-        table_join_executors = std::make_shared<JoinPlan>(T_SemiJoin, std::move(left), std::move(right), join_conds);
-        std::cout << "结束 make_shared<JoinPlan>(T_SemiJoin" << std::endl;
-        // it = conds.erase(it);
-        break;
-    }
+    if (join->type == SEMI_JOIN) {
+        std::vector<Condition> joinconds;
+        get_clause(join->conds, joinconds);
+        auto joinconds_it = joinconds.begin();
+        std::cout << "joinconds.size() = " << joinconds.size() << std::endl;
+        while (joinconds_it != joinconds.end()) {
+            std::vector<Condition> join_conds{*joinconds_it};
+            std::vector<std::string> joined_tables(tables.size());
+            std::shared_ptr<Plan> left, right;
 
-    //连接剩余表
-    for (size_t i = 0; i < tables.size(); i++) {
-        if (scantbl[i] == -1) {
-            table_join_executors = std::make_shared<JoinPlan>(T_NestLoop, std::move(table_scan_executors[i]),
-                                                              std::move(table_join_executors), std::vector<Condition>());
+            left = pop_scan(scantbl, joinconds_it->lhs_col.tab_name, joined_tables, table_scan_executors);
+            right = pop_scan(scantbl, joinconds_it->rhs_col.tab_name, joined_tables, table_scan_executors);
+            table_join_executors = std::make_shared<JoinPlan>(T_SemiJoin, std::move(left), std::move(right), join_conds, SEMI_JOIN);
+            // joinconds_it = conds.erase(it);
+            break;
         }
-    }
+        //连接剩余表
+        for (size_t i = 0; i < tables.size(); i++) {
+            if (scantbl[i] == -1) {
+                table_join_executors = std::make_shared<JoinPlan>(T_NestLoop, std::move(table_scan_executors[i]),
+                                                                  std::move(table_join_executors), std::vector<Condition>());
+            }
+        }
 
-    return table_join_executors;
+        return table_join_executors;
+    }
 
     // 测试semi join结束
 
