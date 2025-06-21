@@ -44,7 +44,7 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
             }
         } else {
             // 从列名推断表名
-            if (query->jointree.at(0).get()->type == SEMI_JOIN) {
+            if ((!query->jointree.empty()) && query->jointree.at(0).get()->type == SEMI_JOIN) {
                 for (auto &sel_col : query->cols) {
                     if (sel_col.tab_name.empty()) {
                         //表名为空
