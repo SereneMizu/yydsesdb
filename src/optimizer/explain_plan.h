@@ -44,7 +44,9 @@ public:
         out += "])";
         return out;
     }
-    std::string GetSortKey() const override { return ToString(); }
+    // std::string GetSortKey() const override { return ToString(); }
+    // 修正: 排序键由子节点决定
+    std::string GetSortKey() const override { return children[0]->GetSortKey(); }
 };
 
 class ExplainProjectNode : public ExplainPlanNode {
@@ -59,7 +61,9 @@ public:
         out += "])";
         return out;
     }
-    std::string GetSortKey() const override { return ToString(); }
+    // std::string GetSortKey() const override { return ToString(); }
+    // 修正: 排序键由子节点决定
+    std::string GetSortKey() const override { return children[0]->GetSortKey(); }
 };
 
 class ExplainJoinNode : public ExplainPlanNode {
@@ -79,6 +83,11 @@ public:
         out += "])";
         return out;
     }
+    // std::string GetSortKey() const override {
+    //     std::string key;
+    //     for(const auto& t : table_names) key += t;
+    //     return key;
+    // }
     std::string GetSortKey() const override {
         std::string key;
         for(const auto& t : table_names) key += t;
