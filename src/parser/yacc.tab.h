@@ -35,8 +35,8 @@
    especially those whose name start with YY_ or yy_.  They are
    private implementation details that can be changed or removed.  */
 
-#ifndef YY_YY_HOME_USER_WORKSPACE_DB_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED
-# define YY_YY_HOME_USER_WORKSPACE_DB_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED
+#ifndef YY_YY_HOME_BIRLIIGANT_DB2025_1_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED
+# define YY_YY_HOME_BIRLIIGANT_DB2025_1_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED
 /* Debug traces.  */
 #ifndef YYDEBUG
 # define YYDEBUG 0
@@ -93,11 +93,13 @@ extern int yydebug;
     NEQ = 294,                     /* NEQ  */
     GEQ = 295,                     /* GEQ  */
     T_EOF = 296,                   /* T_EOF  */
-    IDENTIFIER = 297,              /* IDENTIFIER  */
-    VALUE_STRING = 298,            /* VALUE_STRING  */
-    VALUE_INT = 299,               /* VALUE_INT  */
-    VALUE_FLOAT = 300,             /* VALUE_FLOAT  */
-    VALUE_BOOL = 301               /* VALUE_BOOL  */
+    EXPLAIN = 297,                 /* EXPLAIN  */
+    AS = 298,                      /* AS  */
+    IDENTIFIER = 299,              /* IDENTIFIER  */
+    VALUE_STRING = 300,            /* VALUE_STRING  */
+    VALUE_INT = 301,               /* VALUE_INT  */
+    VALUE_FLOAT = 302,             /* VALUE_FLOAT  */
+    VALUE_BOOL = 303               /* VALUE_BOOL  */
   };
   typedef enum yytokentype yytoken_kind_t;
 #endif
@@ -124,4 +126,4 @@ struct YYLTYPE
 int yyparse (void);
 
 
-#endif /* !YY_YY_HOME_USER_WORKSPACE_DB_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED  */
+#endif /* !YY_YY_HOME_BIRLIIGANT_DB2025_1_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED  */

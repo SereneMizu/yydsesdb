@@ -14,6 +14,7 @@ See the Mulan PSL v2 for more details. */
 #include <setjmp.h>
 #include <signal.h>
 #include <unistd.h>
+#include <sstream>
 
 #include <atomic>
 
@@ -24,6 +25,7 @@ See the Mulan PSL v2 for more details. */
 #include "optimizer/planner.h"
 #include "portal.h"
 #include "recovery/log_recovery.h"
+#include "optimizer/explain_plan.h"
 
 #define SOCK_PORT 8765
 #define MAX_CONN_LIMIT 8
@@ -47,6 +49,36 @@ auto portal = std::make_unique<Portal>(sm_manager.get());
 auto analyze = std::make_unique<Analyze>(sm_manager.get());
 pthread_mutex_t *buffer_mutex;
 pthread_mutex_t *sockfd_mutex;
+
+// 递归打印计划树
+void print_explain_plan_recursively(const ExplainPlanNode* node, int indent, std::stringstream& ss) {
+    if (!node) return;
+    for (int i = 0; i < indent; ++i) {
+        ss << "\t";
+    }
+    ss << node->ToString() << std::endl;
+
+    if (!node->children.empty()) {
+        std::vector<const ExplainPlanNode*> child_pointers;
+        child_pointers.reserve(node->children.size());
+        for (const auto& child : node->children) {
+            child_pointers.push_back(child.get());
+        }
+
+        std::sort(child_pointers.begin(), child_pointers.end(), 
+            [](const ExplainPlanNode* a, const ExplainPlanNode* b) {
+                if (a->type != b->type) {
+                    return a->type < b->type;
+                }
+                return a->GetSortKey() < b->GetSortKey();
+            }
+        );
+
+        for (const auto* child_ptr : child_pointers) {
+            print_explain_plan_recursively(child_ptr, indent + 1, ss);
+        }
+    }
+}
 
 static jmp_buf jmpbuf;
 void sigint_handler(int signo) {
@@ -125,52 +157,85 @@ void *client_handler(void *sock_fd) {
         YY_BUFFER_STATE buf = yy_scan_string(data_recv);
         if (yyparse() == 0) {
             if (ast::parse_tree != nullptr) {
-                try {
-                    // analyze and rewrite
-                    //main：构造语义树
-                    std::shared_ptr<Query> query = analyze->do_analyze(ast::parse_tree);
-                    yy_delete_buffer(buf);
-                    finish_analyze = true;
-                    pthread_mutex_unlock(buffer_mutex);
-                    // 优化器
-                    //main：优化器生成逻辑计划
-                    std::shared_ptr<Plan> plan = optimizer->plan_query(query, context);
-                    // portal
-                    //main：执行
-                    std::shared_ptr<PortalStmt> portalStmt = portal->start(plan, context);
-                    //main：获取结果
-                    portal->run(portalStmt, ql_manager.get(), &txn_id, context);
-                    portal->drop();
-                } catch (TransactionAbortException &e) {
-                    // 事务需要回滚，需要把abort信息返回给客户端并写入output.txt文件中
-                    std::string str = "abort\n";
-                    memcpy(data_send, str.c_str(), str.length());
-                    data_send[str.length()] = '\0';
-                    offset = str.length();
+                bool is_explain_query = false;
+                // 检查是否EXPLAIN
+                if (auto select_ast = std::dynamic_pointer_cast<ast::SelectStmt>(ast::parse_tree)) {
+                    if (select_ast->is_explain_) {
+                        is_explain_query = true;
+                        try {
+                            auto plan = planner->CreateExplainPlan(*select_ast);
+                            
+                            if (plan) {
+                                std::stringstream ss;
+                                print_explain_plan_recursively(plan.get(), 0, ss);
+                                std::string result_str = ss.str();
+                                
+                                // 发送缓冲区
+                                memcpy(data_send, result_str.c_str(), result_str.length());
+                                offset = result_str.length();
 
-                    // 回滚事务
-                    txn_manager->abort(context->txn_, log_manager.get());
-                    std::cout << e.GetInfo() << std::endl;
+                                // 文件
+                                std::fstream outfile;
+                                outfile.open("output.txt", std::ios::out | std::ios::app); // 以追加模式打开
+                                outfile << result_str;
+                                outfile.close();
+                            }
+                        } catch (const RMDBError &e) {
+                            std::string error_msg = e.what();
+                            memcpy(data_send, error_msg.c_str(), error_msg.length());
+                            offset = error_msg.length();
+                        }
+                    }
+                }
+                // 不是EXPLAIN
+                if (!is_explain_query) {
+                    try {
+                        // analyze and rewrite
+                        //main：构造语义树
+                        std::shared_ptr<Query> query = analyze->do_analyze(ast::parse_tree);
+                        yy_delete_buffer(buf);
+                        finish_analyze = true;
+                        pthread_mutex_unlock(buffer_mutex);
+                        // 优化器
+                        //main：优化器生成逻辑计划
+                        std::shared_ptr<Plan> plan = optimizer->plan_query(query, context);
+                        // portal
+                        //main：执行
+                        std::shared_ptr<PortalStmt> portalStmt = portal->start(plan, context);
+                        //main：获取结果
+                        portal->run(portalStmt, ql_manager.get(), &txn_id, context);
+                        portal->drop();
+                    } catch (TransactionAbortException &e) {
+                        // 事务需要回滚，需要把abort信息返回给客户端并写入output.txt文件中
+                        std::string str = "abort\n";
+                        memcpy(data_send, str.c_str(), str.length());
+                        data_send[str.length()] = '\0';
+                        offset = str.length();
 
-                    std::fstream outfile;
-                    outfile.open("output.txt", std::ios::out | std::ios::app);
-                    outfile << str;
-                    outfile.close();
-                } catch (RMDBError &e) {
+                        // 回滚事务
+                        txn_manager->abort(context->txn_, log_manager.get());
+                        std::cout << e.GetInfo() << std::endl;
 
-                    // 遇到异常，需要打印failure到output.txt文件中，并发异常信息返回给客户端
-                    std::cerr << e.what() << std::endl;
+                        std::fstream outfile;
+                        outfile.open("output.txt", std::ios::out | std::ios::app);
+                        outfile << str;
+                        outfile.close();
+                    } catch (RMDBError &e) {
 
-                    memcpy(data_send, e.what(), e.get_msg_len());
-                    data_send[e.get_msg_len()] = '\n';
-                    data_send[e.get_msg_len() + 1] = '\0';
-                    offset = e.get_msg_len() + 1;
+                        // 遇到异常，需要打印failure到output.txt文件中，并发异常信息返回给客户端
+                        std::cerr << e.what() << std::endl;
 
-                    // 将报错信息写入output.txt
-                    std::fstream outfile;
-                    outfile.open("output.txt", std::ios::out | std::ios::app);
-                    outfile << "failure\n";
-                    outfile.close();
+                        memcpy(data_send, e.what(), e.get_msg_len());
+                        data_send[e.get_msg_len()] = '\n';
+                        data_send[e.get_msg_len() + 1] = '\0';
+                        offset = e.get_msg_len() + 1;
+
+                        // 将报错信息写入output.txt
+                        std::fstream outfile;
+                        outfile.open("output.txt", std::ios::out | std::ios::app);
+                        outfile << "failure\n";
+                        outfile.close();
+                    }
                 }
             }
         }

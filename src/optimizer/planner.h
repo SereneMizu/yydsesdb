@@ -26,6 +26,14 @@ See the Mulan PSL v2 for more details. */
 #include "record/rm.h"
 #include "system/sm.h"
 
+class ExplainPlanNode;
+
+namespace ast {
+    class SelectStmt;
+    class TabRef;
+    class BinaryExpr;
+}
+
 class Planner {
    private:
     SmManager *sm_manager_;
@@ -33,11 +41,26 @@ class Planner {
     bool enable_nestedloop_join = true;
     bool enable_sortmerge_join = false;
 
+    
+    void build_alias_map(const ast::SelectStmt& ast, std::map<std::string, std::string>& alias_to_table);
+    void get_all_required_cols(const ast::SelectStmt& ast, std::vector<std::string>& cols);
+    void get_cols_from_cond(const ast::BinaryExpr* cond, std::vector<std::string>& cols);
+    void get_tables_from_cond(const ast::BinaryExpr* cond, std::vector<std::string>& tables);
+    
+    std::unique_ptr<ExplainPlanNode> create_scan_subplan(
+        const ast::TabRef* tab_ref,
+        const ast::SelectStmt& ast,
+        const std::vector<std::string>& all_required_cols,
+        bool is_select_all);
+
    public:
     Planner(SmManager *sm_manager)
         : sm_manager_(sm_manager) {
     }
 
+    
+    std::unique_ptr<ExplainPlanNode> CreateExplainPlan(const ast::SelectStmt& ast);
+   
     std::shared_ptr<Plan> do_planner(std::shared_ptr<Query> query, Context *context);
 
     void set_enable_nestedloop_join(bool set_val) {
@@ -47,6 +70,7 @@ class Planner {
     void set_enable_sortmerge_join(bool set_val) {
         enable_sortmerge_join = set_val;
     }
+
 
    private:
     std::shared_ptr<Query> logical_optimization(std::shared_ptr<Query> query, Context *context);

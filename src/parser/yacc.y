@@ -27,6 +27,7 @@ using namespace ast;
 WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE
 // non-keywords
 %token LEQ NEQ GEQ T_EOF
+%token EXPLAIN AS
 
 // type-specific tokens
 %token <sv_str> IDENTIFIER VALUE_STRING
@@ -35,7 +36,7 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGI
 %token <sv_bool> VALUE_BOOL
 
 // specify types for non-terminal symbol
-%type <sv_node> stmt dbStmt ddl dml txnStmt setStmt
+%type <sv_node> stmt dbStmt ddl dml txnStmt setStmt select_stmt
 %type <sv_field> field
 %type <sv_fields> fieldList
 %type <sv_type_len> type
@@ -54,6 +55,9 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGI
 %type <sv_orderby>  order_clause opt_order_clause
 %type <sv_orderby_dir> opt_asc_desc
 %type <sv_setKnobType> set_knob_type
+
+%type <sv_tab_ref> table_ref
+%type <sv_tab_refs> from_clause
 
 %%
 start:
@@ -160,7 +164,25 @@ dml:
     {
         $$ = std::make_shared<UpdateStmt>($2, $4, $5);
     }
-    |   SELECT selector FROM tableList optWhereClause opt_order_clause
+    /* |   SELECT selector FROM tableList optWhereClause opt_order_clause
+    {
+        $$ = std::make_shared<SelectStmt>($2, $4, current_jointree, $5, $6);
+    } */
+    |   select_stmt
+    {
+        $$ = $1;
+    }
+    |   EXPLAIN select_stmt
+    {
+        auto select_ast = std::static_pointer_cast<SelectStmt>($2);
+        select_ast->is_explain_ = true;
+        $$ = select_ast;
+    }
+    ;
+    ;
+
+select_stmt:
+    SELECT selector FROM from_clause optWhereClause opt_order_clause
     {
         $$ = std::make_shared<SelectStmt>($2, $4, current_jointree, $5, $6);
     }
@@ -352,7 +374,53 @@ selector:
     |   colList
     ;
 
-tableList:
+table_ref:
+    tbName
+    {
+        $$ = std::make_shared<TabRef>($1, "");
+    }
+    | tbName AS IDENTIFIER
+    {
+        $$ = std::make_shared<TabRef>($1, $3);
+    }
+    | tbName IDENTIFIER
+    {
+        $$ = std::make_shared<TabRef>($1, $2);
+    }
+    ;
+
+from_clause:
+        table_ref
+    {
+        $$ = { $1 };
+        current_jointree.clear();
+    }
+    |   from_clause ',' table_ref
+    {
+        // This is a CROSS JOIN
+        $$ = std::move($1);
+        auto join = std::make_shared<JoinExpr>($$.back()->get_name(), $3->get_name(), std::vector<std::shared_ptr<BinaryExpr>>(), INNER_JOIN);
+        $$.push_back($3);
+        current_jointree.push_back(join);
+    }
+    |   from_clause JOIN table_ref opt_on_clause
+    {
+        $$ = std::move($1);
+        auto join = std::make_shared<JoinExpr>($$.back()->get_name(), $3->get_name(), $4, INNER_JOIN);
+        $$.push_back($3);
+        current_jointree.push_back(join);
+    }
+    |   from_clause SEMI JOIN table_ref opt_on_clause
+    {
+        $$ = std::move($1);
+        auto join = std::make_shared<JoinExpr>($$.back()->get_name(), $4->get_name(), $5, SEMI_JOIN);
+        $$.push_back($4);
+        current_jointree.push_back(join);
+    }
+    ;
+
+
+/* tableList:
         tbName
     {
         $$ = std::vector<std::string>{$1};
@@ -379,7 +447,7 @@ tableList:
         $$.push_back($4);
         current_jointree.push_back(join);
     }
-    ;
+    ; */
 
 
 opt_on_clause:

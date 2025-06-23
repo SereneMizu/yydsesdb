@@ -19,7 +19,11 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
     std::shared_ptr<Query> query = std::make_shared<Query>();
     if (auto x = std::dynamic_pointer_cast<ast::SelectStmt>(parse)) {
         // 处理表名
-        query->tables = std::move(x->tabs);
+        // query->tables = std::move(x->tabs);
+        query->tables.clear();
+        for (const auto &tab_ref : x->from) {
+            query->tables.push_back(tab_ref->tab_name);
+        }
         query->jointree = std::move(x->jointree);
 
         /** TODO: 检查表是否存在 */

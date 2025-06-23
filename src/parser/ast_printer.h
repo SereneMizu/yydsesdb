@@ -147,7 +147,15 @@ private:
         } else if (auto x = std::dynamic_pointer_cast<SelectStmt>(node)) {
             std::cout << "SELECT\n";
             print_node_list(x->cols, offset);
-            print_val_list(x->tabs, offset);
+            // print_val_list(x->tabs, offset);
+            std::cout << offset2string(offset) << "FROM" << '\n';
+            for (const auto &tab_ref : x->from) {
+                std::string from_entry = tab_ref->tab_name;
+                if (!tab_ref->alias.empty()) {
+                    from_entry += " AS " + tab_ref->alias;
+                }
+                print_val(from_entry, offset + 1);
+            }
             print_node_list(x->conds, offset);
         } else if (auto x = std::dynamic_pointer_cast<TxnBegin>(node)) {
             std::cout << "BEGIN\n";
