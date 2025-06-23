@@ -51,12 +51,9 @@ auto analyze = std::make_unique<Analyze>(sm_manager.get());
 pthread_mutex_t *buffer_mutex;
 pthread_mutex_t *sockfd_mutex;
 
-// // 递归打印计划树
 void print_explain_plan_recursively(const ExplainPlanNode* node, int indent, std::stringstream& ss) {
     if (!node) return;
-    for (int i = 0; i < indent; ++i) {
-        ss << "\t";
-    }
+    for (int i = 0; i < indent; ++i) { ss << "\t"; }
     ss << node->ToString() << std::endl;
 
     if (node->type == ExplainPlanNode::Type::Join) {
@@ -65,29 +62,22 @@ void print_explain_plan_recursively(const ExplainPlanNode* node, int indent, std
         }
         return;
     }
-
-    if (!node->children.empty()) {
+    
+    if (node->children.size() > 1) {
         std::vector<const ExplainPlanNode*> child_pointers;
-        child_pointers.reserve(node->children.size());
-        for (const auto& child : node->children) {
-            child_pointers.push_back(child.get());
-        }
-        
-        if (child_pointers.size() > 1) {
-            std::sort(child_pointers.begin(), child_pointers.end(), 
-                [](const ExplainPlanNode* a, const ExplainPlanNode* b) {
-                    if (a->type != b->type) return a->type < b->type;
-                    return a->GetSortKey() < b->GetSortKey();
-                }
-            );
-        }
-
+        for (const auto& child : node->children) { child_pointers.push_back(child.get()); }
+        std::sort(child_pointers.begin(), child_pointers.end(), 
+            [](const ExplainPlanNode* a, const ExplainPlanNode* b) {
+                if (a->type != b->type) return a->type < b->type;
+                return a->GetSortKey() < b->GetSortKey();
+            });
         for (const auto* child_ptr : child_pointers) {
             print_explain_plan_recursively(child_ptr, indent + 1, ss);
         }
+    } else if (!node->children.empty()) {
+        print_explain_plan_recursively(node->children[0].get(), indent + 1, ss);
     }
 }
-
 
 static jmp_buf jmpbuf;
 void sigint_handler(int signo) {
@@ -173,7 +163,7 @@ void *client_handler(void *sock_fd) {
                         is_explain_query = true;
                         try {
                             auto plan = planner->CreateExplainPlan(*select_ast);
-                            
+
                             if (plan) {
                                 std::stringstream ss;
                                 print_explain_plan_recursively(plan.get(), 0, ss);
