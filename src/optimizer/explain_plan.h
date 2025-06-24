@@ -44,7 +44,6 @@ public:
         out += "])";
         return out;
     }
-    //  std::string GetSortKey() const override { return children.empty() ? "" : children[0]->GetSortKey(); }
 
     std::string GetSortKey() const override { 
         if (conditions.empty()) {
@@ -88,7 +87,7 @@ public:
     std::string ToString() const override {
         std::string out = "Join(tables=[";
         for (size_t i = 0; i < table_names.size(); ++i) { out += table_names[i] + (i == table_names.size() - 1 ? "" : ","); }
-        out += "], condition=[";
+        out += "],condition=[";
         for (size_t i = 0; i < conditions.size(); ++i) { out += conditions[i] + (i == conditions.size() - 1 ? "" : ","); }
         out += "])";
         return out;
@@ -100,10 +99,6 @@ public:
     }
 };
 
-// inline bool CompareExplainPlanNodes(const std::unique_ptr<ExplainPlanNode>& a, const std::unique_ptr<ExplainPlanNode>& b) {
-//     if (a->type != b->type) { return a->type < b->type; }
-//     return a->GetSortKey() < b->GetSortKey();
-// }
 
 inline bool CompareExplainPlanNodes(const ExplainPlanNode* a, const ExplainPlanNode* b) {
     if (!a || !b) return a < b;
