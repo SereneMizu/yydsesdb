@@ -51,33 +51,58 @@ auto analyze = std::make_unique<Analyze>(sm_manager.get());
 pthread_mutex_t *buffer_mutex;
 pthread_mutex_t *sockfd_mutex;
 
+
+// void print_explain_plan_recursively(const ExplainPlanNode* node, int indent, std::stringstream& ss) {
+//     if (!node) return;
+//     for (int i = 0; i < indent; ++i) { ss << "\t"; }
+//     ss << node->ToString() << std::endl;
+
+//     if (node->type == ExplainPlanNode::Type::Join) {
+//         if (node->children.size() > 0) print_explain_plan_recursively(node->children[0].get(), indent + 1, ss);
+//         if (node->children.size() > 1) print_explain_plan_recursively(node->children[1].get(), indent + 1, ss);
+//     } else {
+//         if (node->children.size() > 1) {
+//             std::vector<const ExplainPlanNode*> child_pointers;
+//             for (const auto& child : node->children) { child_pointers.push_back(child.get()); }
+//             std::sort(child_pointers.begin(), child_pointers.end(), 
+//                 [](const ExplainPlanNode* a, const ExplainPlanNode* b) {
+//                     if (a->type != b->type) return a->type < b->type;
+//                     return a->GetSortKey() < b->GetSortKey();
+//                 });
+//             for (const auto* child_ptr : child_pointers) {
+//                 print_explain_plan_recursively(child_ptr, indent + 1, ss);
+//             }
+//         } else if (!node->children.empty()) {
+//             print_explain_plan_recursively(node->children[0].get(), indent + 1, ss);
+//         }
+//     }
+// }
+
+
+
 void print_explain_plan_recursively(const ExplainPlanNode* node, int indent, std::stringstream& ss) {
     if (!node) return;
     for (int i = 0; i < indent; ++i) { ss << "\t"; }
     ss << node->ToString() << std::endl;
 
-    if (node->type == ExplainPlanNode::Type::Join) {
-        for (const auto& child : node->children) {
-            print_explain_plan_recursively(child.get(), indent + 1, ss);
-        }
-        return;
-    }
-    
-    if (node->children.size() > 1) {
+    if (!node->children.empty()) {
         std::vector<const ExplainPlanNode*> child_pointers;
-        for (const auto& child : node->children) { child_pointers.push_back(child.get()); }
+        for (const auto& child : node->children) {
+            child_pointers.push_back(child.get());
+        }
+        
         std::sort(child_pointers.begin(), child_pointers.end(), 
             [](const ExplainPlanNode* a, const ExplainPlanNode* b) {
-                if (a->type != b->type) return a->type < b->type;
-                return a->GetSortKey() < b->GetSortKey();
+                return CompareExplainPlanNodes(a, b);
             });
+        
         for (const auto* child_ptr : child_pointers) {
             print_explain_plan_recursively(child_ptr, indent + 1, ss);
         }
-    } else if (!node->children.empty()) {
-        print_explain_plan_recursively(node->children[0].get(), indent + 1, ss);
     }
 }
+
+
 
 static jmp_buf jmpbuf;
 void sigint_handler(int signo) {

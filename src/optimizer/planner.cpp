@@ -96,11 +96,14 @@ void Planner::get_plan_aliases(const ExplainPlanNode* plan, std::vector<std::str
     }
     for(const auto& child : plan->children) get_plan_aliases(child.get(), aliases);
 }
+
+
 void Planner::get_plan_real_tables(const ExplainPlanNode* plan, std::vector<std::string>& real_names) {
     if(!plan) return;
     if (plan->type == ExplainPlanNode::Type::Scan) { real_names.push_back(static_cast<const ExplainScanNode*>(plan)->table_name); return; }
     for(const auto& child : plan->children) get_plan_real_tables(child.get(), real_names);
 }
+
 
 std::unique_ptr<ExplainPlanNode> Planner::create_scan_subplan(const ast::TabRef* tab_ref, const ast::SelectStmt& ast, bool is_select_all) {
     const std::string& table_alias = tab_ref->get_name();
@@ -116,30 +119,28 @@ std::unique_ptr<ExplainPlanNode> Planner::create_scan_subplan(const ast::TabRef*
         }
     }
     
-    std::unique_ptr<ExplainPlanNode> proj_node = nullptr;
-    if (!is_select_all) {
-        std::vector<std::string> cols_for_join_and_select;
-        for (const auto& join : ast.jointree) for (const auto& cond : join->conds) {
-            if (cond->lhs->tab_name == table_alias) cols_for_join_and_select.push_back(ast_col_to_string(cond->lhs.get()));
-            if (auto rhs_col = dynamic_cast<const ast::Col*>(cond->rhs.get())) if(rhs_col->tab_name == table_alias) cols_for_join_and_select.push_back(ast_col_to_string(rhs_col));
-        }
-        for (const auto& col : ast.cols) if (col->tab_name == table_alias) cols_for_join_and_select.push_back(ast_col_to_string(col.get()));
-        std::sort(cols_for_join_and_select.begin(), cols_for_join_and_select.end());
-        cols_for_join_and_select.erase(std::unique(cols_for_join_and_select.begin(), cols_for_join_and_select.end()), cols_for_join_and_select.end());
-        
-        if (!cols_for_join_and_select.empty()) {
-             proj_node = std::make_unique<ExplainProjectNode>(cols_for_join_and_select);
-        }
-    }
-
     if (!filters.empty()) {
         auto filter_node = std::make_unique<ExplainFilterNode>(filters);
         filter_node->children.push_back(std::move(current_node));
         current_node = std::move(filter_node);
     }
-    if (proj_node) {
-        proj_node->children.push_back(std::move(current_node));
-        current_node = std::move(proj_node);
+
+    if (!is_select_all) {
+        std::vector<std::string> cols_for_upward;
+        for (const auto& join : ast.jointree) for (const auto& cond : join->conds) {
+            if (cond->lhs->tab_name == table_alias) cols_for_upward.push_back(ast_col_to_string(cond->lhs.get()));
+            if (auto rhs_col = dynamic_cast<const ast::Col*>(cond->rhs.get())) if(rhs_col->tab_name == table_alias) cols_for_upward.push_back(ast_col_to_string(rhs_col));
+        }
+        for (const auto& col : ast.cols) if (col->tab_name == table_alias) cols_for_upward.push_back(ast_col_to_string(col.get()));
+        
+        std::sort(cols_for_upward.begin(), cols_for_upward.end());
+        cols_for_upward.erase(std::unique(cols_for_upward.begin(), cols_for_upward.end()), cols_for_upward.end());
+        
+        if (!cols_for_upward.empty()) {
+            auto proj_node = std::make_unique<ExplainProjectNode>(cols_for_upward);
+            proj_node->children.push_back(std::move(current_node));
+            current_node = std::move(proj_node);
+        }
     }
     return current_node;
 }
@@ -150,114 +151,120 @@ std::unique_ptr<ExplainPlanNode> Planner::CreateExplainPlan(const ast::SelectStm
     if (ast.from.empty()) return nullptr;
 
     bool is_select_all = ast.cols.empty();
-    auto available_joins = ast.jointree;
+    
     std::vector<std::unique_ptr<ExplainPlanNode>> plans_to_join;
-    for (const auto& ref : ast.from) {
-        plans_to_join.push_back(create_scan_subplan(ref.get(), ast, is_select_all));
+    for (const auto& ref : ast.from) { plans_to_join.push_back(create_scan_subplan(ref.get(), ast, is_select_all)); }
+    
+    if (plans_to_join.size() <= 1) {
+        std::unique_ptr<ExplainPlanNode> final_plan = plans_to_join.empty() ? nullptr : std::move(plans_to_join[0]);
+        std::vector<std::string> final_proj_cols;
+        if(is_select_all) final_proj_cols.push_back("*"); 
+        else for(const auto& col : ast.cols) final_proj_cols.push_back(ast_col_to_string(col.get()));
+        
+        auto root_plan = std::make_unique<ExplainProjectNode>(final_proj_cols);
+        if(final_plan) root_plan->children.push_back(std::move(final_plan));
+        return root_plan;
+    }
+
+    auto available_joins = ast.jointree;
+    auto find_and_remove_join_conds = [&](const auto& plan1, const auto& plan2, auto& joins) {
+        std::vector<std::string> left_aliases, right_aliases;
+        get_plan_aliases(plan1.get(), left_aliases);
+        get_plan_aliases(plan2.get(), right_aliases);
+        std::vector<std::string> found_conds;
+        auto it = joins.begin();
+        while (it != joins.end()) {
+            std::vector<std::string> cond_aliases;
+            get_tables_from_cond((*it)->conds[0].get(), cond_aliases);
+            if (cond_aliases.size() < 2) { ++it; continue; }
+            bool first_in_left = std::find(left_aliases.begin(), left_aliases.end(), cond_aliases[0]) != left_aliases.end();
+            bool second_in_right = std::find(right_aliases.begin(), right_aliases.end(), cond_aliases[1]) != right_aliases.end();
+            bool first_in_right = std::find(right_aliases.begin(), right_aliases.end(), cond_aliases[0]) != right_aliases.end();
+            bool second_in_left = std::find(left_aliases.begin(), left_aliases.end(), cond_aliases[1]) != left_aliases.end();
+            if ((first_in_left && second_in_right) || (first_in_right && second_in_left)) {
+                found_conds.push_back(ast_condition_to_string((*it)->conds[0].get()));
+                it = joins.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        return found_conds;
+    };
+    
+    int min1_idx = -1, min2_idx = -1;
+    long long min1_card = -1, min2_card = -1;
+    for (int i = 0; i < plans_to_join.size(); ++i) {
+        std::vector<std::string> tables;
+        get_plan_real_tables(plans_to_join[i].get(), tables);
+        long long current_card = sm_manager_->get_table_cardinality(tables[0]);
+        if (min1_idx == -1 || current_card < min1_card) {
+            min2_idx = min1_idx;
+            min2_card = min1_card;
+            min1_idx = i;
+            min1_card = current_card;
+        } else if (min2_idx == -1 || current_card < min2_card) {
+            min2_idx = i;
+            min2_card = current_card;
+        }
     }
     
-    while (plans_to_join.size() > 1) {
-        int best_i = -1, best_j = -1;
+    if (min1_idx > min2_idx) std::swap(min1_idx, min2_idx);
+    
+    std::unique_ptr<ExplainPlanNode> p1 = std::move(plans_to_join[min1_idx]);
+    plans_to_join.erase(plans_to_join.begin() + min1_idx);
+    std::unique_ptr<ExplainPlanNode> p2 = std::move(plans_to_join[min2_idx - 1]);
+    plans_to_join.erase(plans_to_join.begin() + (min2_idx - 1));
+
+    std::vector<std::string> initial_conds = find_and_remove_join_conds(p1, p2, available_joins);
+    std::vector<std::string> initial_tables;
+    get_plan_real_tables(p1.get(), initial_tables);
+    get_plan_real_tables(p2.get(), initial_tables);
+    auto current_join_tree = std::make_unique<ExplainJoinNode>(initial_tables, initial_conds);
+    current_join_tree->children.push_back(std::move(p1));
+    current_join_tree->children.push_back(std::move(p2));
+    
+    while (!plans_to_join.empty()) {
+        int best_plan_idx = -1;
         long long min_cost = -1;
-        std::vector<std::string> best_join_conds;
+        std::vector<std::string> tables_in_tree;
+        get_plan_real_tables(current_join_tree.get(), tables_in_tree);
+        long long tree_cardinality = 1;
+        for(const auto& t : tables_in_tree) tree_cardinality *= sm_manager_->get_table_cardinality(t);
 
         for (size_t i = 0; i < plans_to_join.size(); ++i) {
-            for (size_t j = i + 1; j < plans_to_join.size(); ++j) {
-                std::vector<std::string> left_aliases, right_aliases;
-                get_plan_aliases(plans_to_join[i].get(), left_aliases);
-                get_plan_aliases(plans_to_join[j].get(), right_aliases);
-                std::vector<std::string> current_join_conds_str;
-                for (const auto& join_expr : available_joins) {
-                    bool l_in_A = (std::find(left_aliases.begin(),left_aliases.end(),join_expr->left) != left_aliases.end());
-                    bool r_in_A = (std::find(left_aliases.begin(),left_aliases.end(),join_expr->right) != left_aliases.end());
-                    bool l_in_B = (std::find(right_aliases.begin(),right_aliases.end(),join_expr->left) != right_aliases.end());
-                    bool r_in_B = (std::find(right_aliases.begin(),right_aliases.end(),join_expr->right) != right_aliases.end());
-                    if ((l_in_A && r_in_B) || (l_in_B && r_in_A)) {
-                        for(const auto& cond : join_expr->conds) { current_join_conds_str.push_back(ast_condition_to_string(cond.get())); }
-                    }
-                }
-                
-                if(!current_join_conds_str.empty()) {
-                    std::vector<std::string> r1, r2; 
-                    get_plan_real_tables(plans_to_join[i].get(), r1);
-                    get_plan_real_tables(plans_to_join[j].get(), r2);
-                    long long c1 = 1, c2 = 1;
-                    for(auto& t : r1) c1 *= sm_manager_->get_table_cardinality(t);
-                    for(auto& t : r2) c2 *= sm_manager_->get_table_cardinality(t);
-                    long long cost = c1 * c2;
-                    if (best_i == -1 || cost < min_cost) {
-                        min_cost = cost; best_i = i; best_j = j; best_join_conds = current_join_conds_str;
-                    }
-                }
-            }
-        }
-        
-        
-        if (best_i == -1) {
-            long long min_cross_join_cost = -1;
-            for (size_t i = 0; i < plans_to_join.size(); ++i) {
-                for (size_t j = i + 1; j < plans_to_join.size(); ++j) {
-                    std::vector<std::string> r1, r2;
-                    get_plan_real_tables(plans_to_join[i].get(), r1);
-                    get_plan_real_tables(plans_to_join[j].get(), r2);
-                    long long c1 = 1, c2 = 1;
-                    for(auto& t : r1) c1 *= sm_manager_->get_table_cardinality(t);
-                    for(auto& t : r2) c2 *= sm_manager_->get_table_cardinality(t);
-                    long long cross_product_cost = c1 * c2;
-                    
-                    if (min_cross_join_cost == -1 || cross_product_cost < min_cross_join_cost) {
-                        min_cross_join_cost = cross_product_cost;
-                        best_i = i;
-                        best_j = j;
-                        best_join_conds.clear();
-                    }
-                }
-             }
-        }
-        
-        std::unique_ptr<ExplainPlanNode> left = std::move(plans_to_join[best_i]);
-        plans_to_join.erase(plans_to_join.begin() + best_i);
-        std::unique_ptr<ExplainPlanNode> right = std::move(plans_to_join[best_j - 1]);
-        plans_to_join.erase(plans_to_join.begin() + best_j - 1);
-
-        if(!best_join_conds.empty()) {
-            for (auto it = available_joins.begin(); it != available_joins.end();) {
-                bool used = false;
-                if(!it->get()->conds.empty()) {
-                    for(const auto& cond_str : best_join_conds) if(ast_condition_to_string(it->get()->conds[0].get()) == cond_str) { used = true; break; }
-                }
-                if(used) it = available_joins.erase(it); else ++it;
+            std::vector<std::string> next_table_vec;
+            get_plan_real_tables(plans_to_join[i].get(), next_table_vec);
+            long long next_card = sm_manager_->get_table_cardinality(next_table_vec[0]);
+            long long cost = tree_cardinality * next_card;
+            if (best_plan_idx == -1 || cost < min_cost) {
+                min_cost = cost;
+                best_plan_idx = i;
             }
         }
 
-        std::vector<std::string> all_real_names;
-        get_plan_real_tables(left.get(), all_real_names);
-        get_plan_real_tables(right.get(), all_real_names);
-        auto new_join_plan = std::make_unique<ExplainJoinNode>(all_real_names, best_join_conds);
+        auto next_plan = std::move(plans_to_join[best_plan_idx]);
+        plans_to_join.erase(plans_to_join.begin() + best_plan_idx);
+
+        auto new_conds = find_and_remove_join_conds(current_join_tree, next_plan, available_joins);
+        std::vector<std::string> new_tables;
+        get_plan_real_tables(current_join_tree.get(), new_tables);
+        get_plan_real_tables(next_plan.get(), new_tables);
         
-        std::vector<std::string> left_r, right_r;
-        get_plan_real_tables(left.get(), left_r);
-        get_plan_real_tables(right.get(), right_r);
-        long long card_l = 1; for(auto& t : left_r) card_l *= sm_manager_->get_table_cardinality(t);
-        long long card_r = 1; for(auto& t : right_r) card_r *= sm_manager_->get_table_cardinality(t);
-        if(card_l > card_r) std::swap(left, right);
-        
-        new_join_plan->children.push_back(std::move(left));
-        new_join_plan->children.push_back(std::move(right));
-        plans_to_join.insert(plans_to_join.begin(), std::move(new_join_plan));
+        auto new_root = std::make_unique<ExplainJoinNode>(new_tables, new_conds);
+        new_root->children.push_back(std::move(current_join_tree));
+        new_root->children.push_back(std::move(next_plan));
+        current_join_tree = std::move(new_root);
     }
     
-    std::unique_ptr<ExplainPlanNode> final_plan = std::move(plans_to_join[0]);
     std::vector<std::string> final_proj_cols;
-    if(is_select_all) { final_proj_cols.push_back("*"); } 
-    else { for(const auto& col : ast.cols) { final_proj_cols.push_back(ast_col_to_string(col.get())); } }
+    if(is_select_all) final_proj_cols.push_back("*"); 
+    else for(const auto& col : ast.cols) final_proj_cols.push_back(ast_col_to_string(col.get()));
     
     auto root_plan = std::make_unique<ExplainProjectNode>(final_proj_cols);
-    root_plan->children.push_back(std::move(final_plan));
+    root_plan->children.push_back(std::move(current_join_tree));
 
     return root_plan;
 }
-
 
 // 目前的索引匹配规则为：完全匹配索引字段，且全部为单点查询，不会自动调整where条件的顺序
 bool Planner::get_index_cols(std::string tab_name, std::vector<Condition> curr_conds, std::vector<std::string> &index_col_names) {

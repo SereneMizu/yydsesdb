@@ -44,9 +44,14 @@ public:
         out += "])";
         return out;
     }
-    // std::string GetSortKey() const override { return ToString(); }
-    // 修正: 排序键由子节点决定
-    std::string GetSortKey() const override { return children[0]->GetSortKey(); }
+    //  std::string GetSortKey() const override { return children.empty() ? "" : children[0]->GetSortKey(); }
+
+    std::string GetSortKey() const override { 
+        if (conditions.empty()) {
+            return children.empty() ? "" : children[0]->GetSortKey();
+        }
+        return conditions[0];
+    }
 };
 
 class ExplainProjectNode : public ExplainPlanNode {
@@ -61,9 +66,14 @@ public:
         out += "])";
         return out;
     }
-    // std::string GetSortKey() const override { return ToString(); }
-    // 修正: 排序键由子节点决定
-    std::string GetSortKey() const override { return children[0]->GetSortKey(); }
+
+    std::string GetSortKey() const override { 
+        if (columns.empty() || (columns.size() == 1 && columns[0] == "*")) {
+           
+            return children.empty() ? "" : children[0]->GetSortKey();
+        }
+        return columns[0];
+    }
 };
 
 class ExplainJoinNode : public ExplainPlanNode {
@@ -83,11 +93,6 @@ public:
         out += "])";
         return out;
     }
-    // std::string GetSortKey() const override {
-    //     std::string key;
-    //     for(const auto& t : table_names) key += t;
-    //     return key;
-    // }
     std::string GetSortKey() const override {
         std::string key;
         for(const auto& t : table_names) key += t;
@@ -95,7 +100,13 @@ public:
     }
 };
 
-inline bool CompareExplainPlanNodes(const std::unique_ptr<ExplainPlanNode>& a, const std::unique_ptr<ExplainPlanNode>& b) {
+// inline bool CompareExplainPlanNodes(const std::unique_ptr<ExplainPlanNode>& a, const std::unique_ptr<ExplainPlanNode>& b) {
+//     if (a->type != b->type) { return a->type < b->type; }
+//     return a->GetSortKey() < b->GetSortKey();
+// }
+
+inline bool CompareExplainPlanNodes(const ExplainPlanNode* a, const ExplainPlanNode* b) {
+    if (!a || !b) return a < b;
     if (a->type != b->type) { return a->type < b->type; }
     return a->GetSortKey() < b->GetSortKey();
 }
