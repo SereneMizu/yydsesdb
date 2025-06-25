@@ -405,15 +405,24 @@ col:
     }
     |   agg_type '(' colName ')'
     {
-        $$ = std::make_shared<Col>("", $3, $1);
+        // $$ = std::make_shared<Col>("", $3, $1);
+        $$ = std::make_shared<Col>("", $3);
+        $$->is_agg = true;
+        $$->agg_type = $1;
     }
     |   agg_type '(' tbName '.' colName ')'
     {
-        $$ = std::make_shared<Col>("", $5, $1);
+        // $$ = std::make_shared<Col>("", $5, $1);
+        $$ = std::make_shared<Col>($3, $5);
+        $$->is_agg = true;
+        $$->agg_type = $1;
     }
     |   agg_type '(' '*' ')'
     {
-        $$ = std::make_shared<Col>("", "*", $1);
+        // $$ = std::make_shared<Col>("", "*", $1);
+        $$ = std::make_shared<Col>("", "*");
+        $$->is_agg = true;
+        $$->agg_type = ast::AggType::COUNT_ALL;
     }
     ;
 
@@ -473,7 +482,7 @@ expr:
     |   col
     {
         $$ = std::static_pointer_cast<Expr>($1);
-        $$->isAgg = $1->isAgg;
+        $$->is_agg = $1->is_agg;
     }
     ;
 

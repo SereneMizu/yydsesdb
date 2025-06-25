@@ -112,7 +112,7 @@ std::shared_ptr<Query> Analyze::do_analyze(
                 } else { 
                     AggColumn agg_col;
                     if (processed_col.col_name == "*") {
-                        if (current_col->agg_type != ast::AggType::COUNT) {
+                        if (current_col->agg_type != ast::AggType::COUNT  && current_col->agg_type != ast::AggType::COUNT_ALL) {
                             throw InternalError("Agg Function Error");
                         }
                         processed_col.tab_name = "*"; 
@@ -295,10 +295,20 @@ void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv
 {
     conds.clear();
     for (auto &expr : sv_conds) {
+        if (expr->lhs->agg_type != ast::AggType::NONE) {
+            throw WhereAggError();
+        }
+        if (expr->rhs != nullptr) {
+            if (auto rhs_col = std::dynamic_pointer_cast<ast::Col>(expr->rhs)) {
+                if (rhs_col->agg_type != ast::AggType::NONE) {
+                    throw WhereAggError();
+                }
+            }
+        }
         if(expr->lhs->is_agg) {
           throw WhereAggError();
         }
-        if(expr->rhs != nullptr && expr->rhs->isAgg) {
+        if(expr->rhs != nullptr && expr->rhs->is_agg) {
           throw WhereAggError();
         }
 

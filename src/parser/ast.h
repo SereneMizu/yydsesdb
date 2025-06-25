@@ -27,7 +27,8 @@ enum class AggType {
       COUNT_ALL,
       AVG,
       MIN,
-      MAX
+      MAX,
+      NONE
 };
 
 enum SvType {
@@ -126,7 +127,7 @@ struct DropIndex : public TreeNode {
 };
 
 struct Expr : public TreeNode {
-    bool isAgg = false;
+    bool is_agg = false;
 };
 
 struct Value : public Expr {
@@ -160,26 +161,26 @@ struct Col : public Expr {
     std::string tab_name;
     std::string col_name;
     // 聚合
-    bool is_agg;
+    // bool is_agg;
     AggType agg_type;
     // 别名
     std::string alias;
 
     Col(std::string tab_name_, std::string col_name_) :
-            tab_name(std::move(tab_name_)), col_name(std::move(col_name_)) {
+            tab_name(std::move(tab_name_)), col_name(std::move(col_name_)), agg_type(AggType::NONE) {
         is_agg = false;
     }
 
-    Col(std::string tab_name_, std::string col_name_,AggType type_) :
-          tab_name(std::move(tab_name_)), col_name(std::move(col_name_))
-      {
-        is_agg = true;
-        if(col_name_ == "*"){
-         agg_type = AggType::COUNT_ALL;
-        }else{
-         agg_type = type_;
-        }
-    }
+    // Col(std::string tab_name_, std::string col_name_, AggType type_) :
+    //       tab_name(std::move(tab_name_)), col_name(std::move(col_name_))
+    //   {
+    //     is_agg = true;
+    //     if(col_name_ == "*"){
+    //      agg_type = AggType::COUNT_ALL;
+    //     }else{
+    //      agg_type = type_;
+    //     }
+    // }
 
 };
 

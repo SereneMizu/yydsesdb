@@ -132,7 +132,7 @@ class IndexExistsError : public RMDBError {
     }
 };
 
-// QL errors
+// SQL errors
 class InvalidValueCountError : public RMDBError {
    public:
     InvalidValueCountError() : RMDBError("Invalid value count") {}
