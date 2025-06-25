@@ -160,7 +160,7 @@ std::shared_ptr<Plan> Planner::physical_optimization(std::shared_ptr<Query> quer
     // 其他物理优化
 
     // 处理orderby
-    // plan = generate_sort_plan(query, std::move(plan)); 
+    plan = generate_sort_plan(query, std::move(plan)); 
 
     return plan;
 }
@@ -327,8 +327,6 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
         plannerRoot = std::make_shared<AggPlan>(T_Aggregation, std::move(plannerRoot),
                                                         std::move(query->group_cols), std::move(query->agg_cols),std::move(query->having_conds));
     }
-    // 将 generate_sort_plan 的调用移到此处，确保在聚合操作之后执行排序
-    plannerRoot = generate_sort_plan(query, std::move(plannerRoot));
     
     plannerRoot = std::make_shared<ProjectionPlan>(T_Projection, std::move(plannerRoot),
                                                     std::move(sel_cols),query->is_agg || query->is_group);
