@@ -416,7 +416,7 @@ void Analyze::check_having(const std::vector<std::string> &tab_names, std::vecto
   for (auto &cond : conds) {
     if(cond.lhs_col.col_name == "*") 
     {
-      if (cond.agg_type == ast::AggType::COUNT)
+      if (cond.agg_type == ast::AggType::COUNT || cond.agg_type == ast::AggType::COUNT_ALL)
       {
       continue;
       }
@@ -428,7 +428,7 @@ void Analyze::check_having(const std::vector<std::string> &tab_names, std::vecto
     TabMeta &lhs_tab = sm_manager_->db_.get_table(cond.lhs_col.tab_name);
     auto lhs_col = lhs_tab.get_col(cond.lhs_col.col_name);
     ColType lhs_type = lhs_col->type;
-    if(cond.agg_type == ast::AggType::COUNT){
+    if(cond.agg_type == ast::AggType::COUNT || cond.agg_type == ast::AggType::COUNT_ALL){
       lhs_type = TYPE_INT;
     }
     ColType rhs_type;
