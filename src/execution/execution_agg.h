@@ -1,9 +1,4 @@
-//
-// Created by 陈展 on 24-5-30.
-//
-
 #include <utility>
-
 #include "executor_abstract.h"
 // #ifndef RMDB_EXECUTION_AGG_H
 // #define RMDB_EXECUTION_AGG_H
@@ -123,59 +118,102 @@ class AggExecutor : public AbstractExecutor {
       return this->col_metas;
     }
 
-    void beginTuple() override {
-      group_res.clear();
-      map.clear();
-      res_keys.clear();
-      having_results.clear();
-      count0 = false;
-      res_idx = 0;
-      prev->beginTuple();
+    // void beginTuple() override {
+    //   group_res.clear();
+    //   map.clear();
+    //   res_keys.clear();
+    //   having_results.clear();
+    //   count0 = false;
+    //   res_idx = 0;
+    //   prev->beginTuple();
 
-      if(group_cols.empty()){
-        std::vector<Value> key;
-        group_res[key] = std::vector<AggrValue>(agg_metas.size());
-        res_keys.push_back(key);
-      }
+    //   if(group_cols.empty()){
+    //     std::vector<Value> key;
+    //     group_res[key] = std::vector<AggrValue>(agg_metas.size());
+    //     res_keys.push_back(key);
+    //   }
 
-      if(prev->is_end()){
+    //   if(prev->is_end()){
         
-        bool all_cnt = true;
-        for(auto agg : agg_metas){
-          if(agg.agg_type != ast::AggType::COUNT && agg.agg_type != ast::AggType::COUNT_ALL){
-            all_cnt = false;
-            break;
-          }
-        }
-        if(all_cnt){
-          count0 = true;
-        }
-        // else{
-        // }
-        if (!group_res.empty() || !having_results.empty()) {
-          Finalize();
-        }
+    //     bool all_cnt = true;
+    //     for(auto agg : agg_metas){
+    //       if(agg.agg_type != ast::AggType::COUNT && agg.agg_type != ast::AggType::COUNT_ALL){
+    //         all_cnt = false;
+    //         break;
+    //       }
+    //     }
+    //     if(all_cnt){
+    //       count0 = true;
+    //     }
+    //     // else{
+    //     // }
+    //     if (!group_res.empty() || !having_results.empty()) {
+    //       Finalize();
+    //     }
+    //     res_idx = 0;
+    //     return;
+    //   }
+    //   while (!prev->is_end()) {
+    //     auto tuple = prev->Next();
+    //     Process(tuple);
+    //     map.clear();
+    //     prev->nextTuple();
+    //   }
+
+    //   Finalize();
+
+    //    while (res_idx < res_keys.size() && !having_conds.empty() && !CheckHaving(res_keys[res_idx])){
+    //       res_idx++;
+    //    }
+    // }
+
+    void beginTuple() override {
+        group_res.clear();
+        res_keys.clear();
+        having_results.clear();
         res_idx = 0;
-        return;
-      }
-      while (!prev->is_end()) {
-        auto tuple = prev->Next();
-        Process(tuple);
-        map.clear();
-        prev->nextTuple();
-      }
 
-      Finalize();
+        prev->beginTuple();
 
-       while (res_idx < res_keys.size() && !having_conds.empty() && !CheckHaving(res_keys[res_idx])){
-          res_idx++;
-       }
+        if (prev->is_end()) {
+            if (group_cols.empty()) {
+                std::vector<Value> key;
+                group_res[key] = std::vector<AggrValue>(agg_metas.size());
+                res_keys.push_back(key);
+            }
+        } else {
+            while (!prev->is_end()) {
+                auto tuple = prev->Next();
+                if (tuple) {
+                    Process(tuple);
+                }
+                map.clear();
+                prev->nextTuple();
+            }
+        }
+
+        Finalize();
+
+        res_idx = 0;
+        while(res_idx < res_keys.size() && !having_conds.empty() && !CheckHaving(res_keys[res_idx])) {
+            res_idx++;
+        }
     }
 
+    // void nextTuple() override {
+    //   do {
+    //     res_idx++;
+    //   }while(res_idx < res_keys.size() && !having_conds.empty() && !CheckHaving(res_keys[res_idx]));
+    // }
+
     void nextTuple() override {
-    do {
-      res_idx++;
-    }while(res_idx < res_keys.size() && !having_conds.empty() && !CheckHaving(res_keys[res_idx]));
+        if (res_idx < res_keys.size()) {
+            res_idx++;
+
+            while (res_idx < res_keys.size() && !having_conds.empty() && !CheckHaving(res_keys[res_idx])) {
+                res_idx++;
+            }
+        }
     }
 
     std::unique_ptr<RmRecord> Next() override {
@@ -329,25 +367,37 @@ class AggExecutor : public AbstractExecutor {
               res.str_val = std::min(res.str_val, std::string(data, agg_meta.col.len));
           }
         }
-    } else if (agg_meta.agg_type == ast::AggType::AVG) {
+    } 
+    // else if (agg_meta.agg_type == ast::AggType::AVG) {
+    //   res.type = TYPE_FLOAT;
+    //   if (res.count_val == 0) {
+    //       if (agg_meta.col.type == TYPE_INT) {
+    //           res.float_val = static_cast<float>(*(int *)data);
+    //       } else if (agg_meta.col.type == TYPE_FLOAT) {
+    //           res.float_val = *(float *)data;
+    //       } else {
+    //           throw InternalError("AVG function can only be used with INT or FLOAT types.");
+    //       }
+    //       res.count_val = 1;
+    //   } 
+    //   else {
+    //       if (agg_meta.col.type == TYPE_INT) {
+    //           res.float_val += static_cast<float>(*(int *)data);
+    //       } else if (agg_meta.col.type == TYPE_FLOAT) {
+    //           res.float_val += *(float *)data;
+    //       }
+    //       res.count_val++;
+    //   }
+    // }
+    else if (agg_meta.agg_type == ast::AggType::AVG) {
       res.type = TYPE_FLOAT;
-      if (res.count_val == 0) {
-          if (agg_meta.col.type == TYPE_INT) {
-              res.float_val = static_cast<float>(*(int *)data);
-          } else if (agg_meta.col.type == TYPE_FLOAT) {
-              res.float_val = *(float *)data;
-          } else {
-              throw InternalError("AVG function can only be used with INT or FLOAT types.");
-          }
-          res.count_val = 1;
-      } else {
-          if (agg_meta.col.type == TYPE_INT) {
-              res.float_val += static_cast<float>(*(int *)data);
-          } else if (agg_meta.col.type == TYPE_FLOAT) {
-              res.float_val += *(float *)data;
-          }
-          res.count_val++;
+
+      if (agg_meta.col.type == TYPE_INT) {
+          res.float_val += static_cast<float>(*(int *)data);
+      } else if (agg_meta.col.type == TYPE_FLOAT) {
+          res.float_val += *(float *)data;
       }
+      res.count_val++;
     }
     else{
       throw std::runtime_error("Unknown Agg Error");
@@ -424,43 +474,79 @@ class AggExecutor : public AbstractExecutor {
       return true;
       }
       
+  //   void Finalize() {
+  //     for (auto const& [key, agg_vals] : group_res) {
+  //       for (size_t i = 0; i < agg_metas.size(); ++i) {
+  //         const AggColumnMeta& current_agg_meta = agg_metas[i];
+  //         AggrValue& current_agg_res = group_res[key][i];
+
+  //         if (current_agg_meta.agg_type == ast::AggType::AVG) {
+  //           if (current_agg_res.count_val > 0) {
+  //               current_agg_res.set_float(current_agg_res.float_val / current_agg_res.count_val);
+  //           } else {
+  //               current_agg_res.float_val = 0.0f;
+  //           }
+  //         }
+  //         else if (current_agg_meta.agg_type == ast::AggType::COUNT ||
+  //             current_agg_meta.agg_type == ast::AggType::COUNT_ALL) {
+  //           current_agg_res.int_val = current_agg_res.count_val;
+  //         }
+  //       }
+  //     }
+
+  //     for (auto const& [key, having_agg_vals] : having_results) {
+  //       for (size_t i = 0; i < having_conds.size(); ++i) {
+  //           AggrValue& current_having_res = having_results[key][i];
+  //         if (having_conds[i].is_agg && having_conds[i].agg_col.agg_type == ast::AggType::AVG) {
+  //           if (current_having_res.count_val > 0) {
+  //             current_having_res.set_float(current_having_res.float_val / current_having_res.count_val);
+  //           } else {
+  //             current_having_res.set_float(0.0f);
+  //           }
+  //         }
+  //         else if (having_conds[i].agg_col.agg_type == ast::AggType::COUNT ||
+  //                 having_conds[i].agg_col.agg_type == ast::AggType::COUNT_ALL) {
+  //             current_having_res.int_val = current_having_res.count_val;
+  //         }
+  //       }
+  //     }
+  //   }
+  // };
+
+
     void Finalize() {
-      for (auto const& [key, agg_vals] : group_res) {
-        for (size_t i = 0; i < agg_metas.size(); ++i) {
-          const AggColumnMeta& current_agg_meta = agg_metas[i];
-          AggrValue& current_agg_res = group_res[key][i];
+        for (auto& [key, agg_vals] : group_res) {
+            for (size_t i = 0; i < agg_metas.size(); ++i) {
+                auto& current_agg_res = agg_vals[i];
+                const auto& current_agg_meta = agg_metas[i];
 
-          if (current_agg_meta.agg_type == ast::AggType::AVG) {
-            if (current_agg_res.count_val > 0) {
-                current_agg_res.set_float(current_agg_res.float_val / current_agg_res.count_val);
-            } else {
-                current_agg_res.float_val = 0.0f;
+                if (current_agg_meta.agg_type == ast::AggType::AVG) {
+                    if (current_agg_res.count_val > 0) {
+                        current_agg_res.set_float(current_agg_res.float_val / current_agg_res.count_val);
+                    } else {
+                        current_agg_res.set_float(0.0f);
+                    }
+                } else if (current_agg_meta.agg_type == ast::AggType::COUNT ||
+                        current_agg_meta.agg_type == ast::AggType::COUNT_ALL) {
+                    current_agg_res.int_val = current_agg_res.count_val;
+                }
             }
-          }
-          else if (current_agg_meta.agg_type == ast::AggType::COUNT ||
-              current_agg_meta.agg_type == ast::AggType::COUNT_ALL) {
-            current_agg_res.int_val = current_agg_res.count_val;
-          }
         }
-      }
 
-      for (auto const& [key, having_agg_vals] : having_results) {
-        for (size_t i = 0; i < having_conds.size(); ++i) {
-            AggrValue& current_having_res = having_results[key][i];
-          if (having_conds[i].is_agg && having_conds[i].agg_col.agg_type == ast::AggType::AVG) {
-            if (current_having_res.count_val > 0) {
-              current_having_res.set_float(current_having_res.float_val / current_having_res.count_val);
-            } else {
-              current_having_res.set_float(0.0f);
+        for (auto& [key, having_agg_vals] : having_results) {
+            for (size_t i = 0; i < having_conds.size(); ++i) {
+                auto& current_having_res = having_agg_vals[i];
+                if (having_conds[i].is_agg && having_conds[i].agg_col.agg_type == ast::AggType::AVG) {
+                    if (current_having_res.count_val > 0) {
+                        current_having_res.set_float(current_having_res.float_val / current_having_res.count_val);
+                    } else {
+                        current_having_res.set_float(0.0f);
+                    }
+                } else if (having_conds[i].agg_col.agg_type == ast::AggType::COUNT ||
+                        having_conds[i].agg_col.agg_type == ast::AggType::COUNT_ALL) {
+                    current_having_res.int_val = current_having_res.count_val;
+                }
             }
-          }
-          else if (having_conds[i].agg_col.agg_type == ast::AggType::COUNT ||
-                  having_conds[i].agg_col.agg_type == ast::AggType::COUNT_ALL) {
-              current_having_res.int_val = current_having_res.count_val;
-          }
         }
-      }
     }
   };
-
-
