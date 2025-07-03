@@ -295,6 +295,9 @@ void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv
 {
     conds.clear();
     for (auto &expr : sv_conds) {
+        if (expr->lhs->is_agg) {
+            throw RMDBError("Aggregate functions are not allowed in WHERE clause");
+        }
         if (expr->lhs->agg_type != ast::AggType::NONE) {
             throw WhereAggError();
         }
@@ -305,12 +308,12 @@ void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv
                 }
             }
         }
-        if(expr->lhs->is_agg) {
-          throw WhereAggError();
-        }
-        if(expr->rhs != nullptr && expr->rhs->is_agg) {
-          throw WhereAggError();
-        }
+        // if(expr->lhs->is_agg) {
+        //   throw WhereAggError();
+        // }
+        // if(expr->rhs != nullptr && expr->rhs->is_agg) {
+        //   throw WhereAggError();
+        // }
 
         Condition cond;
         if(expr->query != nullptr) {
@@ -333,6 +336,10 @@ void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv
             cond.rhs_val = convert_sv_value(rhs_val);
         } 
         else if (auto rhs_col = std::dynamic_pointer_cast<ast::Col>(expr->rhs)) {
+            
+            if (rhs_col->is_agg) {
+                throw RMDBError("Aggregate functions are not allowed in WHERE clause");
+            }
             cond.is_rhs_val = false;
             cond.rhs_col = {
                 .tab_name = rhs_col->tab_name,
