@@ -207,7 +207,6 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
     if(conds.size() >= 1)
     {
         // 有连接条件
-
         // 根据连接条件，生成第一层join
         std::vector<std::string> joined_tables(tables.size());
         auto it = conds.begin();
@@ -288,7 +287,6 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query)
     }
 
     return table_join_executors;
-
 }
 
 
@@ -327,17 +325,12 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
         plannerRoot = std::make_shared<AggPlan>(T_Aggregation, std::move(plannerRoot),
                                                         std::move(query->group_cols), std::move(query->agg_cols),std::move(query->having_conds));
     }
-    
+
     plannerRoot = std::make_shared<ProjectionPlan>(T_Projection, std::move(plannerRoot),
                                                     std::move(sel_cols),query->is_agg || query->is_group);
     if (query->limit_clause) {
         plannerRoot = std::make_shared<LimitPlan>(T_Limit, std::move(plannerRoot), query->limit_clause->limit_count);
-        // std::cout << "[DEBUG_PLANNER] Final Plan is LimitPlan. Limit Count: " << query->limit_clause->limit_count << std::endl;
     } 
-    // else {
-    //     std::cout << "[DEBUG_PLANNER] No LimitClause found." << std::endl;
-    // }
-
     return plannerRoot;
 }
 

@@ -92,7 +92,7 @@ class AggExecutor : public AbstractExecutor {
           agg_meta.agg_type = cond.agg_type;
           if(cond.lhs_col.col_name != "*") {
             agg_meta.col = *tab.get_col(cond.lhs_col.col_name);
-            //如果是string且是非Count类型，报错
+            // string且非Count类型
             if(agg_meta.col.type == TYPE_STRING && agg_meta.agg_type != ast::AggType::COUNT && agg_meta.agg_type != ast::AggType::COUNT_ALL){
               throw InternalError("String type can only be used in COUNT function");
             }
@@ -172,12 +172,6 @@ class AggExecutor : public AbstractExecutor {
           res_idx++;
        }
     }
-
-    // void nextTuple() override {
-    //   do {
-    //     res_idx++;
-    //   }while(res_idx < res_keys.size() && !having_conds.empty() && !CheckHaving(res_keys[res_idx]));
-    // }
 
     void nextTuple() override {
       if (res_idx < res_keys.size()) {

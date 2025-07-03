@@ -50,12 +50,11 @@ class SortExecutor : public AbstractExecutor {
                 const char* data_ptr_a = reinterpret_cast<const char*>(record_a->data + current_col_meta.offset);
                 const char* data_ptr_b = reinterpret_cast<const char*>(record_b->data + current_col_meta.offset);
                 
-                int compare_result = 0; // -1 (a<b), 0 (a==b), 1 (a>b)
+                int compare_result = 0;
 
                 if (current_col_meta.type == TYPE_INT) {
                     int val_a = *reinterpret_cast<const int*>(data_ptr_a);
                     int val_b = *reinterpret_cast<const int*>(data_ptr_b);
-                    // return is_desc ? (val_a > val_b) : (val_a < val_b);
                     if (val_a < val_b) compare_result = -1;
                     else if (val_a > val_b) compare_result = 1;
                     else compare_result = 0;
@@ -63,7 +62,6 @@ class SortExecutor : public AbstractExecutor {
                 else if (current_col_meta.type == TYPE_FLOAT) {
                     float val_a = *reinterpret_cast<const float*>(data_ptr_a);
                     float val_b = *reinterpret_cast<const float*>(data_ptr_b);
-                    // return is_desc ? (val_a > val_b) : (val_a < val_b);
                     if (val_a < val_b) compare_result = -1;
                     else if (val_a > val_b) compare_result = 1;
                     else compare_result = 0;
@@ -71,7 +69,6 @@ class SortExecutor : public AbstractExecutor {
                 else if (current_col_meta.type == TYPE_STRING) {
                     std::string str_val_a(data_ptr_a, current_col_meta.len);
                     std::string str_val_b(data_ptr_b, current_col_meta.len);
-                    // return is_desc ? (str_val_a > str_val_b) : (str_val_a < str_val_b);
                     if (str_val_a < str_val_b) compare_result = -1;
                     else if (str_val_a > str_val_b) compare_result = 1;
                     else compare_result = 0;
@@ -93,8 +90,6 @@ class SortExecutor : public AbstractExecutor {
         std::shared_ptr<ast::OrderBy> order_by
     ){
         prev_ = std::move(prev);
-        // tuple_num = 0;
-        // used_tuple.clear();
         tuples_.clear();
         position = 0;
         if (order_by) {

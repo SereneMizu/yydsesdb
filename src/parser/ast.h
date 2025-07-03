@@ -229,8 +229,6 @@ struct OrderByItem : public TreeNode {
     std::shared_ptr<Col> col;
     OrderByDir direction;
 
-    // OrderByItem(std::shared_ptr<Col> c, OrderByDir d) :
-    //     col(std::move(c)), direction(d) {}
     OrderByItem(
         std::shared_ptr<Col> cols_,
         OrderByDir direction_
@@ -245,12 +243,6 @@ struct OrderBy : public TreeNode
     // OrderByDir orderby_dir;
     std::vector<std::shared_ptr<OrderByItem>> items;
     
-    // OrderBy(
-    //         std::shared_ptr<Col> cols_,
-    //         // std::vector<std::shared_ptr<Col>> cols_,
-    //         OrderByDir orderby_dir_
-    // ) :
-    //    cols(std::move(cols_)), orderby_dir(std::move(orderby_dir_)) {}
     OrderBy(std::vector<std::shared_ptr<OrderByItem>> items_) :
         items(std::move(items_)) {}
     
@@ -322,14 +314,13 @@ struct SelectStmt : public TreeNode {
 
     
     bool is_sort;
-    // std::vector<std::shared_ptr<OrderBy>> orders;
     std::shared_ptr<OrderBy> order;
 
     
     bool is_group;
     std::shared_ptr<GroupBy> group_by;
 
-    std::shared_ptr<LimitClause> limit_clause; // <--- 添加 LimitClause 成员
+    std::shared_ptr<LimitClause> limit_clause;
 
 
     SelectStmt( std::vector<std::shared_ptr<Col>> cols_,
@@ -411,7 +402,6 @@ struct SemValue {
     std::shared_ptr<SelectStmt> sv_selectStmt;
     AggType sv_aggType;
     std::shared_ptr<OrderBy> orderby_clause_ptr;
-    // std::vector<std::shared_ptr<ast::OrderBy>>  sv_orderby_vec;
     std::shared_ptr<OrderByItem> orderby_item_ptr;
     std::shared_ptr<std::vector<std::shared_ptr<ast::OrderByItem>>>  orderby_item_vec_ptr;
     std::shared_ptr<GroupBy> sv_groupBy;
