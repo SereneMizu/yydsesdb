@@ -59,7 +59,7 @@ class UpdateExecutor : public AbstractExecutor {
                     p += indexItem.cols[i].len;
                 }
                 indexHandler->delete_entry(key, context_->txn_);
-                indexHandler->insert_entry(key, it, context_->txn_);
+                // indexHandler->insert_entry(key, it, context_->txn_);
             }
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(
