@@ -232,6 +232,41 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query) {
     for (size_t i = 0; i < tables.size(); i++) {
         scantbl[i] = -1;
     }
+
+    // 测试semi join
+    auto jointree = std::move(query->jointree);
+
+    // FIXME: 大于两个表的多表连接怎么办？
+    auto join = jointree.back();
+    if (join->type == SEMI_JOIN) {
+        std::vector<Condition> joinconds;
+        get_clause(join->conds, joinconds);
+        auto joinconds_it = joinconds.begin();
+        std::cout << "joinconds.size() = " << joinconds.size() << std::endl;
+        while (joinconds_it != joinconds.end()) {
+            std::vector<Condition> join_conds{*joinconds_it};
+            std::vector<std::string> joined_tables(tables.size());
+            std::shared_ptr<Plan> left, right;
+
+            left = pop_scan(scantbl, joinconds_it->lhs_col.tab_name, joined_tables, table_scan_executors);
+            right = pop_scan(scantbl, joinconds_it->rhs_col.tab_name, joined_tables, table_scan_executors);
+            table_join_executors = std::make_shared<JoinPlan>(T_SemiJoin, std::move(left), std::move(right), join_conds, SEMI_JOIN);
+            // joinconds_it = conds.erase(it);
+            break;
+        }
+        //连接剩余表
+        for (size_t i = 0; i < tables.size(); i++) {
+            if (scantbl[i] == -1) {
+                table_join_executors = std::make_shared<JoinPlan>(T_NestLoop, std::move(table_scan_executors[i]),
+                                                                  std::move(table_join_executors), std::vector<Condition>());
+            }
+        }
+
+        return table_join_executors;
+    }
+
+    // 测试semi join结束
+
     // 假设在ast中已经添加了jointree，这里需要修改的逻辑是，先处理jointree，然后再考虑剩下的部分
     if (conds.size() >= 1) {
         // 有连接条件
@@ -262,6 +297,7 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query) {
             it = conds.erase(it);
             break;
         }
+
         // 根据连接条件，生成第2-n层join
         it = conds.begin();
         while (it != conds.end()) {
@@ -450,4 +486,47 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
         throw InternalError("Unexpected AST root");
     }
     return plannerRoot;
+}
+
+void Planner::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv_conds, std::vector<Condition> &conds) {
+    conds.clear();
+    for (auto &expr : sv_conds) {
+        Condition cond;
+        cond.lhs_col = {.tab_name = expr->lhs->tab_name, .col_name = expr->lhs->col_name};
+        cond.op = convert_sv_comp_op(expr->op);
+        if (auto rhs_val = std::dynamic_pointer_cast<ast::Value>(expr->rhs)) {
+            cond.is_rhs_val = true;
+            cond.rhs_val = convert_sv_value(rhs_val);
+        } else if (auto rhs_col = std::dynamic_pointer_cast<ast::Col>(expr->rhs)) {
+            cond.is_rhs_val = false;
+            cond.rhs_col = {.tab_name = rhs_col->tab_name, .col_name = rhs_col->col_name};
+        }
+        conds.push_back(cond);
+    }
+}
+
+Value Planner::convert_sv_value(const std::shared_ptr<ast::Value> &sv_val) {
+    Value val;
+    if (auto int_lit = std::dynamic_pointer_cast<ast::IntLit>(sv_val)) {
+        val.set_int(int_lit->val);
+    } else if (auto float_lit = std::dynamic_pointer_cast<ast::FloatLit>(sv_val)) {
+        val.set_float(float_lit->val);
+    } else if (auto str_lit = std::dynamic_pointer_cast<ast::StringLit>(sv_val)) {
+        val.set_str(str_lit->val);
+    } else {
+        throw InternalError("Unexpected sv value type");
+    }
+    return val;
+}
+
+CompOp Planner::convert_sv_comp_op(ast::SvCompOp op) {
+    std::map<ast::SvCompOp, CompOp> m = {
+        {ast::SV_OP_EQ, OP_EQ},
+        {ast::SV_OP_NE, OP_NE},
+        {ast::SV_OP_LT, OP_LT},
+        {ast::SV_OP_GT, OP_GT},
+        {ast::SV_OP_LE, OP_LE},
+        {ast::SV_OP_GE, OP_GE},
+    };
+    return m.at(op);
 }

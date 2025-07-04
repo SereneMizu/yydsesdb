@@ -73,8 +73,8 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     }
 
     auto lock_set = txn->get_lock_set();
-    for (auto it : *lock_set) {
-        lock_manager_->unlock(txn, it);
+    for (auto lock_set_it : *lock_set) {
+        lock_manager_->unlock(txn, lock_set_it);
     }
     lock_set->clear();
 
@@ -100,25 +100,71 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     while (!write_set->empty()) {
         // 回滚
         WriteRecord* write_record = write_set->back();
+        char* write_record_data = write_record->GetRecord().data;
         Context* context = new Context(lock_manager_, log_manager, txn);
-        RmFileHandle* fh_ = sm_manager_->fhs_.at(write_record->GetTableName()).get();
+        RmFileHandle* fh = sm_manager_->fhs_.at(write_record->GetTableName()).get();
         switch (write_record->GetWriteType()) {
-            case WType::INSERT_TUPLE:
-                fh_->delete_record(write_record->GetRid(), context);
+            case WType::INSERT_TUPLE: {
+                // 回滚插入
+                fh->delete_record(write_record->GetRid(), context);
+                // 下面是索引
+                TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
+                for (auto index_it : tab.indexes) {
+                    IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                    std::vector<char> key;
+                    for (auto col_it : index_it.cols) {
+                        key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                    }
+                    ih->delete_entry(key.data(), txn);
+                }
                 break;
-            case WType::DELETE_TUPLE:
-                fh_->insert_record(write_record->GetRecord().data, context);
+            }
+            case WType::DELETE_TUPLE: {
+                // 回滚删除
+                Rid rid = fh->insert_record(write_record_data, context);
+                // 下面是索引
+                TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
+                for (auto index_it : tab.indexes) {
+                    IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                    std::vector<char> key;
+                    for (auto col_it : index_it.cols) {
+                        key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                    }
+                    ih->insert_entry(key.data(), rid, txn);
+                }
                 break;
-            case WType::UPDATE_TUPLE:
-                fh_->update_record(write_record->GetRid(), write_record->GetRecord().data, context);
+            }
+            case WType::UPDATE_TUPLE: {
+                // 回滚更新
+                // char* current_record_data = fh->get_record(write_record->GetRid(), context).get()->data;
+                fh->update_record(write_record->GetRid(), write_record_data, context);
+
+                // // 下面是索引
+                // TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
+                // for (auto index_it : tab.indexes) {
+                //     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                //     std::vector<char> new_key;
+
+                //     for (auto col_it : index_it.cols) {
+                //         new_key.insert(new_key.end(), current_record_data + col_it.offset, current_record_data + col_it.offset + col_it.len);
+                //     }
+
+                //     std::vector<char> old_key;
+                //     for (auto col_it : index_it.cols) {
+                //         old_key.insert(old_key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                //     }
+                //     ih->delete_entry(new_key.data(), txn);
+                //     ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
+                // }
                 break;
+            }
         }
         write_set->pop_back();
     }
 
     auto lock_set = txn->get_lock_set();
-    for (auto it : *lock_set) {
-        lock_manager_->unlock(txn, it);
+    for (auto lock_set_it : *lock_set) {
+        lock_manager_->unlock(txn, lock_set_it);
     }
     lock_set->clear();
 

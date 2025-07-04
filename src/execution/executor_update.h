@@ -88,6 +88,8 @@ class UpdateExecutor : public AbstractExecutor {
                 }
             }
             fh_->update_record(it, newItem.get(), context_);
+            // 事务
+            context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
                 int length = indexItem.col_tot_len;
