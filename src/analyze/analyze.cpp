@@ -130,9 +130,9 @@ TabCol Analyze::check_column(const std::vector<ColMeta> &all_cols, TabCol target
     {
         /** TODO: Make sure target column exists */
         bool judge = false;
-        for (const auto &col : all_cols)
+        for (const auto &colIt : all_cols)
         {
-            if (col.tab_name == target.tab_name && col.name == target.col_name)
+            if (colIt.tab_name == target.tab_name && colIt.name == target.col_name)
             {
                 judge = true;
                 break;
