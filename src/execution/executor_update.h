@@ -46,7 +46,27 @@ class UpdateExecutor : public AbstractExecutor {
             memcpy(newItem.get(), record->data, record->size);
             for (SetClause &setItem : set_clauses_) {
                 auto col_meta = tab_.get_col(setItem.lhs.col_name);
-                memcpy(newItem.get() + col_meta->offset, setItem.rhs.raw->data, col_meta->len);
+                Value value;
+                if (setItem.isColomn) {
+                    // if (col_meta->type == TYPE_FLOAT && setItem.rhs.type == TYPE_INT) {
+                    //     setItem.rhs.type = TYPE_FLOAT;
+                    //     setItem.rhs.float_val = (float)setItem.rhs.int_val;
+                    // } else if (col_meta->type != setItem.rhs.type) {
+                    //     throw RMDBError("类型不一致");
+                    // }
+
+                    if (col_meta->type == TYPE_FLOAT) {
+                        value.type = TYPE_FLOAT;
+                        float old_value = *(float *)(record->data + col_meta->offset);
+                        value.set_float(old_value + setItem.rhs.float_val);
+                    } else if (col_meta->type == TYPE_INT) {
+                        value.type = TYPE_INT;
+                        int old_value = *(int *)(record->data + col_meta->offset);
+                        value.set_int(old_value + setItem.rhs.int_val);
+                    }
+                }
+                value.init_raw(col_meta->len);
+                memcpy(newItem.get() + col_meta->offset, value.raw->data, col_meta->len);
             }
             // for (auto &indexItem : tab_.indexes) {
             //     auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
