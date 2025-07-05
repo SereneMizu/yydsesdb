@@ -30,3 +30,9 @@ void RecoveryManager::redo() {
 void RecoveryManager::undo() {
 
 }
+template<typename LogRecordType>
+std::unique_ptr<LogRecordType> deserialize_log(const char* log_data) {
+    auto log_record = std::make_unique<LogRecordType>();
+    log_record->deserialize(log_data);
+    return log_record;
+}
