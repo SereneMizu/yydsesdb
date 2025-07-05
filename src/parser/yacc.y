@@ -338,10 +338,6 @@ condition:
     {
         $$ = std::make_shared<BinaryExpr>($1, $2, $3);
     }
-    /* |   col IN '(' valueList ')'
-    {
-        $$ = std::make_shared<BinaryExpr>($1, $4);
-    } */
     ;
 
 optWhereClause:
