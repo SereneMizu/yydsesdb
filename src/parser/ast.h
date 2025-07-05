@@ -320,7 +320,7 @@ struct SelectStmt : public TreeNode {
     std::vector<std::shared_ptr<JoinExpr>> jointree;
 
     
-    bool is_sort;
+    bool has_sort;
     std::shared_ptr<OrderBy> order;
 
     
@@ -353,7 +353,7 @@ struct SelectStmt : public TreeNode {
             limit_clause(std::move(limit_clause_))
             // having_clause(std::move(having_clause_))
     {
-        is_sort = (bool) order;
+        has_sort = (bool) order;
         // is_sort = (bool) orders.empty();
         is_group = (bool) group_by;
         // has_having = (bool) having_clause;
@@ -422,7 +422,6 @@ struct SemValue {
     std::shared_ptr<std::vector<std::shared_ptr<ast::OrderByItem>>>  orderby_item_vec_ptr;
     std::shared_ptr<GroupBy> sv_groupBy;
     std::shared_ptr<LimitClause> sv_limit;
-    // std::shared_ptr<HavingClause> sv_having_clause;
 };
 
 extern std::shared_ptr<ast::TreeNode> parse_tree;

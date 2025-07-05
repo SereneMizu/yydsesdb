@@ -361,14 +361,14 @@ condition:
     {
         $$ = std::make_shared<BinaryExpr>($1, $2, $3);
     }
-    |   col op '(' select_stmt ')'
+    /* |   col op '(' select_stmt ')'
     {
         $$ = std::make_shared<BinaryExpr>($1, $2, $4);
     }
     |   col IN '(' select_stmt ')'
     {
         $$ = std::make_shared<BinaryExpr>($1, $4);
-    }
+    } */
     |   col IN '(' valueList ')'
     {
         $$ = std::make_shared<BinaryExpr>($1, $4);

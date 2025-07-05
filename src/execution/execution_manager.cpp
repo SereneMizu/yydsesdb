@@ -204,7 +204,7 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     for (executorTreeRoot->beginTuple(); !executorTreeRoot->is_end(); executorTreeRoot->nextTuple())
     {
         auto Tuple = executorTreeRoot->Next();
-          if (Tuple == nullptr) {
+        if (Tuple == nullptr) {
             break;
         }
 
@@ -235,7 +235,7 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
             else if (col.type == TYPE_FLOAT)
             {
                 col_str = std::to_string(*(float *)rec_buf);
-            }
+            } 
             else if (col.type == TYPE_STRING)
             {
                 col_str = std::string((char *)rec_buf, col.len);
