@@ -251,7 +251,8 @@ struct OrderBy : public TreeNode
 
 struct LimitClause : public TreeNode
 {
-    int limit_count;;
+    int limit_count;
+    // int limit_count{-1};
 
     LimitClause(int count) : limit_count(count) {}
 };
@@ -267,6 +268,12 @@ struct GroupBy : public TreeNode
     GroupBy(std::vector<std::shared_ptr<Col>> cols_, std::vector<std::shared_ptr<BinaryExpr>> conds_) :
         cols(std::move(cols_)), conds(std::move(conds_)){}
 };
+
+// struct HavingClause : public TreeNode {
+//     std::vector<std::shared_ptr<BinaryExpr>> conds;
+
+//     HavingClause(std::vector<std::shared_ptr<BinaryExpr>> conds_) : conds(std::move(conds_)) {}
+// };
 
 struct InsertStmt : public TreeNode {
     std::string tab_name;
@@ -320,7 +327,12 @@ struct SelectStmt : public TreeNode {
     bool is_group;
     std::shared_ptr<GroupBy> group_by;
 
+    // bool is_limit{false};
     std::shared_ptr<LimitClause> limit_clause;
+
+    
+    // bool has_having{false};
+    // std::shared_ptr<HavingClause> having_clause;
 
 
     SelectStmt( std::vector<std::shared_ptr<Col>> cols_,
@@ -330,6 +342,7 @@ struct SelectStmt : public TreeNode {
             //    std::vector<std::shared_ptr<OrderBy>> orders_, 
                 std::shared_ptr<GroupBy> group_by_,
                 std::shared_ptr<LimitClause> limit_clause_
+                // std::shared_ptr<HavingClause> having_clause_
     ) :
             cols(std::move(cols_)),
             tabs(std::move(tabs_)),
@@ -338,10 +351,13 @@ struct SelectStmt : public TreeNode {
             group_by(std::move(group_by_)),
             // orders(std::move(orders_)),group_by(std::move(group_by_))
             limit_clause(std::move(limit_clause_))
+            // having_clause(std::move(having_clause_))
     {
         is_sort = (bool) order;
         // is_sort = (bool) orders.empty();
         is_group = (bool) group_by;
+        // has_having = (bool) having_clause;
+        // is_limit = (limit_clause->limit_count > 0);
     }
 
     SelectStmt() = default;
@@ -406,6 +422,7 @@ struct SemValue {
     std::shared_ptr<std::vector<std::shared_ptr<ast::OrderByItem>>>  orderby_item_vec_ptr;
     std::shared_ptr<GroupBy> sv_groupBy;
     std::shared_ptr<LimitClause> sv_limit;
+    // std::shared_ptr<HavingClause> sv_having_clause;
 };
 
 extern std::shared_ptr<ast::TreeNode> parse_tree;

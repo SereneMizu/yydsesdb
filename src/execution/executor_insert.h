@@ -2,7 +2,7 @@
 RMDB is licensed under Mulan PSL v2.
 You can use this software according to the terms and conditions of the Mulan PSL v2.
 You may obtain a copy of Mulan PSL v2 at:
-        http://license.coscl.org.cn/MulanPSL2
+http://license.coscl.org.cn/MulanPSL2
 THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
 EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
@@ -17,11 +17,11 @@ See the Mulan PSL v2 for more details. */
 
 class InsertExecutor : public AbstractExecutor {
    private:
-    TabMeta tab_;                   // 表的元数据
-    std::vector<Value> values_;     // 需要插入的数据
-    RmFileHandle *fh_;              // 表的数据文件句柄
-    std::string tab_name_;          // 表名称
-    Rid rid_;                       // 插入的位置，由于系统默认插入时不指定位置，因此当前rid_在插入后才赋值
+    TabMeta tab_;                // 表的元数据
+    std::vector<Value> values_;  // 需要插入的数据
+    RmFileHandle *fh_;           // 表的数据文件句柄
+    std::string tab_name_;       // 表名称
+    Rid rid_;                    // 插入的位置，由于系统默认插入时不指定位置，因此当前rid_在插入后才赋值
     SmManager *sm_manager_;
 
    public:
@@ -43,22 +43,42 @@ class InsertExecutor : public AbstractExecutor {
         for (size_t i = 0; i < values_.size(); i++) {
             auto &col = tab_.cols[i];
             auto &val = values_[i];
-            if (col.type != val.type) {
+            if(col.type == TYPE_FLOAT && val.type == TYPE_INT){
+                val.type = TYPE_FLOAT;
+                val.set_float(val.int_val);
+            }
+            else if (col.type != val.type) {
                 throw IncompatibleTypeError(coltype2str(col.type), coltype2str(val.type));
             }
             val.init_raw(col.len);
             memcpy(rec.data + col.offset, val.raw->data, col.len);
         }
+        for (auto &indexItem : tab_.indexes) {
+            auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+            int length = indexItem.col_tot_len;
+            char key[length];
+            std::vector<Rid> r;
+            char *p = key;
+            for (int i = 0; i < indexItem.col_num; i++) {
+                const char *move = rec.data + indexItem.cols[i].offset;
+                memcpy(p, move, indexItem.cols[i].len);
+                p += indexItem.cols[i].len;
+            }
+            if (indexHandler->get_value(key, &r, context_->txn_)) {
+                throw RMDBError("index is exist");
+            }
+        }
         // Insert into record file
         rid_ = fh_->insert_record(rec.data, context_);
-        
+        // 事务
+        context_->txn_->append_write_record(new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_));
         // Insert into index
-        for(size_t i = 0; i < tab_.indexes.size(); ++i) {
-            auto& index = tab_.indexes[i];
+        for (size_t i = 0; i < tab_.indexes.size(); ++i) {
+            auto &index = tab_.indexes[i];
             auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
-            char* key = new char[index.col_tot_len];
-            int offset = 0;
-            for(size_t i = 0; i < index.col_num; ++i) {
+            char *key = new char[index.col_tot_len];
+            size_t offset = 0;
+            for (size_t i = 0; i < index.col_num; ++i) {
                 memcpy(key + offset, rec.data + index.cols[i].offset, index.cols[i].len);
                 offset += index.cols[i].len;
             }
@@ -66,5 +86,7 @@ class InsertExecutor : public AbstractExecutor {
         }
         return nullptr;
     }
-    Rid &rid() override { return rid_; }
+    Rid &rid() override {
+        return rid_;
+    }
 };

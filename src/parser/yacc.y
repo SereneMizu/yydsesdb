@@ -8,14 +8,14 @@
 int yylex(YYSTYPE *yylval, YYLTYPE *yylloc);
 
 void yyerror(YYLTYPE *locp, const char* s) {
-    // std::cerr << "Parser Error at line " << locp->first_line << " column " << locp->first_column << ": " << s << std::endl;
-    std::string error_message = "Parser Error at line " + 
-                                std::to_string(locp->first_line) + 
-                                " column " + 
-                                std::to_string(locp->first_column) + 
-                                ": " + s;
-    std::cerr << error_message << std::endl; 
-    throw RMDBError(error_message); 
+    std::cerr << "Parser Error at line " << locp->first_line << " column " << locp->first_column << ": " << s << std::endl;
+    // std::string error_message = "Parser Error at line " + 
+    //                             std::to_string(locp->first_line) + 
+    //                             " column " + 
+    //                             std::to_string(locp->first_column) + 
+    //                             ": " + s;
+    // std::cerr << error_message << std::endl; 
+    // throw RMDBError(error_message); 
 }
 
 using namespace ast;

@@ -298,9 +298,9 @@ void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv
         if (expr->lhs->is_agg) {
             throw RMDBError("Aggregate functions are not allowed in WHERE clause");
         }
-        if (expr->lhs->agg_type != ast::AggType::NONE) {
-            throw WhereAggError();
-        }
+        // if (expr->lhs->agg_type != ast::AggType::NONE) {
+        //     throw WhereAggError();
+        // }
         if (expr->rhs != nullptr) {
             if (auto rhs_col = std::dynamic_pointer_cast<ast::Col>(expr->rhs)) {
                 if (rhs_col->agg_type != ast::AggType::NONE) {
@@ -336,7 +336,7 @@ void Analyze::get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv
             cond.rhs_val = convert_sv_value(rhs_val);
         } 
         else if (auto rhs_col = std::dynamic_pointer_cast<ast::Col>(expr->rhs)) {
-            
+
             if (rhs_col->is_agg) {
                 throw RMDBError("Aggregate functions are not allowed in WHERE clause");
             }

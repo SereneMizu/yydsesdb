@@ -155,9 +155,28 @@ std::shared_ptr<Query> Planner::logical_optimization(std::shared_ptr<Query> quer
 
 std::shared_ptr<Plan> Planner::physical_optimization(std::shared_ptr<Query> query, Context *context)
 {
+    // 生成基础的扫描和连接计划
     std::shared_ptr<Plan> plan = make_one_rel(query);
     
     // 其他物理优化
+
+    // 1. 索引选择优化
+    // 在make_one_rel中已经处理了基本的索引选择
+    // 这里可以进一步优化索引使用策略
+
+    // 2. 连接算法选择优化
+    // 根据表大小、内存限制等选择最优的连接算法
+    // 当前支持嵌套循环连接和排序合并连接
+
+    // 3. 排序优化
+    // 如果ORDER BY的列上有索引，可以利用索引避免排序
+    // 如果连接操作已经产生了有序结果，可以避免重复排序
+
+    // 4. 并行化考虑
+    // TODO: 在未来版本中可以考虑并行执行计划
+
+    // 5. 内存使用优化
+    // TODO: 根据可用内存调整执行策略
 
     // 处理orderby
     plan = generate_sort_plan(query, std::move(plan)); 
@@ -308,6 +327,16 @@ std::shared_ptr<Plan> Planner::generate_sort_plan(std::shared_ptr<Query> query, 
  * @param conds select plan 选取条件
  */
 std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query, Context *context) {
+        // 参数有效性检查
+    if (!query || !query->parse) {
+        throw RMDBError("Invalid query object");
+    }
+
+    // auto select_stmt = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
+    // if (!select_stmt) {
+    //     throw RMDBError("Query is not a SELECT statement");
+    // }
+    
     //逻辑优化
     query = logical_optimization(std::move(query), context);
 
@@ -317,10 +346,10 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
     //生成聚合算子Plan
     if(query->is_agg || query->is_group){
         for(auto &col : query->group_cols){
-        col.tab_name = query->tables[0];
+            col.tab_name = query->tables[0];
         }
         for(auto &col : query->agg_cols){
-        col.col.tab_name = query->tables[0];
+            col.col.tab_name = query->tables[0];
         }
         plannerRoot = std::make_shared<AggPlan>(T_Aggregation, std::move(plannerRoot),
                                                         std::move(query->group_cols), std::move(query->agg_cols),std::move(query->having_conds));

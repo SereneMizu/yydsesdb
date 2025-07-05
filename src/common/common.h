@@ -110,6 +110,20 @@ struct Value {
         }
     }
 
+    float get_float() {
+        if (type == TYPE_INT) {
+            return (float) int_val;
+        }
+        return float_val;
+    }
+
+    int get_int() {
+        if (type == TYPE_FLOAT) {
+            return (int) float_val;
+        }
+        return int_val;
+    }
+
     size_t get_len() const {
         switch (type)
         {

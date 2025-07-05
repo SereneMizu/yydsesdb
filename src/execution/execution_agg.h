@@ -41,8 +41,10 @@ class AggExecutor : public AbstractExecutor {
               SmManager* sm_manager_,
               Context *context)
       : prev(std::move(prev)), having_conds(std::move(h_conds)), ctx(context),sm_manager_(sm_manager_) {
+      // : prev(std::move(prev)), ctx(context),sm_manager_(sm_manager_) {
       TabMeta tab;
       map.clear();
+      // 处理别名
       if(!a_cols.empty()) {
         tab = sm_manager_->db_.get_table(a_cols[0].col.tab_name);
       }else {
@@ -62,6 +64,7 @@ class AggExecutor : public AbstractExecutor {
         group_cols.push_back(agg_meta);
         offset+=col_meta.len;
       }
+      // 处理聚合函数
       for(auto &a_col : a_cols){
         AggColumnMeta agg_meta;
         ColMeta col_meta;
@@ -77,6 +80,10 @@ class AggExecutor : public AbstractExecutor {
           col_meta.ailas = a_col.col.alias;
         }else {
           agg_meta.agg_type = ast::AggType::COUNT_ALL;
+          agg_meta.col.name = "*";
+          agg_meta.col.tab_name = "*";
+          agg_meta.col.type = TYPE_INT;
+          agg_meta.col.len = sizeof(int);
           col_meta.tab_name = "*";
           col_meta.name = "*";
           col_meta.ailas = a_col.col.alias;
@@ -86,8 +93,10 @@ class AggExecutor : public AbstractExecutor {
         offset+=col_meta.len;
         agg_metas.push_back(agg_meta);
       }
+      
       for(auto &cond : having_conds) {
         AggColumnMeta agg_meta;
+
         if(cond.is_agg) {
           agg_meta.agg_type = cond.agg_type;
           if(cond.lhs_col.col_name != "*") {
@@ -100,9 +109,6 @@ class AggExecutor : public AbstractExecutor {
             agg_meta.agg_type = ast::AggType::COUNT_ALL;
           }
         }
-        // else {
-
-        // }
         cond.agg_col = agg_meta;
       }
       length = GetLen(agg_metas,group_cols);
@@ -144,8 +150,6 @@ class AggExecutor : public AbstractExecutor {
         if(all_cnt){
           count0 = true;
         }
-        // else{
-        // }
         if (!group_res.empty() || !having_results.empty()) {
           Finalize();
         }
