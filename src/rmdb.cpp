@@ -99,7 +99,6 @@ void *client_handler(void *sock_fd) {
             break;
         }
 
-
         if (strcmp(data_recv, "exit") == 0) {
             std::cout << "Client exit." << std::endl;
             break;
@@ -121,24 +120,24 @@ void *client_handler(void *sock_fd) {
         // 用于判断是否已经调用了yy_delete_buffer来删除buf
         bool finish_analyze = false;
         pthread_mutex_lock(buffer_mutex);
-        //main：创建词法缓冲区
+        // main：创建词法缓冲区
         YY_BUFFER_STATE buf = yy_scan_string(data_recv);
         if (yyparse() == 0) {
             if (ast::parse_tree != nullptr) {
                 try {
                     // analyze and rewrite
-                    //main：构造语义树
+                    // main：构造语义树
                     std::shared_ptr<Query> query = analyze->do_analyze(ast::parse_tree);
                     yy_delete_buffer(buf);
                     finish_analyze = true;
                     pthread_mutex_unlock(buffer_mutex);
                     // 优化器
-                    //main：优化器生成逻辑计划
+                    // main：优化器生成逻辑计划
                     std::shared_ptr<Plan> plan = optimizer->plan_query(query, context);
                     // portal
-                    //main：执行
+                    // main：执行
                     std::shared_ptr<PortalStmt> portalStmt = portal->start(plan, context);
-                    //main：获取结果
+                    // main：获取结果
                     portal->run(portalStmt, ql_manager.get(), &txn_id, context);
                     portal->drop();
                 } catch (TransactionAbortException &e) {
@@ -157,7 +156,6 @@ void *client_handler(void *sock_fd) {
                     outfile << str;
                     outfile.close();
                 } catch (RMDBError &e) {
-
                     // 遇到异常，需要打印failure到output.txt文件中，并发异常信息返回给客户端
                     std::cerr << e.what() << std::endl;
 
@@ -189,6 +187,7 @@ void *client_handler(void *sock_fd) {
         //************************************************************************************************************************************************************ */
         if (context->txn_->get_txn_mode() == false) {
             txn_manager->commit(context->txn_, context->log_mgr_);
+            txn_id = INVALID_TXN_ID;
         }
     }
 
@@ -207,7 +206,7 @@ void start_server() {
 
     int sockfd_server;
     int fd_temp;
-    struct sockaddr_in s_addr_in {};
+    struct sockaddr_in s_addr_in{};
 
     // 初始化连接
     sockfd_server = socket(AF_INET, SOCK_STREAM, 0);  // ipv4,TCP
@@ -235,7 +234,7 @@ void start_server() {
     while (!should_exit) {
         std::cout << "Waiting for new connection..." << std::endl;
         pthread_t thread_id;
-        struct sockaddr_in s_addr_client {};
+        struct sockaddr_in s_addr_client{};
         int client_length = sizeof(s_addr_client);
 
         if (setjmp(jmpbuf)) {
