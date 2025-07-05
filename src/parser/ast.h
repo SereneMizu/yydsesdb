@@ -161,7 +161,6 @@ struct Col : public Expr {
     std::string tab_name;
     std::string col_name;
     // 聚合
-    // bool is_agg;
     AggType agg_type;
     // 别名
     std::string alias;
@@ -170,18 +169,6 @@ struct Col : public Expr {
             tab_name(std::move(tab_name_)), col_name(std::move(col_name_)), agg_type(AggType::NONE) {
         is_agg = false;
     }
-
-    // Col(std::string tab_name_, std::string col_name_, AggType type_) :
-    //       tab_name(std::move(tab_name_)), col_name(std::move(col_name_))
-    //   {
-    //     is_agg = true;
-    //     if(col_name_ == "*"){
-    //      agg_type = AggType::COUNT_ALL;
-    //     }else{
-    //      agg_type = type_;
-    //     }
-    // }
-
 };
 
 struct SetClause : public TreeNode {
@@ -252,7 +239,6 @@ struct OrderBy : public TreeNode
 struct LimitClause : public TreeNode
 {
     int limit_count;
-    // int limit_count{-1};
 
     LimitClause(int count) : limit_count(count) {}
 };
@@ -269,11 +255,6 @@ struct GroupBy : public TreeNode
         cols(std::move(cols_)), conds(std::move(conds_)){}
 };
 
-// struct HavingClause : public TreeNode {
-//     std::vector<std::shared_ptr<BinaryExpr>> conds;
-
-//     HavingClause(std::vector<std::shared_ptr<BinaryExpr>> conds_) : conds(std::move(conds_)) {}
-// };
 
 struct InsertStmt : public TreeNode {
     std::string tab_name;
@@ -327,37 +308,25 @@ struct SelectStmt : public TreeNode {
     bool is_group;
     std::shared_ptr<GroupBy> group_by;
 
-    // bool is_limit{false};
     std::shared_ptr<LimitClause> limit_clause;
-
-    
-    // bool has_having{false};
-    // std::shared_ptr<HavingClause> having_clause;
 
 
     SelectStmt( std::vector<std::shared_ptr<Col>> cols_,
                 std::vector<std::string> tabs_,
                 std::vector<std::shared_ptr<BinaryExpr>> conds_,
                 std::shared_ptr<OrderBy> order_,
-            //    std::vector<std::shared_ptr<OrderBy>> orders_, 
                 std::shared_ptr<GroupBy> group_by_,
                 std::shared_ptr<LimitClause> limit_clause_
-                // std::shared_ptr<HavingClause> having_clause_
     ) :
             cols(std::move(cols_)),
             tabs(std::move(tabs_)),
             conds(std::move(conds_)),
             order(std::move(order_)),
             group_by(std::move(group_by_)),
-            // orders(std::move(orders_)),group_by(std::move(group_by_))
             limit_clause(std::move(limit_clause_))
-            // having_clause(std::move(having_clause_))
     {
         has_sort = (bool) order;
-        // is_sort = (bool) orders.empty();
         is_group = (bool) group_by;
-        // has_having = (bool) having_clause;
-        // is_limit = (limit_clause->limit_count > 0);
     }
 
     SelectStmt() = default;
