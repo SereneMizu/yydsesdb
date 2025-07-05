@@ -47,12 +47,12 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
             if ((!query->jointree.empty()) && query->jointree.at(0).get()->type == SEMI_JOIN) {
                 for (auto &sel_col : query->cols) {
                     if (sel_col.tab_name.empty()) {
-                        //表名为空
+                        // 表名为空
                         sel_col.tab_name = query->jointree.at(0)->left;
                     }
                 }
             } else {
-                //不是半连接
+                // 不是半连接
                 for (auto &sel_col : query->cols) {
                     sel_col = check_column(all_cols, sel_col);
                 }
@@ -74,7 +74,8 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
         for (auto &clause : x->set_clauses) {
             SetClause clauseIt{
                 .lhs = {.tab_name = "", .col_name = clause->col_name},
-                .rhs = convert_sv_value(clause->val)};
+                .rhs = convert_sv_value(clause->val),
+                .isColomn = clause->isColomn};
             auto lhsColomn = tableMata.get_col(clauseIt.lhs.col_name);
             if (lhsColomn->type != clauseIt.rhs.type) {
                 throw IncompatibleTypeError(coltype2str(lhsColomn->type), coltype2str(clauseIt.rhs.type));
@@ -122,8 +123,8 @@ TabCol Analyze::check_column(const std::vector<ColMeta> &all_cols, TabCol target
     } else {
         /** TODO: Make sure target column exists */
         bool judge = false;
-        for (const auto &col : all_cols) {
-            if (col.tab_name == target.tab_name && col.name == target.col_name) {
+        for (const auto &colIt : all_cols) {
+            if (colIt.tab_name == target.tab_name && colIt.name == target.col_name) {
                 judge = true;
                 break;
             }
