@@ -63,7 +63,6 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND JOIN EXIT HELP TXN_BEGIN TXN_CO
 %type <sv_setKnobType> set_knob_type
 %type <sv_aggType> agg_type
 %type <sv_groupBy> opt_group_clause
-%type <sv_selectStmt> select_stmt
 %type <orderby_clause_ptr> opt_order_clause
 %type <orderby_item_ptr> order_single_item
 %type <orderby_item_vec_ptr> order_item_list 
@@ -216,10 +215,6 @@ dbStmt:
     {
         $$ = std::make_shared<ShowTables>();
     }
-    /* |   SHOW INDEX FROM tbName
-    {
-        $$ = std::make_shared<ShowIndex>($4);
-    } */
     ;
 
 setStmt:
@@ -265,10 +260,6 @@ dml:
     {
         $$ = std::make_shared<UpdateStmt>($2, $4, $5);
     }
-    /* |   SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause
-    {
-        $$ = std::make_shared<SelectStmt>($2, $4, $5, $6, $7);
-    } */
     |   SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause limit_clause_opt
     {
         $$ = std::make_shared<SelectStmt>(
@@ -361,18 +352,10 @@ condition:
     {
         $$ = std::make_shared<BinaryExpr>($1, $2, $3);
     }
-    /* |   col op '(' select_stmt ')'
-    {
-        $$ = std::make_shared<BinaryExpr>($1, $2, $4);
-    }
-    |   col IN '(' select_stmt ')'
+    /* |   col IN '(' valueList ')'
     {
         $$ = std::make_shared<BinaryExpr>($1, $4);
     } */
-    |   col IN '(' valueList ')'
-    {
-        $$ = std::make_shared<BinaryExpr>($1, $4);
-    }
     ;
 
 optWhereClause:
@@ -405,21 +388,18 @@ col:
     }
     |   agg_type '(' colName ')'
     {
-        // $$ = std::make_shared<Col>("", $3, $1);
         $$ = std::make_shared<Col>("", $3);
         $$->is_agg = true;
         $$->agg_type = $1;
     }
     |   agg_type '(' tbName '.' colName ')'
     {
-        // $$ = std::make_shared<Col>("", $5, $1);
         $$ = std::make_shared<Col>($3, $5);
         $$->is_agg = true;
         $$->agg_type = $1;
     }
     |   agg_type '(' '*' ')'
     {
-        // $$ = std::make_shared<Col>("", "*", $1);
         $$ = std::make_shared<Col>("", "*");
         $$->is_agg = true;
         $$->agg_type = ast::AggType::COUNT_ALL;

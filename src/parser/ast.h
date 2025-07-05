@@ -384,7 +384,6 @@ struct SemValue {
 
     SetKnobType sv_setKnobType;
 
-    std::shared_ptr<SelectStmt> sv_selectStmt;
     AggType sv_aggType;
     std::shared_ptr<OrderBy> orderby_clause_ptr;
     std::shared_ptr<OrderByItem> orderby_item_ptr;
