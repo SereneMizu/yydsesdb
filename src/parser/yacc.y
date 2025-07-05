@@ -92,20 +92,6 @@ start:
     }
     ;
 
-select_stmt:
-        SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause limit_clause_opt
-    {
-        $$ = std::make_shared<SelectStmt>(
-            std::move($2),
-            std::move($4),
-            std::move($5),
-            std::move($6),
-            std::move($7),
-            std::move($8)
-        );
-    }
-    ;
-
 limit_clause_opt:
         limit_clause
     |   /* empty */

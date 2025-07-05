@@ -327,15 +327,11 @@ std::shared_ptr<Plan> Planner::generate_sort_plan(std::shared_ptr<Query> query, 
  * @param conds select plan 选取条件
  */
 std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query, Context *context) {
-        // 参数有效性检查
+    // 参数有效性检查
     if (!query || !query->parse) {
         throw RMDBError("Invalid query object");
     }
 
-    // auto select_stmt = std::dynamic_pointer_cast<ast::SelectStmt>(query->parse);
-    // if (!select_stmt) {
-    //     throw RMDBError("Query is not a SELECT statement");
-    // }
     
     //逻辑优化
     query = logical_optimization(std::move(query), context);
