@@ -9,8 +9,11 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #include "planner.h"
+#include "explain_plan.h"
 
 #include <memory>
+#include <algorithm>
+#include <vector>
 
 #include "execution/executor_delete.h"
 #include "execution/executor_index_scan.h"
@@ -21,6 +24,325 @@ See the Mulan PSL v2 for more details. */
 #include "execution/executor_update.h"
 #include "index/ix.h"
 #include "record_printer.h"
+
+namespace {
+// 将列节点转换为"表名.列名"字符串
+std::string ast_col_to_string(const ast::Col* col) {
+    if (col->tab_name.empty()) { return col->col_name; }
+    return col->tab_name + "." + col->col_name;
+}
+// 带默认别名的版本，用于单表查询
+std::string ast_col_to_string_ctx(const ast::Col* col, const std::string& default_alias) {
+    if (!col->tab_name.empty()) {
+        return col->tab_name + "." + col->col_name;
+    }
+    return default_alias + "." + col->col_name;
+}
+// 将AST中的值节点（整型、浮点型、字符串）转换为其字符串表示
+std::string ast_value_to_string(const ast::Value* val) {
+    if (auto* int_lit = dynamic_cast<const ast::IntLit*>(val)) { return std::to_string(int_lit->val); }
+    if (auto* float_lit = dynamic_cast<const ast::FloatLit*>(val)) { return std::to_string(float_lit->val); }
+    if (auto* str_lit = dynamic_cast<const ast::StringLit*>(val)) { return "'" + str_lit->val + "'"; }
+    return "null";
+}
+// 将AST中的表达式节点（此处指列或值）转换为字符串
+std::string ast_expr_to_string(const ast::Expr* expr) {
+    if (auto* col = dynamic_cast<const ast::Col*>(expr)) { return ast_col_to_string(col); }
+    if (auto* val = dynamic_cast<const ast::Value*>(expr)) { return ast_value_to_string(val); }
+    return "";
+}
+// 带默认别名的表达式转换版本
+std::string ast_expr_to_string_ctx(const ast::Expr* expr, const std::string& default_alias) {
+    if (auto* col = dynamic_cast<const ast::Col*>(expr)) { return ast_col_to_string_ctx(col, default_alias); }
+    if (auto* val = dynamic_cast<const ast::Value*>(expr)) { return ast_value_to_string(val); }
+    return "";
+}
+// 将AST中的二元条件表达式转换为"左操作数 操作符 右操作数"格式的字符串
+std::string ast_condition_to_string(const ast::BinaryExpr* cond) {
+    std::string op;
+    switch (cond->op) {
+        case ast::SV_OP_EQ: op = "="; break; case ast::SV_OP_NE: op = "<>"; break;
+        case ast::SV_OP_LT: op = "<"; break; case ast::SV_OP_GT: op = ">"; break;
+        case ast::SV_OP_LE: op = "<="; break; case ast::SV_OP_GE: op = ">="; break;
+    }
+    
+    return ast_col_to_string(cond->lhs.get()) + op + ast_expr_to_string(cond->rhs.get());
+}
+// 带默认别名的条件转换版本
+std::string ast_condition_to_string_ctx(const ast::BinaryExpr* cond, const std::string& default_alias) {
+    std::string op;
+    switch (cond->op) {
+        case ast::SV_OP_EQ: op = "="; break; case ast::SV_OP_NE: op = "<>"; break;
+        case ast::SV_OP_LT: op = "<"; break; case ast::SV_OP_GT: op = ">"; break;
+        case ast::SV_OP_LE: op = "<="; break; case ast::SV_OP_GE: op = ">="; break;
+    }
+    return ast_col_to_string_ctx(cond->lhs.get(), default_alias) + op + ast_expr_to_string_ctx(cond->rhs.get(), default_alias);
+}
+}
+
+// 从AST的FROM子句中构建表的别名到真实表名的映射
+void Planner::build_alias_map(const ast::SelectStmt& ast, std::map<std::string, std::string>& alias_to_table) {
+    alias_to_table.clear();
+    
+    for (const auto& tab_ref : ast.from) {
+        alias_to_table[tab_ref->get_name()] = tab_ref->tab_name;
+    }
+}
+
+// 从单个条件表达式中提取所有涉及的列名
+void Planner::get_cols_from_cond(const ast::BinaryExpr* cond, std::vector<std::string>& cols) {
+    cols.push_back(ast_col_to_string(cond->lhs.get()));
+    if (auto* rhs_col = dynamic_cast<const ast::Col*>(cond->rhs.get())) {
+        cols.push_back(ast_col_to_string(rhs_col));
+    }
+}
+
+// 从单个条件表达式中提取所有涉及的表/别名
+void Planner::get_tables_from_cond(const ast::BinaryExpr* cond, std::vector<std::string>& tables) {
+    tables.clear();
+    if (!cond->lhs->tab_name.empty()) { tables.push_back(cond->lhs->tab_name); }
+    if (auto* rhs_col = dynamic_cast<const ast::Col*>(cond->rhs.get())) {
+        if (!rhs_col->tab_name.empty()) { tables.push_back(rhs_col->tab_name); }
+    }
+    std::sort(tables.begin(), tables.end());
+    tables.erase(std::unique(tables.begin(), tables.end()), tables.end());
+}
+
+// 从整个SELECT语句中提取所有用到的列
+void Planner::get_all_required_cols(const ast::SelectStmt& ast, std::vector<std::string>& cols) {
+    cols.clear();
+    if (!ast.cols.empty()) { for (const auto& col : ast.cols) { cols.push_back(ast_col_to_string(col.get())); } }
+    for (const auto& cond : ast.conds) { get_cols_from_cond(cond.get(), cols); }
+    for (const auto& join : ast.jointree) { for (const auto& cond : join->conds) { get_cols_from_cond(cond.get(), cols); } }
+    std::sort(cols.begin(), cols.end());
+    cols.erase(std::unique(cols.begin(), cols.end()), cols.end());
+}
+
+// 获取所有表别名
+void Planner::get_plan_aliases(const ExplainPlanNode* plan, std::vector<std::string>& aliases) {
+    if(!plan) return;
+    if (plan->type == ExplainPlanNode::Type::Scan) {
+        auto scan_node = static_cast<const ExplainScanNode*>(plan);
+        for(const auto& pair : alias_to_table_map_) if(pair.second == scan_node->table_name) { aliases.push_back(pair.first); return; }
+    }
+    for(const auto& child : plan->children) get_plan_aliases(child.get(), aliases);
+}
+
+// 获取所有真实表名
+void Planner::get_plan_real_tables(const ExplainPlanNode* plan, std::vector<std::string>& real_names) {
+    if(!plan) return;
+    if (plan->type == ExplainPlanNode::Type::Scan) { real_names.push_back(static_cast<const ExplainScanNode*>(plan)->table_name); return; }
+    for(const auto& child : plan->children) get_plan_real_tables(child.get(), real_names);
+}
+
+// 为单个表创建最底层的查询计划子树，进行“选择下推”和“投影下推”优化
+std::unique_ptr<ExplainPlanNode> Planner::create_scan_subplan(const ast::TabRef* tab_ref, const ast::SelectStmt& ast, bool is_select_all) {
+    const std::string& table_alias = tab_ref->get_name();
+    const std::string& real_table_name = tab_ref->tab_name;
+    std::unique_ptr<ExplainPlanNode> current_node = std::make_unique<ExplainScanNode>(real_table_name);
+
+    // 选择下推 (Selection Pushdown)
+    std::vector<std::string> filters;
+    for (const auto& cond : ast.conds) {
+        std::vector<std::string> cond_tables;
+        get_tables_from_cond(cond.get(), cond_tables);
+        if (cond_tables.size() == 1 && cond_tables[0] == table_alias) {
+            filters.push_back(ast_condition_to_string(cond.get()));
+        }
+    }
+    
+    if (!filters.empty()) {
+        auto filter_node = std::make_unique<ExplainFilterNode>(filters);
+        filter_node->children.push_back(std::move(current_node));
+        current_node = std::move(filter_node);
+    }
+
+    // 投影下推(Projection Pushdown)
+    if (!is_select_all) {
+        std::vector<std::string> cols_for_upward;
+        for (const auto& join : ast.jointree) for (const auto& cond : join->conds) {
+            if (cond->lhs->tab_name == table_alias) cols_for_upward.push_back(ast_col_to_string(cond->lhs.get()));
+            if (auto rhs_col = dynamic_cast<const ast::Col*>(cond->rhs.get())) if(rhs_col->tab_name == table_alias) cols_for_upward.push_back(ast_col_to_string(rhs_col));
+        }
+        for (const auto& col : ast.cols) if (col->tab_name == table_alias) cols_for_upward.push_back(ast_col_to_string(col.get()));
+        
+        // 去重和排序
+        std::sort(cols_for_upward.begin(), cols_for_upward.end());
+        cols_for_upward.erase(std::unique(cols_for_upward.begin(), cols_for_upward.end()), cols_for_upward.end());
+        
+        if (!cols_for_upward.empty()) {
+            auto proj_node = std::make_unique<ExplainProjectNode>(cols_for_upward);
+            proj_node->children.push_back(std::move(current_node));
+            current_node = std::move(proj_node);
+        }
+    }
+    return current_node;
+}
+
+// 主入口函数, 创建一个带优化的查询计划树 Explain Plan Tree
+std::unique_ptr<ExplainPlanNode> Planner::CreateExplainPlan(const ast::SelectStmt& ast) {
+    alias_to_table_map_.clear();
+    for (const auto& tab_ref : ast.from) { alias_to_table_map_[tab_ref->get_name()] = tab_ref->tab_name; }
+    if (ast.from.empty()) return nullptr;
+
+    bool is_select_all = ast.cols.empty();
+    
+    // 单表查询
+    if (ast.from.size() == 1) {
+        const auto& tab_ref = ast.from[0];
+        const std::string& table_alias = tab_ref->get_name();
+        const std::string& real_table_name = tab_ref->tab_name;
+
+        std::vector<std::string> proj_cols;
+        if (is_select_all) {
+            proj_cols.push_back("*");
+        } else {
+            for (const auto& col : ast.cols) {
+                proj_cols.push_back(ast_col_to_string_ctx(col.get(), table_alias));
+            }
+        }
+        auto root_plan = std::make_unique<ExplainProjectNode>(proj_cols);
+
+        std::unique_ptr<ExplainPlanNode> current_node = std::make_unique<ExplainScanNode>(real_table_name);
+
+        if (!ast.conds.empty()) {
+            std::vector<std::string> filters;
+            for (const auto& cond : ast.conds) {
+                filters.push_back(ast_condition_to_string_ctx(cond.get(), table_alias));
+            }
+            auto filter_node = std::make_unique<ExplainFilterNode>(filters);
+            filter_node->children.push_back(std::move(current_node));
+            current_node = std::move(filter_node);
+        }
+
+        root_plan->children.push_back(std::move(current_node));
+        return root_plan;
+    }
+
+    // 多表查询:使用左深树贪心算法
+    std::vector<std::unique_ptr<ExplainPlanNode>> plans_to_join;
+    for (const auto& ref : ast.from) { plans_to_join.push_back(create_scan_subplan(ref.get(), ast, is_select_all)); }
+    
+    if (plans_to_join.size() <= 1) {
+        std::unique_ptr<ExplainPlanNode> final_plan = plans_to_join.empty() ? nullptr : std::move(plans_to_join[0]);
+        std::vector<std::string> final_proj_cols;
+        if(is_select_all) final_proj_cols.push_back("*"); 
+        else for(const auto& col : ast.cols) final_proj_cols.push_back(ast_col_to_string(col.get()));
+        
+        auto root_plan = std::make_unique<ExplainProjectNode>(final_proj_cols);
+        if(final_plan) root_plan->children.push_back(std::move(final_plan));
+        return root_plan;
+    }
+
+    auto available_joins = ast.jointree;
+    auto find_and_remove_join_conds = [&](const std::vector<std::string>& left_aliases, const std::vector<std::string>& right_aliases, auto& joins) {
+        std::vector<std::string> found_conds;
+        auto it = joins.begin();
+        while (it != joins.end()) {
+            std::vector<std::string> cond_aliases;
+            get_tables_from_cond((*it)->conds[0].get(), cond_aliases);
+            if (cond_aliases.size() < 2) { ++it; continue; }
+            
+            bool first_in_left = std::find(left_aliases.begin(), left_aliases.end(), cond_aliases[0]) != left_aliases.end();
+            bool second_in_right = std::find(right_aliases.begin(), right_aliases.end(), cond_aliases[1]) != right_aliases.end();
+            bool first_in_right = std::find(right_aliases.begin(), right_aliases.end(), cond_aliases[0]) != right_aliases.end();
+            bool second_in_left = std::find(left_aliases.begin(), left_aliases.end(), cond_aliases[1]) != left_aliases.end();
+
+            if ((first_in_left && second_in_right) || (first_in_right && second_in_left)) {
+                found_conds.push_back(ast_condition_to_string((*it)->conds[0].get()));
+                it = joins.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        return found_conds;
+    };
+    
+    int min1_idx = -1, min2_idx = -1;
+    long long min1_card = -1, min2_card = -1;
+    for (size_t i = 0; i < plans_to_join.size(); ++i) {
+        std::vector<std::string> tables;
+        get_plan_real_tables(plans_to_join[i].get(), tables);
+        long long current_card = sm_manager_->get_table_cardinality(tables[0]);
+        if (min1_idx == -1 || current_card < min1_card) {
+            min2_idx = min1_idx;
+            min2_card = min1_card;
+            min1_idx = i;
+            min1_card = current_card;
+        } else if (min2_idx == -1 || current_card < min2_card) {
+            min2_idx = i;
+            min2_card = current_card;
+        }
+    }
+    
+    if (min1_idx > min2_idx) std::swap(min1_idx, min2_idx);
+    
+    std::unique_ptr<ExplainPlanNode> p1 = std::move(plans_to_join[min1_idx]);
+    plans_to_join.erase(plans_to_join.begin() + min1_idx);
+    std::unique_ptr<ExplainPlanNode> p2 = std::move(plans_to_join[min2_idx - 1]);
+    plans_to_join.erase(plans_to_join.begin() + (min2_idx - 1));
+
+    std::vector<std::string> p1_aliases, p2_aliases, initial_tables;
+    get_plan_aliases(p1.get(), p1_aliases);
+    get_plan_aliases(p2.get(), p2_aliases);
+    get_plan_real_tables(p1.get(), initial_tables);
+    get_plan_real_tables(p2.get(), initial_tables);
+    auto initial_conds = find_and_remove_join_conds(p1_aliases, p2_aliases, available_joins);
+    auto current_join_tree = std::make_unique<ExplainJoinNode>(initial_tables, initial_conds);
+    current_join_tree->children.push_back(std::move(p1));
+    current_join_tree->children.push_back(std::move(p2));
+    
+    while (!plans_to_join.empty()) {
+        int best_plan_idx = -1;
+        long long min_cost = -1;
+        std::vector<std::string> tree_aliases;
+        get_plan_aliases(current_join_tree.get(), tree_aliases);
+        
+        long long tree_cardinality = 1;
+        {
+            std::vector<std::string> tables_in_tree;
+            get_plan_real_tables(current_join_tree.get(), tables_in_tree);
+            for(const auto& t : tables_in_tree) tree_cardinality *= sm_manager_->get_table_cardinality(t);
+        }
+
+        for (size_t i = 0; i < plans_to_join.size(); ++i) {
+            std::vector<std::string> next_table_vec;
+            get_plan_real_tables(plans_to_join[i].get(), next_table_vec);
+            long long next_card = sm_manager_->get_table_cardinality(next_table_vec[0]);
+            long long cost = tree_cardinality * next_card;
+            if (best_plan_idx == -1 || cost < min_cost) {
+                min_cost = cost;
+                best_plan_idx = i;
+            }
+        }
+
+        auto next_plan = std::move(plans_to_join[best_plan_idx]);
+        plans_to_join.erase(plans_to_join.begin() + best_plan_idx);
+
+        std::vector<std::string> next_aliases, new_tables;
+        get_plan_aliases(next_plan.get(), next_aliases);
+        get_plan_real_tables(current_join_tree.get(), new_tables);
+        get_plan_real_tables(next_plan.get(), new_tables);
+        
+
+        auto new_conds = find_and_remove_join_conds(tree_aliases, next_aliases, available_joins);
+        
+        auto new_root = std::make_unique<ExplainJoinNode>(new_tables, new_conds);
+        new_root->children.push_back(std::move(current_join_tree));
+        new_root->children.push_back(std::move(next_plan));
+        current_join_tree = std::move(new_root);
+    }
+    
+    std::vector<std::string> final_proj_cols;
+    if(is_select_all) final_proj_cols.push_back("*"); 
+    else for(const auto& col : ast.cols) final_proj_cols.push_back(ast_col_to_string(col.get()));
+    
+    auto root_plan = std::make_unique<ExplainProjectNode>(final_proj_cols);
+    root_plan->children.push_back(std::move(current_join_tree));
+
+    return root_plan;
+}
+
 // 目前的索引匹配规则为：完全匹配索引字段，且全部为单点查询，不会自动调整where条件的顺序
 bool Planner::get_index_cols(std::string tab_name, std::vector<Condition> curr_conds, std::vector<std::string> &index_col_names) {
     index_col_names.clear();
@@ -32,6 +354,7 @@ bool Planner::get_index_cols(std::string tab_name, std::vector<Condition> curr_c
     if (tab.is_index(index_col_names)) return true;
     return false;
 }
+
 bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> curr_conds, std::vector<std::string> &index_col_names, std::vector<Condition> &left_conds) {
     struct MatchState {
         bool matched;

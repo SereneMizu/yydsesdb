@@ -87,6 +87,7 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "ORDER" { return ORDER; }
 "BY" {  return BY;  }
 "ASC" { return ASC; }
+"EXPLAIN" { return EXPLAIN;}
 "SUM" { return SUM; }
 "COUNT" { return COUNT; }
 "AVG" { return AVG; }

@@ -332,9 +332,19 @@ struct JoinExpr : public TreeNode {
     }
 };
 
+struct TabRef : public TreeNode {
+    std::string tab_name;
+    std::string alias;
+
+    TabRef(const std::string &name, const std::string &alias_) : tab_name(name), alias(alias_) {}
+
+    const std::string& get_name() const { return alias.empty() ? tab_name : alias; }
+};
+
 struct SelectStmt : public TreeNode {
     std::vector<std::shared_ptr<Col>> cols;
     std::vector<std::string> tabs;
+    std::vector<std::shared_ptr<TabRef>> from;
     std::vector<std::shared_ptr<BinaryExpr>> conds;
     std::vector<std::shared_ptr<JoinExpr>> jointree;
 
@@ -345,6 +355,8 @@ struct SelectStmt : public TreeNode {
     std::shared_ptr<GroupBy> group_by;
 
     std::shared_ptr<LimitClause> limit_clause;
+    
+    bool is_explain_ = false;
 
     SelectStmt(std::vector<std::shared_ptr<Col>> cols_,
                std::vector<std::string> tabs_,
@@ -366,8 +378,20 @@ struct SelectStmt : public TreeNode {
         is_group = (bool) group_by;
     }
 
-    
-    SelectStmt() = default;
+    SelectStmt(std::vector<std::shared_ptr<Col>> cols_,
+               std::vector<std::shared_ptr<TabRef>> from_,
+               std::vector<std::shared_ptr<JoinExpr>> jointree_,
+               std::vector<std::shared_ptr<BinaryExpr>> conds_,
+               std::shared_ptr<OrderBy> order_
+    ): 
+    cols(std::move(cols_)), 
+    from(from_),
+    jointree(std::move(jointree_)), 
+    conds(std::move(conds_)), 
+    order(std::move(order_))
+    {
+        has_sort = (bool)order;
+    }
 
     bool is_agg(){
         for(auto col: cols){
@@ -431,6 +455,9 @@ struct SemValue {
     std::shared_ptr<std::vector<std::shared_ptr<ast::OrderByItem>>>  orderby_item_vec_ptr;
     std::shared_ptr<GroupBy> sv_groupBy;
     std::shared_ptr<LimitClause> sv_limit;
+    
+    std::shared_ptr<TabRef> sv_tab_ref;
+    std::vector<std::shared_ptr<TabRef>> sv_tab_refs;
 };
 
 extern std::shared_ptr<ast::TreeNode> parse_tree;

@@ -28,6 +28,7 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGI
 // non-keywords
 %token LEQ NEQ GEQ T_EOF
 %token AVG SUM COUNT MAX MIN AS GROUP HAVING LIMIT
+%token EXPLAIN
 
 // type-specific tokens
 %token <sv_str> IDENTIFIER VALUE_STRING
@@ -53,7 +54,6 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGI
 %type <sv_cond> condition
 %type <sv_conds> whereClause optWhereClause opt_on_clause having_clause
 %type <sv_orderby>  order_clause 
-/* %type <sv_orderby>  order_clause opt_order_clause */
 %type <sv_orderby_dir> opt_asc_desc
 %type <sv_setKnobType> set_knob_type
 %type <sv_aggType> agg_type
@@ -62,6 +62,8 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGI
 %type <orderby_item_ptr> order_single_item
 %type <orderby_item_vec_ptr> order_item_list 
 %type <sv_limit> limit_clause limit_clause_opt
+%type <sv_tab_ref> table_ref
+%type <sv_tab_refs> from_clause
 
 %%
 start:
@@ -254,6 +256,12 @@ dml:
             std::move($7),
             std::move($8)
         );
+    }
+    |   EXPLAIN SELECT selector FROM from_clause optWhereClause opt_order_clause
+    {
+        auto select_ast = std::make_shared<SelectStmt>($3, $5, current_jointree, $6, $7); 
+        select_ast->is_explain_ = true;
+        $$ = select_ast;
     }
     ;
 
@@ -472,6 +480,51 @@ selector:
     |   colList
     {
         $$ = $1;
+    }
+    ;
+
+table_ref:
+    tbName
+    {
+        $$ = std::make_shared<TabRef>($1, "");
+    }
+    | tbName AS IDENTIFIER
+    {
+        $$ = std::make_shared<TabRef>($1, $3);
+    }
+    | tbName IDENTIFIER
+    {
+        $$ = std::make_shared<TabRef>($1, $2);
+    }
+    ;
+
+from_clause:
+        table_ref
+    {
+        $$ = { $1 };
+        current_jointree.clear();
+    }
+    |   from_clause ',' table_ref
+    {
+        // This is a CROSS JOIN
+        $$ = std::move($1);
+        auto join = std::make_shared<JoinExpr>($$.back()->get_name(), $3->get_name(), std::vector<std::shared_ptr<BinaryExpr>>(), INNER_JOIN);
+        $$.push_back($3);
+        current_jointree.push_back(join);
+    }
+    |   from_clause JOIN table_ref opt_on_clause
+    {
+        $$ = std::move($1);
+        auto join = std::make_shared<JoinExpr>($$.back()->get_name(), $3->get_name(), $4, INNER_JOIN);
+        $$.push_back($3);
+        current_jointree.push_back(join);
+    }
+    |   from_clause SEMI JOIN table_ref opt_on_clause
+    {
+        $$ = std::move($1);
+        auto join = std::make_shared<JoinExpr>($$.back()->get_name(), $4->get_name(), $5, SEMI_JOIN);
+        $$.push_back($4);
+        current_jointree.push_back(join);
     }
     ;
 
