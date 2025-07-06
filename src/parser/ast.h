@@ -73,6 +73,8 @@ struct TxnAbort : public TreeNode {
 
 struct TxnRollback : public TreeNode {
 };
+struct TxnStaticCheckpoint : public TreeNode {
+};
 
 struct TypeLen : public TreeNode {
     SvType type;

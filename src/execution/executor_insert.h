@@ -43,7 +43,11 @@ class InsertExecutor : public AbstractExecutor {
         for (size_t i = 0; i < values_.size(); i++) {
             auto &col = tab_.cols[i];
             auto &val = values_[i];
-            if (col.type != val.type) {
+            if(col.type == TYPE_FLOAT && val.type == TYPE_INT){
+                val.type = TYPE_FLOAT;
+                val.set_float(val.int_val);
+            }
+            else if (col.type != val.type) {
                 throw IncompatibleTypeError(coltype2str(col.type), coltype2str(val.type));
             }
             val.init_raw(col.len);
@@ -80,6 +84,7 @@ class InsertExecutor : public AbstractExecutor {
             }
             ih->insert_entry(key, rid_, context_->txn_);
         }
+        context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(new DeleteLogRecord(context_->txn_->get_transaction_id(),rec,rid_,tab_name_)));
         return nullptr;
     }
     Rid &rid() override {

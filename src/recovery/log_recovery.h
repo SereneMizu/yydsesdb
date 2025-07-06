@@ -40,5 +40,8 @@ private:
     BufferPoolManager* buffer_pool_manager_;                        // 对页面进行读写
     SmManager* sm_manager_;                                         // 访问数据库元数据
     std::unordered_map<txn_id_t,lsn_t> activeTXN;
-    
+    std::vector<lsn_t> dirtyPage;
+    std::unordered_map<lsn_t,int> lsnLen;
+    std::unordered_map<lsn_t,int> lsnOffest;
+    std::unordered_set<txn_id_t> rolled_backT; //不知道是否会运行
 };
