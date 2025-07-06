@@ -87,15 +87,11 @@ class UpdateExecutor : public AbstractExecutor {
 
                 std::vector<Rid> exists;
                 if (indexHandler->get_value(key, &exists, context_->txn_)) {
-                    bool conflict = false;
+                    // 检查是否有其他记录使用相同的索引键
                     for (auto &rid : exists) {
                         if (!(rid == it)) {
-                            conflict = true;
-                            break;
+                            throw RMDBError("index already exists");
                         }
-                    }
-                    if (conflict) {
-                        throw RMDBError("index is exist");
                     }
                 }
             }
