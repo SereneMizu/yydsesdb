@@ -545,6 +545,10 @@ bool IxIndexHandle::coalesce(IxNodeHandle **neighbor_node, IxNodeHandle **node, 
     if (Node->is_leaf_page() && file_hdr_->last_leaf_ == Node->get_page_no()) {
         file_hdr_->last_leaf_ = neighborNode->get_page_no();
     }
+    // 如果删除的是第一个叶子节点，需要更新first_leaf_
+    if (Node->is_leaf_page() && file_hdr_->first_leaf_ == Node->get_page_no()) {
+        file_hdr_->first_leaf_ = neighborNode->get_page_no();
+    }
     (*parent)->erase_pair(index);
     if(Node->is_leaf_page())
     erase_leaf(Node);
@@ -711,13 +715,19 @@ void IxIndexHandle::maintain_parent(IxNodeHandle *node) {
 void IxIndexHandle::erase_leaf(IxNodeHandle *leaf) {
     assert(leaf->is_leaf_page());
 
-    IxNodeHandle *prev = fetch_node(leaf->get_prev_leaf());
-    prev->set_next_leaf(leaf->get_next_leaf());
-    buffer_pool_manager_->unpin_page(prev->get_page_id(), true);
+    // 检查前驱节点是否存在
+    if (leaf->get_prev_leaf() != IX_NO_PAGE) {
+        IxNodeHandle *prev = fetch_node(leaf->get_prev_leaf());
+        prev->set_next_leaf(leaf->get_next_leaf());
+        buffer_pool_manager_->unpin_page(prev->get_page_id(), true);
+    }
 
-    IxNodeHandle *next = fetch_node(leaf->get_next_leaf());
-    next->set_prev_leaf(leaf->get_prev_leaf());  // 注意此处是SetPrevLeaf()
-    buffer_pool_manager_->unpin_page(next->get_page_id(), true);
+    // 检查后继节点是否存在
+    if (leaf->get_next_leaf() != IX_NO_PAGE) {
+        IxNodeHandle *next = fetch_node(leaf->get_next_leaf());
+        next->set_prev_leaf(leaf->get_prev_leaf());  // 注意此处是SetPrevLeaf()
+        buffer_pool_manager_->unpin_page(next->get_page_id(), true);
+    }
 }
 
 /**
