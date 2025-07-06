@@ -50,13 +50,6 @@ class UpdateExecutor : public AbstractExecutor {
                 auto col_meta = tab_.get_col(setItem.lhs.col_name);
                 Value value;
                 if (setItem.isColomn) {
-                    // if (col_meta->type == TYPE_FLOAT && setItem.rhs.type == TYPE_INT) {
-                    //     setItem.rhs.type = TYPE_FLOAT;
-                    //     setItem.rhs.float_val = (float)setItem.rhs.int_val;
-                    // } else if (col_meta->type != setItem.rhs.type) {
-                    //     throw RMDBError("类型不一致");
-                    // }
-
                     if (col_meta->type == TYPE_FLOAT) {
                         value.type = TYPE_FLOAT;
                         float old_value = *(float *)(record->data + col_meta->offset);
