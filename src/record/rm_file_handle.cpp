@@ -9,6 +9,9 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 #include "rm_file_handle.h"
 
+#include "transaction/transaction_manager.h"
+
+
 /**
  * @description: 获取当前表中记录号为rid的记录
  * @param {Rid&} rid 记录号，指定记录的位置
@@ -20,7 +23,21 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
     // 1. 获取指定记录所在的page handle
     // 2. 初始化一个指向RmRecord的指针（赋值其内部的data和size）
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
-    return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+    auto current_record = std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+
+    // MVCC: 快照隔离读取
+    if (context->txn_ && context->txn_mgr_ &&
+        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        auto visible_record = context->txn_mgr_->GetVisibleVersion(context->txn_, rid, *current_record);
+        if (visible_record.has_value()) {
+            return std::make_unique<RmRecord>(visible_record.value());
+        } else {
+            // 记录对当前事务不可见（已被删除）
+            return nullptr;
+        }
+    }
+
+    return current_record;
 }
 
 /**
@@ -77,6 +94,23 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
     // 1. 获取指定记录所在的page handle
     // 2. 更新page_handle.page_hdr中的数据结构
     // 注意考虑删除一条记录后页面未满的情况，需要调用release_page_handle()
+
+    // MVCC: 检查写入冲突（回滚过程中跳过检查）
+    if (context->txn_ && context->txn_mgr_ && !context->is_rollback_ &&
+        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
+            throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+        }
+
+        // 创建撤销日志 - 直接读取当前记录，不通过MVCC可见性检查（回滚过程中不创建）
+        if (!context->is_rollback_) {
+            RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+            char* slot = page_handle.get_slot(rid.slot_no);
+            RmRecord current_record(file_hdr_.record_size, slot);
+            context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, true);
+        }
+    }
+
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     bool should_release = page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page;
 
@@ -96,6 +130,23 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
     // Todo:
     // 1. 获取指定记录所在的page handle
     // 2. 更新记录
+
+    // MVCC: 检查写入冲突（回滚过程中跳过检查）
+    if (context->txn_ && context->txn_mgr_ && !context->is_rollback_ &&
+        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
+            throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+        }
+
+        // 创建撤销日志 - 直接读取当前记录，不通过MVCC可见性检查（回滚过程中不创建）
+        if (!context->is_rollback_) {
+            RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+            char* slot = page_handle.get_slot(rid.slot_no);
+            RmRecord current_record(file_hdr_.record_size, slot);
+            context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, false);
+        }
+    }
+
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     char* slot = page_handle.get_slot(rid.slot_no);
     memcpy(slot, buf, file_hdr_.record_size);

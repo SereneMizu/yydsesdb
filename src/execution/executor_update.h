@@ -64,6 +64,14 @@ class UpdateExecutor : public AbstractExecutor {
                         int old_value = *(int *)(record->data + col_meta->offset);
                         value.set_int(old_value + setItem.rhs.int_val);
                     }
+                } else {
+                    if (col_meta->type == TYPE_FLOAT) {
+                        value.type = TYPE_FLOAT;
+                        value.set_float(setItem.rhs.float_val);
+                    } else if (col_meta->type == TYPE_INT) {
+                        value.type = TYPE_INT;
+                        value.set_int(setItem.rhs.int_val);
+                    }
                 }
                 value.init_raw(col_meta->len);
                 memcpy(newItem.get() + col_meta->offset, value.raw->data, col_meta->len);

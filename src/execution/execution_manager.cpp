@@ -47,41 +47,32 @@ const char *help_info =
     "  {* | column [, column ...]}\n";
 
 // 主要负责执行DDL语句
-void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context)
-{
-
-    if (auto x = std::dynamic_pointer_cast<DDLPlan>(plan))
-    {
-        switch (x->tag)
-        {
-        case T_CreateTable:
-        {
-            sm_manager_->create_table(x->tab_name_, x->cols_, context);
-            break;
-        }
-        case T_DropTable:
-        {
-            sm_manager_->drop_table(x->tab_name_, context);
-            break;
-        }
-        case T_CreateIndex:
-        {
-            sm_manager_->create_index(x->tab_name_, x->tab_col_names_, context);
-            break;
-        }
-        case T_DropIndex:
-        {
-            sm_manager_->drop_index(x->tab_name_, x->tab_col_names_, context);
-            break;
-        }
-        case T_ShowIndex:
-        {
-            sm_manager_->show_index(x->tab_name_, context);
-            break;
-        }
-        default:
-            throw InternalError("Unexpected field type");
-            break;
+void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context) {
+    if (auto x = std::dynamic_pointer_cast<DDLPlan>(plan)) {
+        switch (x->tag) {
+            case T_CreateTable: {
+                sm_manager_->create_table(x->tab_name_, x->cols_, context);
+                break;
+            }
+            case T_DropTable: {
+                sm_manager_->drop_table(x->tab_name_, context);
+                break;
+            }
+            case T_CreateIndex: {
+                sm_manager_->create_index(x->tab_name_, x->tab_col_names_, context);
+                break;
+            }
+            case T_DropIndex: {
+                sm_manager_->drop_index(x->tab_name_, x->tab_col_names_, context);
+                break;
+            }
+            case T_ShowIndex: {
+                sm_manager_->show_index(x->tab_name_, context);
+                break;
+            }
+            default:
+                throw InternalError("Unexpected field type");
+                break;
         }
     }
 }
@@ -111,16 +102,19 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
             case T_Transaction_commit: {
                 context->txn_ = txn_mgr_->get_transaction(*txn_id);
                 txn_mgr_->commit(context->txn_, context->log_mgr_);
+                *txn_id = INVALID_TXN_ID;
                 break;
             }
             case T_Transaction_rollback: {
                 context->txn_ = txn_mgr_->get_transaction(*txn_id);
                 txn_mgr_->abort(context->txn_, context->log_mgr_);
+                *txn_id = INVALID_TXN_ID;
                 break;
             }
             case T_Transaction_abort: {
                 context->txn_ = txn_mgr_->get_transaction(*txn_id);
                 txn_mgr_->abort(context->txn_, context->log_mgr_);
+                *txn_id = INVALID_TXN_ID;
                 break;
             }
             default:
