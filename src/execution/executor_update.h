@@ -67,6 +67,10 @@ class UpdateExecutor : public AbstractExecutor {
                         value.type = TYPE_INT;
                         value.set_int(setItem.rhs.int_val);
                     }
+                    else if(col_meta->type == TYPE_STRING){
+                        value.type = TYPE_STRING;
+                        value.set_str(setItem.rhs.str_val);
+                    }
                 }
                 value.init_raw(col_meta->len);
                 memcpy(newItem.get() + col_meta->offset, value.raw->data, col_meta->len);
@@ -124,7 +128,7 @@ class UpdateExecutor : public AbstractExecutor {
             // 事务
             RmRecord newRecord(record->size);
             memcpy(newRecord.data, newItem.get(), record->size);
-            context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(new UpdateLogRecord(context_->txn_->get_transaction_id(), updateRecord, newRecord, it, tab_name_)));
+            // context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(new UpdateLogRecord(context_->txn_->get_transaction_id(), updateRecord, newRecord, it, tab_name_)));
             context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
         }
         return nullptr;
