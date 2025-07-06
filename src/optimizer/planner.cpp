@@ -88,7 +88,11 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
                     left_conds.push_back(curr_conds[isEqual[i].condId]);
                 }
                 for (unsigned long i = 0; i < isNotPosition; i++) {
-                    left_conds.push_back(curr_conds[isNotEqual[i + curPosition].condId]);
+                    for(auto it:curr_conds){
+                        if(it.lhs_col.col_name == index_col_names[i+curPosition]){
+                            left_conds.push_back(it);
+                        }
+                    }  
                 }
             } else {
                 for (unsigned long i = 0; i < curPosition; i++) {
