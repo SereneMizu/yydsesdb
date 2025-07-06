@@ -379,8 +379,8 @@ static void yynoreturn yy_fatal_error ( const char* msg  );
 	(yy_hold_char) = *yy_cp; \
 	*yy_cp = '\0'; \
 	(yy_c_buf_p) = yy_cp;
-#define YY_NUM_RULES 61
-#define YY_END_OF_BUFFER 62
+#define YY_NUM_RULES 60
+#define YY_END_OF_BUFFER 61
 /* This struct is not used in this scanner,
    but its presence is necessary. */
 struct yy_trans_info
@@ -390,29 +390,29 @@ struct yy_trans_info
 	};
 static const flex_int16_t yy_accept[211] =
     {   0,
-        0,    0,    0,    0,   62,   60,    6,    7,    7,   60,
-       55,   60,   60,   60,   57,   55,   55,   56,   56,   56,
-       56,   56,   56,   56,   56,   56,   56,   56,   56,   56,
-       56,   56,   56,   56,   56,   56,   56,    3,    4,    6,
-        7,    0,   59,   57,    5,    1,   58,   53,   54,   52,
-       56,   56,   56,   43,   56,   56,   36,   56,   56,   56,
-       56,   56,   56,   56,   56,   56,   56,   56,   56,   56,
-       46,   56,   56,   56,   56,   56,   56,   56,   56,   56,
-       56,   56,   56,   56,   56,    2,    5,   58,   56,   31,
-       37,   40,   56,   56,   56,   56,   56,   56,   56,   56,
+        0,    0,    0,    0,   61,   59,    6,    7,    7,   59,
+       54,   59,   59,   59,   56,   54,   54,   55,   55,   55,
+       55,   55,   55,   55,   55,   55,   55,   55,   55,   55,
+       55,   55,   55,   55,   55,   55,   55,    3,    4,    6,
+        7,    0,   58,   56,    5,    1,   57,   52,   53,   51,
+       55,   55,   55,   43,   55,   55,   36,   55,   55,   55,
+       55,   55,   55,   55,   55,   55,   55,   55,   55,   55,
+       55,   55,   55,   55,   55,   55,   55,   55,   55,   55,
+       55,   55,   55,   55,   55,    2,    5,   57,   55,   31,
+       37,   40,   55,   55,   55,   55,   55,   55,   55,   55,
 
-       56,   56,   56,   56,   56,   56,   56,   56,   56,   56,
-       27,   56,   56,   42,   41,   56,   56,   56,   25,   56,
-       38,   56,   56,   56,   56,   56,   56,   56,   28,   56,
-       56,   56,   56,   17,   16,   56,   33,   56,   56,   22,
-       56,   56,   34,   56,   56,   19,   32,   56,   56,   56,
-       56,    8,   56,   50,   56,   56,   56,   11,    9,   56,
-       39,   56,   56,   56,   51,   29,   44,   56,   30,   56,
-       47,   35,   56,   56,   15,   56,   56,   23,   10,   14,
-       21,   56,   45,   18,   56,   26,   13,   24,   20,   56,
-       56,   56,   56,   12,   56,   56,   56,   56,   56,   56,
+       55,   55,   55,   55,   55,   55,   55,   55,   55,   55,
+       27,   55,   55,   42,   41,   55,   55,   55,   25,   55,
+       38,   55,   55,   55,   55,   55,   55,   55,   28,   55,
+       55,   55,   55,   17,   16,   55,   33,   55,   55,   22,
+       55,   55,   34,   55,   55,   19,   32,   55,   55,   55,
+       55,    8,   55,   49,   55,   55,   55,   11,    9,   55,
+       39,   55,   55,   55,   50,   29,   44,   55,   30,   55,
+       46,   35,   55,   55,   15,   55,   55,   23,   10,   14,
+       21,   55,   45,   18,   55,   26,   13,   24,   20,   55,
+       55,   55,   55,   12,   55,   55,   55,   55,   55,   55,
 
-       56,   56,   56,   56,   56,   56,   48,   56,   49,    0
+       55,   55,   55,   55,   55,   55,   47,   55,   48,    0
     } ;
 
 static const YY_CHAR yy_ec[256] =
@@ -1197,90 +1197,85 @@ YY_RULE_SETUP
 case 46:
 YY_RULE_SETUP
 #line 97 "lex.l"
-{ return IN; }
+{ return LIMIT;}
 	YY_BREAK
 case 47:
 YY_RULE_SETUP
 #line 98 "lex.l"
-{ return LIMIT;}
+{ return ENABLE_NESTLOOP; }
 	YY_BREAK
 case 48:
 YY_RULE_SETUP
 #line 99 "lex.l"
-{ return ENABLE_NESTLOOP; }
+{ return ENABLE_SORTMERGE; }
 	YY_BREAK
 case 49:
 YY_RULE_SETUP
 #line 100 "lex.l"
-{ return ENABLE_SORTMERGE; }
-	YY_BREAK
-case 50:
-YY_RULE_SETUP
-#line 101 "lex.l"
 { 
     yylval->sv_bool = true;
     return VALUE_BOOL; 
 }
 	YY_BREAK
-case 51:
+case 50:
 YY_RULE_SETUP
-#line 105 "lex.l"
+#line 104 "lex.l"
 {
     yylval->sv_bool = false;
     return VALUE_BOOL;
 }
 	YY_BREAK
 /* operators */
+case 51:
+YY_RULE_SETUP
+#line 109 "lex.l"
+{ return GEQ; }
+	YY_BREAK
 case 52:
 YY_RULE_SETUP
 #line 110 "lex.l"
-{ return GEQ; }
+{ return LEQ; }
 	YY_BREAK
 case 53:
 YY_RULE_SETUP
 #line 111 "lex.l"
-{ return LEQ; }
+{ return NEQ; }
 	YY_BREAK
 case 54:
 YY_RULE_SETUP
 #line 112 "lex.l"
-{ return NEQ; }
-	YY_BREAK
-case 55:
-YY_RULE_SETUP
-#line 113 "lex.l"
 { return yytext[0]; }
 	YY_BREAK
 /* id */
-case 56:
+case 55:
 YY_RULE_SETUP
-#line 115 "lex.l"
+#line 114 "lex.l"
 {
     yylval->sv_str = yytext;
     return IDENTIFIER;
 }
 	YY_BREAK
 /* literals */
-case 57:
+case 56:
 YY_RULE_SETUP
-#line 120 "lex.l"
+#line 119 "lex.l"
 {
     yylval->sv_int = atoi(yytext);
     return VALUE_INT;
 }
 	YY_BREAK
-case 58:
+case 57:
 YY_RULE_SETUP
-#line 124 "lex.l"
+#line 123 "lex.l"
 {
     yylval->sv_float = atof(yytext);
     return VALUE_FLOAT;
 }
 	YY_BREAK
-case 59:
-/* rule 59 can match eol */
+case 58:
+/* rule 58 can match eol */
 YY_RULE_SETUP
-#line 128 "lex.l"
+#line 127 "lex.l"
 {
     yylval->sv_str = std::string(yytext + 1, strlen(yytext) - 2);
     return VALUE_STRING;
@@ -1289,21 +1284,21 @@ YY_RULE_SETUP
 /* EOF */
 case YY_STATE_EOF(INITIAL):
 case YY_STATE_EOF(STATE_COMMENT):
-#line 133 "lex.l"
+#line 132 "lex.l"
 { return T_EOF; }
 	YY_BREAK
 /* unexpected char */
+case 59:
+YY_RULE_SETUP
+#line 134 "lex.l"
+{ std::cerr << "Lexer Error: unexpected character " << yytext[0] << std::endl; }
+	YY_BREAK
 case 60:
 YY_RULE_SETUP
 #line 135 "lex.l"
-{ std::cerr << "Lexer Error: unexpected character " << yytext[0] << std::endl; }
-	YY_BREAK
-case 61:
-YY_RULE_SETUP
-#line 136 "lex.l"
 ECHO;
 	YY_BREAK
-#line 1307 "/home/birliigant/db2025/src/parser/lex.yy.cpp"
+#line 1302 "/home/birliigant/db2025/src/parser/lex.yy.cpp"
 
 	case YY_END_OF_BUFFER:
 		{
@@ -2269,6 +2264,6 @@ void yyfree (void * ptr )
 
 #define YYTABLES_NAME "yytables"
 
-#line 136 "lex.l"
+#line 135 "lex.l"
 
 

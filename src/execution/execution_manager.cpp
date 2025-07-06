@@ -182,9 +182,6 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     // print header into file
     std::fstream outfile;
     outfile.open("output.txt", std::ios::out | std::ios::app);
-    
-// --- MODIFICATION START --- (修改开始)
-    // 将打印表头的逻辑移到循环之前，确保无论结果集是否为空都会执行
     rec_printer.print_separator(context);
     rec_printer.print_record(captions, context);
     rec_printer.print_separator(context);
@@ -195,10 +192,6 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
         outfile << " " << captions[i] << " |";
     }
     outfile << "\n";
-// --- MODIFICATION END --- (修改结束)
-
-    // bool printed_header = false;
-    // Print records
     size_t num_rec = 0;
     // 执行query_plan
     for (executorTreeRoot->beginTuple(); !executorTreeRoot->is_end(); executorTreeRoot->nextTuple())
@@ -207,22 +200,6 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
         if (Tuple == nullptr) {
             break;
         }
-
-        // // 打印表头
-        // if(!printed_header) {
-
-        //     rec_printer.print_separator(context);
-        //     rec_printer.print_record(captions, context);
-        //     rec_printer.print_separator(context);
-            
-        //     outfile << "|";
-        //     for (int i = 0; i < captions.size(); ++i)
-        //     {
-        //         outfile << " " << captions[i] << " |";
-        //     }
-        //     outfile << "\n";
-        //     printed_header = true;
-        // }
         std::vector<std::string> columns;
         for (auto &col : executorTreeRoot->cols())
         {

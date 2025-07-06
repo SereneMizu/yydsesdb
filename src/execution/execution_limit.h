@@ -36,7 +36,7 @@ public:
 
     bool is_end() const override {
         bool result = prev_->is_end() || (limit_count_ != -1 && current_emitted_count_ >= limit_count_);
-        return prev_->is_end() || (limit_count_ != -1 && current_emitted_count_ >= limit_count_);
+        return result;
     }
     Rid& rid() override {
         return prev_->rid();

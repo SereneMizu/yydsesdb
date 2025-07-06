@@ -193,7 +193,7 @@ void *client_handler(void *sock_fd) {
             }
         }
         else
-            {
+        {
             // 解析失败，输出failure到output.txt文件中
             std::string error_msg = "Parser Error";
             memcpy(data_send, error_msg.c_str(), error_msg.length());
@@ -206,82 +206,6 @@ void *client_handler(void *sock_fd) {
             outfile << "failure\n";
             outfile.close();
         }
-        
-        // try {
-        //     int parse_result = yyparse();
-        //     if (parse_result == 0) {
-        //         if (ast::parse_tree != nullptr) {
-        //             printf("开始 try\n");
-        //             // analyze and rewrite
-        //             std::shared_ptr<Query> query = analyze->do_analyze(ast::parse_tree);
-        //             yy_delete_buffer(buf);
-        //             finish_analyze = true;
-        //             pthread_mutex_unlock(buffer_mutex);
-        //             // 优化器
-        //             printf("开始 优化\n");
-        //             std::shared_ptr<Plan> plan = optimizer->plan_query(query, context);
-        //             printf("结束 优化\n");
-        //             // portal
-        //             printf("开始 portal\n");
-        //             std::shared_ptr<PortalStmt> portalStmt = portal->start(plan, context);
-        //             std::cout << "开始 portal run" << std::endl;
-        //             portal->run(portalStmt, ql_manager.get(), &txn_id, context);
-        //             printf("开始 portal drop\n");
-        //             portal->drop();
-        //         }  
-        //         else {
-        //             std::cout << "解析成功，但无有效 AST 树 (可能是 HELP/EXIT)" << std::endl;
-        //         }
-        //     } 
-        //     else
-        //     {
-        //         // 解析失败，输出failure到output.txt文件中
-        //         std::string error_msg = "Parser Error";
-        //         memcpy(data_send, error_msg.c_str(), error_msg.length());
-        //         data_send[error_msg.length()] = '\n';
-        //         data_send[error_msg.length() + 1] = '\0';
-        //         offset = error_msg.length() + 1;
-
-        //         std::fstream outfile;
-        //         outfile.open("output.txt", std::ios::out | std::ios::app);
-        //         outfile << "failure\n";
-        //         outfile.close();
-        //     }
-        // }
-        // catch (TransactionAbortException &e) {
-        //     printf("开始 TransactionAbortException\n");
-        //     // 事务需要回滚，需要把abort信息返回给客户端并写入output.txt文件中
-        //     std::string str = "abort\n";
-        //     memcpy(data_send, str.c_str(), str.length());
-        //     data_send[str.length()] = '\0';
-        //     offset = str.length();
-
-        //     // 回滚事务
-        //     txn_manager->abort(context->txn_, log_manager.get());
-        //     std::cout << e.GetInfo() << std::endl;
-
-        //     std::fstream outfile;
-        //     outfile.open("output.txt", std::ios::out | std::ios::app);
-        //     outfile << str;
-        //     outfile.close();
-        // } 
-        // catch (RMDBError &e) {
-        //     printf("开始 RMDBError\n");
-
-        //     // 遇到异常，需要打印failure到output.txt文件中，并发异常信息返回给客户端
-        //     std::cerr << e.what() << std::endl;
-
-        //     memcpy(data_send, e.what(), e.get_msg_len());
-        //     data_send[e.get_msg_len()] = '\n';
-        //     data_send[e.get_msg_len() + 1] = '\0';
-        //     offset = e.get_msg_len() + 1;
-
-        //     // 将报错信息写入output.txt
-        //     std::fstream outfile;
-        //     outfile.open("output.txt", std::ios::out | std::ios::app);
-        //     outfile << "failure\n";
-        //     outfile.close();
-        // }
 
         printf("结束 yyparse() \n");
 

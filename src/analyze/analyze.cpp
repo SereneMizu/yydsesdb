@@ -66,8 +66,6 @@ TabCol convert(
  * @param {shared_ptr<ast::TreeNode>} parse parser生成的结果集
  * @return {shared_ptr<Query>} Query
  */
-
-
 std::shared_ptr<Query> Analyze::do_analyze(
     std::shared_ptr<ast::TreeNode> parse) {
     std::shared_ptr<Query> query = std::make_shared<Query>();
@@ -152,7 +150,7 @@ std::shared_ptr<Query> Analyze::do_analyze(
                 query->cols.push_back(sel_col);
             }
             if (query->is_group) {
-                for (const auto& ori_col : cols_meta) {
+                for (const auto& ori_col : cols_meta) { 
                     bool flag = false;
                     for (const auto& group_by_col : x->group_by->cols) {
                         if (ori_col.name == group_by_col->col_name) {

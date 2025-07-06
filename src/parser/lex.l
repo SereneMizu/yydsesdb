@@ -93,7 +93,6 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "AS"  { return AS;  }
 "GROUP" {return GROUP;}
 "HAVING" {return HAVING;}
-"IN" { return IN; }
 "LIMIT" { return LIMIT;}
 "ENABLE_NESTLOOP" { return ENABLE_NESTLOOP; }
 "ENABLE_SORTMERGE" { return ENABLE_SORTMERGE; }

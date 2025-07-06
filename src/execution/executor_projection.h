@@ -39,7 +39,8 @@ public:
                 curr_offset += col.len;
                 cols_.push_back(col);
             }
-        }else {
+        }
+        else {
           for (auto &sel_col : sel_cols) {
             auto pos = get_col(prev_cols, sel_col);
             sel_idxs_.push_back(pos - prev_cols.begin());

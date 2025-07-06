@@ -199,9 +199,9 @@ public:
         {
             std::cout << "开始 ScanPlan" << std::endl;
             //子查询计划转化为算子
-            for(auto& cond:x->conds_) {
-                cond.exec = convert_plan_executor(cond.plan, context);
-            }
+            // for(auto& cond:x->conds_) {
+            //     cond.exec = convert_plan_executor(cond.plan, context);
+            // }
             if (x->tag == T_SeqScan)
             {
                 std::cout << "结束 ScanPlan T_SeqScan" << std::endl;
@@ -226,8 +226,6 @@ public:
         else if (auto x = std::dynamic_pointer_cast<SortPlan>(plan))
         {
             std::cout << "开始 SortPlan" << std::endl;
-            // return std::make_unique<SortExecutor>(convert_plan_executor(x->subplan_, context),
-                                                //   x->sel_col_, x->is_desc_);
             return std::make_unique<SortExecutor>(convert_plan_executor(x->subplan_, context),
                                                   x->order_by_);
         }

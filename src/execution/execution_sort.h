@@ -36,8 +36,6 @@ class SortExecutor : public AbstractExecutor {
 
 
     struct RecordComparator {
-        // ColMeta comp_col_meta;
-        // bool is_desc;
         const std::vector<SortKey>& comparator_sort_keys;
 
         RecordComparator(const std::vector<SortKey>& keys) : 
@@ -109,7 +107,6 @@ class SortExecutor : public AbstractExecutor {
     }
 
     void beginTuple() override { 
-        // used_tuple.clear();
         tuples_.clear();
         prev_->beginTuple();
         while (!prev_->is_end()) {
