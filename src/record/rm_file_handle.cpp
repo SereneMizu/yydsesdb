@@ -64,7 +64,20 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
         // 满了
         file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
     }
-    return Rid{page_handle.page->get_page_id().page_no, slot_no};
+    
+    Rid new_rid{page_handle.page->get_page_id().page_no, slot_no};
+
+    // MVCC: 为新插入的记录创建版本链接
+    if (context && context->txn_ && context->txn_mgr_ &&
+        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        // 为新插入的记录创建撤销日志，表示这是一个插入操作
+        RmRecord empty_record;
+        empty_record.size = 0;
+        empty_record.data = nullptr;
+        context->txn_mgr_->CreateUndoLog(context->txn_, new_rid, empty_record, true); // 插入操作的撤销是删除
+    }
+
+    return new_rid;
 }
 
 /**
@@ -109,8 +122,13 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
             RmRecord current_record(file_hdr_.record_size, slot);
             context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, true);
         }
+        
+        // 在MVCC模式下，删除操作只创建撤销日志，不进行物理删除
+        // 记录的可见性由版本链控制
+        return;
     }
 
+    // 非MVCC模式下才进行物理删除
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     bool should_release = page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page;
 

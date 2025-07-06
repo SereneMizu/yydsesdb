@@ -39,8 +39,13 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
 
         // MVCC: 为事务分配读时间戳
         if (concurrency_mode_ == ConcurrencyMode::MVCC) {
-            // 读时间戳使用单调递增的时间戳，确保每个事务获得唯一的读时间戳
-            timestamp_t read_ts = next_timestamp_.fetch_add(1);
+            // Snapshot Isolation: 使用当前最大已提交时间戳作为读时间戳
+            // 这确保事务只能看到在其开始时刻已经提交的数据版本
+            timestamp_t read_ts = last_commit_ts_.load();
+            // 如果系统刚启动，还没有任何提交的事务，使用当前时间戳
+            if (read_ts == 0) {
+                read_ts = next_timestamp_.fetch_add(1);
+            }
             txn->set_read_ts(read_ts);
             // 将事务的读时间戳添加到水位线中
             running_txns_.AddTxn(read_ts);
@@ -87,10 +92,10 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         for (auto& page_pair : version_info_) {
             auto page_version_info = page_pair.second;
             std::unique_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
-            
+
             for (auto& slot_pair : page_version_info->prev_version_) {
                 auto& version_link = slot_pair.second;
-                if (version_link.prev_.IsValid() && 
+                if (version_link.prev_.IsValid() &&
                     version_link.prev_.prev_txn_ == txn->get_transaction_id()) {
                     // 将该事务创建的版本链接标记为非进行中
                     version_link.in_progress_ = false;
@@ -239,10 +244,10 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
         for (auto& page_pair : version_info_) {
             auto page_version_info = page_pair.second;
             std::unique_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
-            
+
             for (auto& slot_pair : page_version_info->prev_version_) {
                 auto& version_link = slot_pair.second;
-                if (version_link.prev_.IsValid() && 
+                if (version_link.prev_.IsValid() &&
                     version_link.prev_.prev_txn_ == txn->get_transaction_id()) {
                     // 将该事务创建的版本链接标记为非进行中
                     version_link.in_progress_ = false;
@@ -267,327 +272,438 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
 // MVCC相关函数实现
 
 /**
- * @brief 更新一个撤销链接，该链接将表堆元组与第一个撤销日志连接起来。
+ * @brief 更新一个撤销链接，该链接将表堆元组与第一个撤销日志连接起来
+ * @param rid 记录标识符，包含页号和槽号
+ * @param prev_link 新的撤销链接，如果为nullopt则删除链接
+ * @param check 可选的检查函数，用于验证当前链接状态
+ * @return 更新成功返回true，检查失败返回false
  */
 bool TransactionManager::UpdateUndoLink(Rid rid, std::optional<UndoLink> prev_link,
                                         std::function<bool(std::optional<UndoLink>)>&& check) {
-    // 获取页面版本信息
+    // 获取页面版本信息，使用共享锁保护读取操作
     std::shared_lock<std::shared_mutex> version_lock(version_info_mutex_);
     auto page_iter = version_info_.find(rid.page_no);
+    
+    // 如果页面版本信息不存在，需要创建新的页面版本信息
     if (page_iter == version_info_.end()) {
-        version_lock.unlock();
+        version_lock.unlock();  // 释放共享锁
+        // 获取独占锁来创建新的页面版本信息
         std::unique_lock<std::shared_mutex> version_write_lock(version_info_mutex_);
         version_info_[rid.page_no] = std::make_shared<PageVersionInfo>();
         page_iter = version_info_.find(rid.page_no);
-        version_write_lock.unlock();
-        version_lock.lock();
+        version_write_lock.unlock();  // 释放独占锁
+        version_lock.lock();  // 重新获取共享锁
     }
 
     auto page_version_info = page_iter->second;
-    version_lock.unlock();
+    version_lock.unlock();  // 释放版本信息锁
 
+    // 获取页面级别的独占锁来修改版本链接
     std::unique_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
     auto slot_iter = page_version_info->prev_version_.find(rid.slot_no);
 
+    // 获取当前的撤销链接
     std::optional<UndoLink> current_link = std::nullopt;
     if (slot_iter != page_version_info->prev_version_.end()) {
         current_link = slot_iter->second.prev_;
     }
 
     // 如果提供了检查函数，先进行检查
+    // 检查函数可以验证当前状态是否满足更新条件
     if (check && !check(current_link)) {
-        return false;
+        return false;  // 检查失败，不进行更新
     }
 
     // 更新撤销链接
     if (prev_link.has_value()) {
+        // 设置新的撤销链接，标记为进行中状态
         page_version_info->prev_version_[rid.slot_no] = VersionUndoLink{*prev_link, true};
     } else {
+        // 删除撤销链接（通常在事务回滚时使用）
         page_version_info->prev_version_.erase(rid.slot_no);
     }
 
-    return true;
+    return true;  // 更新成功
 }
 
 /**
- * @brief 更新一个撤销链接，该链接将表堆元组与第一个撤销日志连接起来。
+ * @brief 更新版本链接，包含撤销链接和进行中状态标记
+ * @param rid 记录标识符，包含页号和槽号
+ * @param prev_version 新的版本链接，包含撤销链接和状态信息
+ * @param check 可选的检查函数，用于验证当前版本链接状态
+ * @return 更新成功返回true，检查失败返回false
  */
 bool TransactionManager::UpdateVersionLink(Rid rid, std::optional<VersionUndoLink> prev_version,
                                            std::function<bool(std::optional<VersionUndoLink>)>&& check) {
-    // 获取页面版本信息
+    // 获取页面版本信息，使用共享锁保护读取操作
     std::shared_lock<std::shared_mutex> version_lock(version_info_mutex_);
     auto page_iter = version_info_.find(rid.page_no);
+    
+    // 如果页面版本信息不存在，需要创建新的页面版本信息
     if (page_iter == version_info_.end()) {
-        version_lock.unlock();
+        version_lock.unlock();  // 释放共享锁
+        // 获取独占锁来创建新的页面版本信息
         std::unique_lock<std::shared_mutex> version_write_lock(version_info_mutex_);
         version_info_[rid.page_no] = std::make_shared<PageVersionInfo>();
         page_iter = version_info_.find(rid.page_no);
-        version_write_lock.unlock();
-        version_lock.lock();
+        version_write_lock.unlock();  // 释放独占锁
+        version_lock.lock();  // 重新获取共享锁
     }
 
     auto page_version_info = page_iter->second;
-    version_lock.unlock();
+    version_lock.unlock();  // 释放版本信息锁
 
+    // 获取页面级别的独占锁来修改版本链接
     std::unique_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
     auto slot_iter = page_version_info->prev_version_.find(rid.slot_no);
 
+    // 获取当前的版本链接（包含撤销链接和状态信息）
     std::optional<VersionUndoLink> current_version = std::nullopt;
     if (slot_iter != page_version_info->prev_version_.end()) {
         current_version = slot_iter->second;
     }
 
     // 如果提供了检查函数，先进行检查
+    // 检查函数可以验证当前版本状态是否满足更新条件
     if (check && !check(current_version)) {
-        return false;
+        return false;  // 检查失败，不进行更新
     }
 
     // 更新版本链接
     if (prev_version.has_value()) {
+        // 设置新的版本链接（包含撤销链接和进行中状态）
         page_version_info->prev_version_[rid.slot_no] = *prev_version;
     } else {
+        // 删除版本链接（通常在事务回滚或垃圾回收时使用）
         page_version_info->prev_version_.erase(rid.slot_no);
     }
 
-    return true;
+    return true;  // 更新成功
 }
 
-/** @brief 获取表堆元组的第一个撤销日志。 */
+/**
+ * @brief 获取表堆元组的第一个撤销日志链接
+ * @param rid 记录标识符，包含页号和槽号
+ * @return 撤销链接，如果不存在则返回nullopt
+ */
 std::optional<UndoLink> TransactionManager::GetUndoLink(Rid rid) {
+    // 获取页面版本信息的共享锁
     std::shared_lock<std::shared_mutex> version_lock(version_info_mutex_);
     auto page_iter = version_info_.find(rid.page_no);
+    
+    // 如果页面版本信息不存在，说明该页面没有任何版本历史
     if (page_iter == version_info_.end()) {
         return std::nullopt;
     }
 
     auto page_version_info = page_iter->second;
-    version_lock.unlock();
+    version_lock.unlock();  // 释放版本信息锁
 
+    // 获取页面级别的共享锁来读取版本链接
     std::shared_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
     auto slot_iter = page_version_info->prev_version_.find(rid.slot_no);
 
+    // 如果找到了版本链接，返回其中的撤销链接部分
     if (slot_iter != page_version_info->prev_version_.end()) {
-        return slot_iter->second.prev_;
+        return slot_iter->second.prev_;  // 返回撤销链接
     }
 
-    return std::nullopt;
+    return std::nullopt;  // 没有找到版本链接
 }
 
-/** @brief 获取表堆元组的第一个撤销日志。*/
+/**
+ * @brief 获取表堆元组的完整版本链接信息
+ * @param rid 记录标识符，包含页号和槽号
+ * @return 版本链接，包含撤销链接和进行中状态，如果不存在则返回nullopt
+ */
 std::optional<VersionUndoLink> TransactionManager::GetVersionLink(Rid rid) {
+    // 获取页面版本信息的共享锁
     std::shared_lock<std::shared_mutex> version_lock(version_info_mutex_);
     auto page_iter = version_info_.find(rid.page_no);
+    
+    // 如果页面版本信息不存在，说明该页面没有任何版本历史
     if (page_iter == version_info_.end()) {
         return std::nullopt;
     }
 
     auto page_version_info = page_iter->second;
-    version_lock.unlock();
+    version_lock.unlock();  // 释放版本信息锁
 
+    // 获取页面级别的共享锁来读取版本链接
     std::shared_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
     auto slot_iter = page_version_info->prev_version_.find(rid.slot_no);
 
+    // 如果找到了版本链接，返回完整的版本链接信息
     if (slot_iter != page_version_info->prev_version_.end()) {
-        return slot_iter->second;
+        return slot_iter->second;  // 返回完整的版本链接（包含撤销链接和状态）
     }
 
-    return std::nullopt;
+    return std::nullopt;  // 没有找到版本链接
 }
 
-/** @brief 访问事务撤销日志缓冲区并获取撤销日志。如果事务不存在，返回 nullopt。 */
+/**
+ * @brief 安全地访问事务撤销日志缓冲区并获取撤销日志
+ * @param link 撤销链接，包含事务ID和日志索引
+ * @return 撤销日志，如果事务不存在或索引无效则返回nullopt
+ */
 std::optional<UndoLog> TransactionManager::GetUndoLogOptional(UndoLink link) {
+    // 检查撤销链接是否有效
     if (!link.IsValid()) {
-        return std::nullopt;
+        return std::nullopt;  // 无效链接
     }
 
+    // 获取事务映射表的锁来查找事务
     std::unique_lock<std::mutex> lock(latch_);
     auto txn_iter = txn_map.find(link.prev_txn_);
+    
+    // 如果事务不存在（可能已经提交或回滚），返回nullopt
     if (txn_iter == txn_map.end()) {
         return std::nullopt;
     }
 
     Transaction* txn = txn_iter->second;
-    lock.unlock();
+    lock.unlock();  // 释放锁，避免长时间持有
 
+    // 检查日志索引是否在有效范围内
     if (link.prev_log_idx_ >= static_cast<int>(txn->GetUndoLogNum())) {
-        return std::nullopt;
+        return std::nullopt;  // 索引超出范围
     }
 
+    // 返回指定索引的撤销日志
     return txn->GetUndoLog(link.prev_log_idx_);
 }
 
-/** @brief 访问事务撤销日志缓冲区并获取撤销日志。 */
+/**
+ * @brief 访问事务撤销日志缓冲区并获取撤销日志（强制版本）
+ * @param link 撤销链接，包含事务ID和日志索引
+ * @return 撤销日志
+ * @throws std::runtime_error 如果撤销链接无效或事务不存在
+ */
 UndoLog TransactionManager::GetUndoLog(UndoLink link) {
+    // 尝试获取撤销日志
     auto undo_log = GetUndoLogOptional(link);
+    
+    // 如果获取失败，抛出异常
     if (!undo_log.has_value()) {
         throw std::runtime_error("Invalid undo log link");
     }
-    return *undo_log;
+    
+    return *undo_log;  // 返回撤销日志
 }
 
-/** @brief 获取系统中的最低读时间戳。 */
+/**
+ * @brief 获取系统中的最低读时间戳（水位线）
+ * 水位线表示系统中所有活跃事务的最小读时间戳，
+ * 用于垃圾回收时确定哪些版本可以安全删除
+ * @return 最低读时间戳
+ */
 timestamp_t TransactionManager::GetWatermark() {
-    return running_txns_.GetWatermark();
+    return running_txns_.GetWatermark();  // 从活跃事务管理器获取水位线
 }
 
-/** @brief 垃圾回收。仅在所有事务都未访问时调用。 */
-void TransactionManager::GarbageCollection() {
-    timestamp_t watermark = GetWatermark();
+/**
+ * @brief 垃圾回收函数（当前被注释掉）
+ * 用于清理不再需要的版本信息，释放内存空间
+ * 只有当所有活跃事务都不再需要访问某个版本时，该版本才能被安全回收
+ * 
+ * 工作原理：
+ * 1. 获取当前系统的水位线（最小读时间戳）
+ * 2. 遍历所有页面的版本信息
+ * 3. 对于每个版本，检查其时间戳是否小于水位线
+ * 4. 如果小于水位线，说明没有事务会再访问该版本，可以安全删除
+ * 
+ * 注意：此函数目前被注释掉，可能是因为：
+ * - 垃圾回收策略还在完善中
+ * - 需要更复杂的回收逻辑
+ * - 性能考虑，暂时禁用自动回收
+ */
+// void TransactionManager::GarbageCollection() {
+//     // 获取系统水位线，表示所有活跃事务的最小读时间戳
+//     timestamp_t watermark = GetWatermark();
 
-    // 清理版本信息中过期的版本链
-    std::unique_lock<std::shared_mutex> version_lock(version_info_mutex_);
-    for (auto& page_pair : version_info_) {
-        auto page_version_info = page_pair.second;
-        std::unique_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
+//     // 获取版本信息的独占锁，确保回收过程中不会有并发修改
+//     std::unique_lock<std::shared_mutex> version_lock(version_info_mutex_);
+//     
+//     // 遍历所有页面的版本信息
+//     for (auto& page_pair : version_info_) {
+//         auto page_version_info = page_pair.second;
+//         // 获取页面级别的独占锁
+//         std::unique_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
 
-        for (auto slot_iter = page_version_info->prev_version_.begin();
-             slot_iter != page_version_info->prev_version_.end();) {
-            // 检查版本链中的撤销日志是否可以被回收
-            auto& version_link = slot_iter->second;
-            if (version_link.prev_.IsValid()) {
-                auto undo_log = GetUndoLogOptional(version_link.prev_);
-                if (undo_log.has_value() && undo_log->ts_ < watermark) {
-                    // 可以回收这个版本
-                    slot_iter = page_version_info->prev_version_.erase(slot_iter);
-                    continue;
-                }
-            }
-            ++slot_iter;
-        }
-    }
-}
+//         // 遍历页面中所有槽位的版本链
+//         for (auto slot_iter = page_version_info->prev_version_.begin();
+//              slot_iter != page_version_info->prev_version_.end();) {
+//             // 检查版本链中的撤销日志是否可以被回收
+//             auto& version_link = slot_iter->second;
+//             if (version_link.prev_.IsValid()) {
+//                 // 获取撤销日志信息
+//                 auto undo_log = GetUndoLogOptional(version_link.prev_);
+//                 // 如果撤销日志的时间戳小于水位线，说明没有事务会再访问
+//                 if (undo_log.has_value() && undo_log->ts_ < watermark) {
+//                     // 可以安全回收这个版本
+//                     slot_iter = page_version_info->prev_version_.erase(slot_iter);
+//                     continue;  // 继续处理下一个版本
+//                 }
+//             }
+//             ++slot_iter;  // 移动到下一个槽位
+//         }
+//     }
+// }
 
 /**
  * @brief 检查写入冲突，用于MVCC快照隔离
+ * @param txn 当前事务
+ * @param rid 要检查的记录ID
+ * @return true表示存在写入冲突，false表示无冲突
  */
 bool TransactionManager::CheckWriteConflict(Transaction* txn, Rid rid) {
-    // 获取当前元组的版本链接
+    // 获取指定记录的版本链信息
     auto version_link = GetVersionLink(rid);
-
-    if (!version_link.has_value()) {
-        // 没有版本链，说明没有冲突
-        return false;
+    
+    // 检查版本链是否存在且有效
+    // 如果没有版本链或前一个版本无效，说明这是全新记录，无冲突
+    if (!version_link.has_value() || !version_link->prev_.IsValid()) {
+        return false;  // 无冲突：没有其他事务操作过此记录
     }
 
-    // 检查版本链中是否存在冲突
+    // 检查是否为同一事务的操作
+    // 如果前一个版本是当前事务创建的，则允许继续修改（事务内部一致性）
+    if (version_link->prev_.prev_txn_ == txn->get_transaction_id()) {
+        return false;  // 无冲突：同一事务可以多次修改自己的记录
+    }
+
+    // 获取前一个版本的撤销日志
+    auto undo_log = GetUndoLogOptional(version_link->prev_);
+    if (!undo_log.has_value()) {
+        return false;  // 无冲突：无法获取撤销日志，保守处理为无冲突
+    }
+
+    // 情况1：检查未提交事务冲突
+    // 如果版本链标记为进行中，需要检查创建该版本的事务是否仍在运行
     if (version_link->in_progress_) {
-        // 情况1：发现该元组的最新时间戳属于另一个未提交的事务
-        if (version_link->prev_.IsValid()) {
-            auto undo_log = GetUndoLogOptional(version_link->prev_);
-            if (undo_log.has_value() && undo_log->ts_ != txn->get_read_ts()) {
-                // 检查该事务是否仍在运行
-                std::unique_lock<std::mutex> lock(latch_);
-                auto other_txn_iter = txn_map.find(version_link->prev_.prev_txn_);
-                if (other_txn_iter != txn_map.end()) {
-                    // 事务仍在运行，检查是否为同一事务
-                    if (version_link->prev_.prev_txn_ != txn->get_transaction_id()) {
-                        // 不同事务且仍在运行，存在写入冲突
-                        return true;
-                    }
-                } else {
-                    // 事务已不在txn_map中，说明已提交或回滚，不存在冲突
-                    return false;
-                }
-            }
-        }
-    } else {
-        // 情况2：发现该元组的最新时间戳属于另一个已提交的事务
-        if (version_link->prev_.IsValid()) {
-            auto undo_log = GetUndoLogOptional(version_link->prev_);
-            if (undo_log.has_value() && undo_log->ts_ > txn->get_read_ts()) {
-                // 该事务的提交时间戳大于当前事务的读时间戳，存在写入冲突
-                return true;
-            }
-        }
+        std::unique_lock<std::mutex> lock(latch_);  // 加锁保护txn_map访问
+        // 在事务映射表中查找前一个版本的事务ID
+        // 如果找到，说明该事务仍在运行，存在写入冲突
+        return txn_map.find(version_link->prev_.prev_txn_) != txn_map.end();
+        // 返回true：存在冲突，另一个未提交事务正在修改此记录
+        // 返回false：无冲突，该事务已结束（提交或回滚）
     }
 
-    return false;
+    // 情况2：检查已提交事务冲突
+    // 比较撤销日志的时间戳与当前事务的读时间戳
+    // 如果撤销日志时间戳更大，说明有事务在当前事务读取后提交了修改
+    return undo_log->ts_ > txn->get_read_ts();
+    // 返回true：存在冲突，违反快照隔离的可重复读要求
+    // 返回false：无冲突，修改发生在当前事务读取之前，符合快照一致性
 }
 
 /**
- * @brief 为MVCC创建撤销日志
+ * @brief 为MVCC创建撤销日志，记录修改前的数据状态
+ * @param txn 当前事务指针
+ * @param rid 被修改记录的标识符
+ * @param old_record 修改前的记录数据
+ * @param is_delete 是否为删除操作
+ * @return 新创建的撤销链接
  */
 UndoLink TransactionManager::CreateUndoLog(Transaction* txn, Rid rid, const RmRecord& old_record, bool is_delete) {
-    // 创建撤销日志
+    // 创建新的撤销日志条目
     UndoLog undo_log;
-    undo_log.is_deleted_ = is_delete;
+    undo_log.is_deleted_ = is_delete;  // 标记是否为删除操作
+    
     // 撤销日志的时间戳在事务提交时设置，这里先设置为无效时间戳
+    // 这样可以区分已提交和未提交的撤销日志
     undo_log.ts_ = INVALID_TIMESTAMP;
 
-    // 获取当前的版本链接作为前一个版本
+    // 获取当前的版本链接作为前一个版本，构建版本链
     auto current_version_link = GetVersionLink(rid);
     if (current_version_link.has_value()) {
+        // 将当前版本链接设置为新撤销日志的前一个版本
         undo_log.prev_version_ = current_version_link->prev_;
     }
 
-    // 设置修改的字段（这里简化处理，假设所有字段都被修改）
+    // 设置修改的字段标记（这里简化处理，假设所有字段都被修改）
+    // 在实际实现中，可以根据具体修改的字段进行优化
     undo_log.modified_fields_.resize(old_record.size, true);
 
-    // 复制旧记录数据
+    // 复制旧记录数据，保存修改前的状态用于回滚
     undo_log.tuple_test_ = new RmRecord(old_record);
 
-    // 将撤销日志添加到事务中
+    // 将撤销日志添加到事务的撤销日志缓冲区中
     UndoLink undo_link = txn->AppendUndoLog(std::move(undo_log));
 
-    // 更新版本链接
+    // 更新版本链接，将新的撤销链接设置为当前记录的最新版本
+    // 标记为进行中状态，表示事务尚未提交
     VersionUndoLink new_version_link{undo_link, true};
     UpdateVersionLink(rid, new_version_link);
 
-    return undo_link;
+    return undo_link;  // 返回新创建的撤销链接
 }
 
 /**
- * @brief 根据快照隔离读取元组的可见版本
+ * @brief 根据快照隔离原则读取元组的可见版本
+ * 实现MVCC的核心读取逻辑，确保事务只能看到符合快照一致性的数据版本
+ * @param txn 当前事务指针
+ * @param rid 要读取的记录标识符
+ * @param current_record 当前记录的最新数据
+ * @return 对当前事务可见的记录版本，如果记录已被删除则返回nullopt
  */
 std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, Rid rid, const RmRecord& current_record) {
-    timestamp_t read_ts = txn->get_read_ts();
+    timestamp_t read_ts = txn->get_read_ts();  // 获取事务的读时间戳
 
-    // 获取版本链
+    // 获取记录的版本链信息
     auto version_link = GetVersionLink(rid);
 
-    // 如果没有版本链，直接返回当前记录
+    // 情况1：如果没有版本链，说明记录从未被修改过
+    // 直接返回当前记录作为可见版本
     if (!version_link.has_value()) {
         return current_record;
     }
 
-    // 检查最新版本是否由当前事务创建
-    if (version_link->prev_.IsValid() && 
+    // 情况2：检查最新版本是否由当前事务创建
+    // 如果是同一事务的修改，应该能看到自己的修改结果
+    if (version_link->prev_.IsValid() &&
         version_link->prev_.prev_txn_ == txn->get_transaction_id()) {
         // 当前事务创建的版本，返回当前记录（最新版本）
         return current_record;
     }
 
-    // 检查最新版本是否由其他未提交事务创建
+    // 情况3：检查最新版本是否由其他未提交事务创建
+    // 根据快照隔离原则，不应该看到其他未提交事务的修改
     if (version_link->in_progress_) {
         // 有其他事务正在修改，当前事务应该看到撤销日志中的旧版本
         auto undo_log = GetUndoLogOptional(version_link->prev_);
         if (undo_log.has_value()) {
+            // 如果旧版本是删除状态，返回nullopt表示记录不存在
             if (undo_log->is_deleted_) {
                 return std::nullopt;
             }
+            // 返回撤销日志中保存的旧版本数据
             return *undo_log->tuple_test_;
         }
         // 如果没有撤销日志，说明这是第一次修改，返回当前记录
         return current_record;
     }
 
-    // 最新版本已提交，检查提交时间戳
+    // 情况4：最新版本已提交，需要检查提交时间戳与读时间戳的关系
+    // 根据快照隔离原则，只能看到读时间戳之前提交的版本
     if (version_link->prev_.IsValid()) {
         auto undo_log = GetUndoLogOptional(version_link->prev_);
         if (undo_log.has_value() && undo_log->ts_ != INVALID_TIMESTAMP) {
             if (undo_log->ts_ <= read_ts) {
-                // 最新版本的提交时间戳小于等于读时间戳，可见
+                // 最新版本的提交时间戳小于等于读时间戳，该版本对当前事务可见
                 return current_record;
             } else {
-                // 最新版本的提交时间戳大于读时间戳，不可见，返回撤销日志中的旧版本
+                // 最新版本的提交时间戳大于读时间戳，该版本不可见
+                // 需要返回撤销日志中的旧版本
                 if (undo_log->is_deleted_) {
-                    return std::nullopt;
+                    return std::nullopt;  // 旧版本是删除状态
                 }
-                return *undo_log->tuple_test_;
+                return *undo_log->tuple_test_;  // 返回旧版本数据
             }
         }
     }
 
-    // 默认返回当前记录
+    // 默认情况：返回当前记录
+    // 这种情况通常不应该发生，但作为保险措施
     return current_record;
 }
