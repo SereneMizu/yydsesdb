@@ -204,26 +204,26 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             }
             case WType::UPDATE_TUPLE: {
                 // 回滚更新
-                // char* current_record_data = fh->get_record(write_record->GetRid(), context).get()->data;
+                char* current_record_data = fh->get_record(write_record->GetRid(), context).get()->data;
                 fh->update_record(write_record->GetRid(), write_record_data, context);
 
                 // // 下面是索引
-                // TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
-                // for (auto index_it : tab.indexes) {
-                //     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
-                //     std::vector<char> new_key;
+                TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
+                for (auto index_it : tab.indexes) {
+                    IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                    std::vector<char> new_key;
 
-                //     for (auto col_it : index_it.cols) {
-                //         new_key.insert(new_key.end(), current_record_data + col_it.offset, current_record_data + col_it.offset + col_it.len);
-                //     }
+                    for (auto col_it : index_it.cols) {
+                        new_key.insert(new_key.end(), current_record_data + col_it.offset, current_record_data + col_it.offset + col_it.len);
+                    }
 
-                //     std::vector<char> old_key;
-                //     for (auto col_it : index_it.cols) {
-                //         old_key.insert(old_key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
-                //     }
-                //     ih->delete_entry(new_key.data(), txn);
-                //     ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
-                // }
+                    std::vector<char> old_key;
+                    for (auto col_it : index_it.cols) {
+                        old_key.insert(old_key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                    }
+                    ih->delete_entry(new_key.data(), txn);
+                    ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
+                }
                 break;
             }
         }
@@ -283,7 +283,7 @@ bool TransactionManager::UpdateUndoLink(Rid rid, std::optional<UndoLink> prev_li
     // 获取页面版本信息，使用共享锁保护读取操作
     std::shared_lock<std::shared_mutex> version_lock(version_info_mutex_);
     auto page_iter = version_info_.find(rid.page_no);
-    
+
     // 如果页面版本信息不存在，需要创建新的页面版本信息
     if (page_iter == version_info_.end()) {
         version_lock.unlock();  // 释放共享锁
@@ -292,7 +292,7 @@ bool TransactionManager::UpdateUndoLink(Rid rid, std::optional<UndoLink> prev_li
         version_info_[rid.page_no] = std::make_shared<PageVersionInfo>();
         page_iter = version_info_.find(rid.page_no);
         version_write_lock.unlock();  // 释放独占锁
-        version_lock.lock();  // 重新获取共享锁
+        version_lock.lock();          // 重新获取共享锁
     }
 
     auto page_version_info = page_iter->second;
@@ -338,7 +338,7 @@ bool TransactionManager::UpdateVersionLink(Rid rid, std::optional<VersionUndoLin
     // 获取页面版本信息，使用共享锁保护读取操作
     std::shared_lock<std::shared_mutex> version_lock(version_info_mutex_);
     auto page_iter = version_info_.find(rid.page_no);
-    
+
     // 如果页面版本信息不存在，需要创建新的页面版本信息
     if (page_iter == version_info_.end()) {
         version_lock.unlock();  // 释放共享锁
@@ -347,7 +347,7 @@ bool TransactionManager::UpdateVersionLink(Rid rid, std::optional<VersionUndoLin
         version_info_[rid.page_no] = std::make_shared<PageVersionInfo>();
         page_iter = version_info_.find(rid.page_no);
         version_write_lock.unlock();  // 释放独占锁
-        version_lock.lock();  // 重新获取共享锁
+        version_lock.lock();          // 重新获取共享锁
     }
 
     auto page_version_info = page_iter->second;
@@ -390,7 +390,7 @@ std::optional<UndoLink> TransactionManager::GetUndoLink(Rid rid) {
     // 获取页面版本信息的共享锁
     std::shared_lock<std::shared_mutex> version_lock(version_info_mutex_);
     auto page_iter = version_info_.find(rid.page_no);
-    
+
     // 如果页面版本信息不存在，说明该页面没有任何版本历史
     if (page_iter == version_info_.end()) {
         return std::nullopt;
@@ -420,7 +420,7 @@ std::optional<VersionUndoLink> TransactionManager::GetVersionLink(Rid rid) {
     // 获取页面版本信息的共享锁
     std::shared_lock<std::shared_mutex> version_lock(version_info_mutex_);
     auto page_iter = version_info_.find(rid.page_no);
-    
+
     // 如果页面版本信息不存在，说明该页面没有任何版本历史
     if (page_iter == version_info_.end()) {
         return std::nullopt;
@@ -455,7 +455,7 @@ std::optional<UndoLog> TransactionManager::GetUndoLogOptional(UndoLink link) {
     // 获取事务映射表的锁来查找事务
     std::unique_lock<std::mutex> lock(latch_);
     auto txn_iter = txn_map.find(link.prev_txn_);
-    
+
     // 如果事务不存在（可能已经提交或回滚），返回nullopt
     if (txn_iter == txn_map.end()) {
         return std::nullopt;
@@ -482,12 +482,12 @@ std::optional<UndoLog> TransactionManager::GetUndoLogOptional(UndoLink link) {
 UndoLog TransactionManager::GetUndoLog(UndoLink link) {
     // 尝试获取撤销日志
     auto undo_log = GetUndoLogOptional(link);
-    
+
     // 如果获取失败，抛出异常
     if (!undo_log.has_value()) {
         throw std::runtime_error("Invalid undo log link");
     }
-    
+
     return *undo_log;  // 返回撤销日志
 }
 
@@ -505,13 +505,13 @@ timestamp_t TransactionManager::GetWatermark() {
  * @brief 垃圾回收函数（当前被注释掉）
  * 用于清理不再需要的版本信息，释放内存空间
  * 只有当所有活跃事务都不再需要访问某个版本时，该版本才能被安全回收
- * 
+ *
  * 工作原理：
  * 1. 获取当前系统的水位线（最小读时间戳）
  * 2. 遍历所有页面的版本信息
  * 3. 对于每个版本，检查其时间戳是否小于水位线
  * 4. 如果小于水位线，说明没有事务会再访问该版本，可以安全删除
- * 
+ *
  * 注意：此函数目前被注释掉，可能是因为：
  * - 垃圾回收策略还在完善中
  * - 需要更复杂的回收逻辑
@@ -523,7 +523,7 @@ timestamp_t TransactionManager::GetWatermark() {
 
 //     // 获取版本信息的独占锁，确保回收过程中不会有并发修改
 //     std::unique_lock<std::shared_mutex> version_lock(version_info_mutex_);
-//     
+//
 //     // 遍历所有页面的版本信息
 //     for (auto& page_pair : version_info_) {
 //         auto page_version_info = page_pair.second;
@@ -552,49 +552,61 @@ timestamp_t TransactionManager::GetWatermark() {
 
 /**
  * @brief 检查写入冲突，用于MVCC快照隔离
+ * 支持递归检查版本链，确保在多层版本链中正确检测冲突
  * @param txn 当前事务
  * @param rid 要检查的记录ID
  * @return true表示存在写入冲突，false表示无冲突
  */
 bool TransactionManager::CheckWriteConflict(Transaction* txn, Rid rid) {
-    // 获取指定记录的版本链信息
-    auto version_link = GetVersionLink(rid);
+    timestamp_t read_ts = txn->get_read_ts();
     
-    // 检查版本链是否存在且有效
-    // 如果没有版本链或前一个版本无效，说明这是全新记录，无冲突
-    if (!version_link.has_value() || !version_link->prev_.IsValid()) {
-        return false;  // 无冲突：没有其他事务操作过此记录
-    }
-
-    // 检查是否为同一事务的操作
-    // 如果前一个版本是当前事务创建的，则允许继续修改（事务内部一致性）
-    if (version_link->prev_.prev_txn_ == txn->get_transaction_id()) {
-        return false;  // 无冲突：同一事务可以多次修改自己的记录
-    }
-
-    // 获取前一个版本的撤销日志
-    auto undo_log = GetUndoLogOptional(version_link->prev_);
-    if (!undo_log.has_value()) {
-        return false;  // 无冲突：无法获取撤销日志，保守处理为无冲突
-    }
-
-    // 情况1：检查未提交事务冲突
-    // 如果版本链标记为进行中，需要检查创建该版本的事务是否仍在运行
-    if (version_link->in_progress_) {
-        std::unique_lock<std::mutex> lock(latch_);  // 加锁保护txn_map访问
-        // 在事务映射表中查找前一个版本的事务ID
-        // 如果找到，说明该事务仍在运行，存在写入冲突
-        return txn_map.find(version_link->prev_.prev_txn_) != txn_map.end();
-        // 返回true：存在冲突，另一个未提交事务正在修改此记录
-        // 返回false：无冲突，该事务已结束（提交或回滚）
-    }
-
-    // 情况2：检查已提交事务冲突
-    // 比较撤销日志的时间戳与当前事务的读时间戳
-    // 如果撤销日志时间戳更大，说明有事务在当前事务读取后提交了修改
-    return undo_log->ts_ > txn->get_read_ts();
-    // 返回true：存在冲突，违反快照隔离的可重复读要求
-    // 返回false：无冲突，修改发生在当前事务读取之前，符合快照一致性
+    // 递归检查版本链冲突的辅助函数
+    std::function<bool(std::optional<VersionUndoLink>)> 
+        checkConflictRecursive = [&](std::optional<VersionUndoLink> version_link) -> bool {
+        
+        // 检查版本链是否存在且有效
+        if (!version_link.has_value() || !version_link->prev_.IsValid()) {
+            return false;  // 无冲突：没有更多版本需要检查
+        }
+        
+        // 检查是否为同一事务的操作
+        if (version_link->prev_.prev_txn_ == txn->get_transaction_id()) {
+            return false;  // 无冲突：同一事务可以多次修改自己的记录
+        }
+        
+        // 获取撤销日志
+        auto undo_log = GetUndoLogOptional(version_link->prev_);
+        if (!undo_log.has_value()) {
+            return false;  // 无冲突：无法获取撤销日志，保守处理为无冲突
+        }
+        
+        // 情况1：检查未提交事务冲突
+        if (version_link->in_progress_) {
+            std::unique_lock<std::mutex> lock(latch_);  // 加锁保护txn_map访问
+            // 检查创建该版本的事务是否仍在运行
+            if (txn_map.find(version_link->prev_.prev_txn_) != txn_map.end()) {
+                return true;  // 存在冲突：另一个未提交事务正在修改此记录
+            }
+            // 该事务已结束，继续检查更旧的版本
+        } else {
+            // 情况2：检查已提交事务冲突
+            if (undo_log->ts_ != INVALID_TIMESTAMP && undo_log->ts_ > read_ts) {
+                return true;  // 存在冲突：违反快照隔离的可重复读要求
+            }
+        }
+        
+        // 递归检查前一个版本
+        if (undo_log->prev_version_.IsValid()) {
+            VersionUndoLink prev_version_link{undo_log->prev_version_, false};
+            return checkConflictRecursive(prev_version_link);
+        }
+        
+        return false;  // 无冲突：已检查完整个版本链
+    };
+    
+    // 获取记录的版本链信息，开始递归检查
+    auto version_link = GetVersionLink(rid);
+    return checkConflictRecursive(version_link);
 }
 
 /**
@@ -609,7 +621,7 @@ UndoLink TransactionManager::CreateUndoLog(Transaction* txn, Rid rid, const RmRe
     // 创建新的撤销日志条目
     UndoLog undo_log;
     undo_log.operation_type_ = operation_type;  // 设置操作类型
-    
+
     // 撤销日志的时间戳在事务提交时设置，这里先设置为无效时间戳
     // 这样可以区分已提交和未提交的撤销日志
     undo_log.ts_ = INVALID_TIMESTAMP;
@@ -642,6 +654,7 @@ UndoLink TransactionManager::CreateUndoLog(Transaction* txn, Rid rid, const RmRe
 /**
  * @brief 根据快照隔离原则读取元组的可见版本
  * 实现MVCC的核心读取逻辑，确保事务只能看到符合快照一致性的数据版本
+ * 支持递归查找版本链，直到找到对当前事务可见的版本
  * @param txn 当前事务指针
  * @param rid 要读取的记录标识符
  * @param current_record 当前记录的最新数据
@@ -649,78 +662,87 @@ UndoLink TransactionManager::CreateUndoLog(Transaction* txn, Rid rid, const RmRe
  */
 std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, Rid rid, const RmRecord& current_record) {
     timestamp_t read_ts = txn->get_read_ts();  // 获取事务的读时间戳
-
-    // 获取记录的版本链信息
-    auto version_link = GetVersionLink(rid);
-
-    // 情况1：如果没有版本链，说明记录从未被修改过
-    // 直接返回当前记录作为可见版本
-    if (!version_link.has_value()) {
-        return current_record;
-    }
-
-    // 情况2：检查最新版本是否由当前事务创建
-    // 如果是同一事务的修改，应该能看到自己的修改结果
-    if (version_link->prev_.IsValid() &&
-        version_link->prev_.prev_txn_ == txn->get_transaction_id()) {
-        // 获取当前事务创建的撤销日志
+    
+    // 递归查找可见版本的辅助函数
+    std::function<std::optional<RmRecord>(const RmRecord&, std::optional<VersionUndoLink>)> 
+        findVisibleVersion = [&](const RmRecord& record, std::optional<VersionUndoLink> version_link) -> std::optional<RmRecord> {
+        
+        // 情况1：如果没有版本链，说明记录从未被修改过
+        // 直接返回当前记录作为可见版本
+        if (!version_link.has_value() || !version_link->prev_.IsValid()) {
+            return record;
+        }
+        
+        // 获取撤销日志
         auto undo_log = GetUndoLogOptional(version_link->prev_);
-        if (undo_log.has_value()) {
+        if (!undo_log.has_value()) {
+            return record;  // 无法获取撤销日志，返回当前记录
+        }
+        
+        // 情况2：检查是否由当前事务创建
+        if (version_link->prev_.prev_txn_ == txn->get_transaction_id()) {
             // 根据操作类型判断当前事务执行的操作
             if (undo_log->operation_type_ == WType::INSERT_TUPLE) {
                 // 插入操作：当前事务插入的记录，对自己可见
-                return current_record;
+                return record;
             } else if (undo_log->operation_type_ == WType::DELETE_TUPLE) {
                 // 删除操作：当前事务删除的记录，对自己不可见
                 return std::nullopt;
             } else if (undo_log->operation_type_ == WType::UPDATE_TUPLE) {
                 // 更新操作：当前事务更新的记录，对自己可见（看到最新版本）
-                return current_record;
+                return record;
             }
+            return record;
         }
-        // 当前事务创建的版本，返回当前记录（最新版本）
-        return current_record;
-    }
-
-    // 情况3：检查最新版本是否由其他未提交事务创建
-    // 根据快照隔离原则，不应该看到其他未提交事务的修改
-    if (version_link->in_progress_) {
-        // 有其他事务正在修改，当前事务应该看到撤销日志中的旧版本
-        auto undo_log = GetUndoLogOptional(version_link->prev_);
-        if (undo_log.has_value()) {
-            // 根据操作类型判断如何处理旧版本
+        
+        // 情况3：检查是否由其他未提交事务创建
+        if (version_link->in_progress_) {
+            // 有其他事务正在修改，当前事务应该看到撤销日志中的旧版本
             if (undo_log->operation_type_ == WType::INSERT_TUPLE) {
                 // 其他事务正在插入，当前事务看不到未提交的插入
                 return std::nullopt;
             } else {
-                // 其他事务正在删除或更新，当前事务应该看到修改前的版本
-                return *undo_log->tuple_test_;
+                // 其他事务正在删除或更新，递归查找更旧的版本
+                if (undo_log->prev_version_.IsValid()) {
+                    // 构造前一个版本的链接信息，继续递归查找
+                    VersionUndoLink prev_version_link{undo_log->prev_version_, false};
+                    return findVisibleVersion(*undo_log->tuple_test_, prev_version_link);
+                } else {
+                    // 没有更旧的版本，返回撤销日志中的数据
+                    return *undo_log->tuple_test_;
+                }
             }
         }
-        // 如果没有撤销日志，说明这是第一次修改，返回当前记录
-        return current_record;
-    }
-
-    // 情况4：最新版本已提交，需要检查提交时间戳与读时间戳的关系
-    // 根据快照隔离原则，只能看到读时间戳之前提交的版本
-    if (version_link->prev_.IsValid()) {
-        auto undo_log = GetUndoLogOptional(version_link->prev_);
-        if (undo_log.has_value() && undo_log->ts_ != INVALID_TIMESTAMP) {
+        
+        // 情况4：最新版本已提交，需要检查提交时间戳与读时间戳的关系
+        if (undo_log->ts_ != INVALID_TIMESTAMP) {
             if (undo_log->ts_ <= read_ts) {
                 // 最新版本的提交时间戳小于等于读时间戳，该版本对当前事务可见
-                return current_record;
+                return record;
             } else {
                 // 最新版本的提交时间戳大于读时间戳，该版本不可见
-                // 需要返回撤销日志中的旧版本
+                // 需要递归查找更旧的版本
                 if (undo_log->operation_type_ == WType::INSERT_TUPLE) {
                     return std::nullopt;  // 插入操作的旧版本表示记录不存在
                 }
-                return *undo_log->tuple_test_;  // 返回旧版本数据
+                
+                // 递归查找前一个版本
+                if (undo_log->prev_version_.IsValid()) {
+                    // 构造前一个版本的链接信息，继续递归查找
+                    VersionUndoLink prev_version_link{undo_log->prev_version_, false};
+                    return findVisibleVersion(*undo_log->tuple_test_, prev_version_link);
+                } else {
+                    // 没有更旧的版本，返回撤销日志中的数据
+                    return *undo_log->tuple_test_;
+                }
             }
         }
-    }
-
-    // 默认情况：返回当前记录
-    // 这种情况通常不应该发生，但作为保险措施
-    return current_record;
+        
+        // 默认情况：返回当前记录
+        return record;
+    };
+    
+    // 获取记录的版本链信息，开始递归查找
+    auto version_link = GetVersionLink(rid);
+    return findVisibleVersion(current_record, version_link);
 }

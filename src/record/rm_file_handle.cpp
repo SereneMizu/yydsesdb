@@ -156,12 +156,25 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
             throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
         }
 
-        // 创建撤销日志 - 直接读取当前记录，不通过MVCC可见性检查（回滚过程中不创建）
+        // 创建撤销日志 - 只有当前事务第一次修改该记录时才创建（回滚过程中不创建）
         if (!context->is_rollback_) {
-            RmPageHandle page_handle = fetch_page_handle(rid.page_no);
-            char* slot = page_handle.get_slot(rid.slot_no);
-            RmRecord current_record(file_hdr_.record_size, slot);
-            context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::UPDATE_TUPLE);
+            // 检查当前记录的版本链，判断是否已经被当前事务修改过
+            auto version_link = context->txn_mgr_->GetVersionLink(rid);
+            bool need_create_undo = true;
+            
+            // 如果版本链存在且最新版本是由当前事务创建的，则不需要创建新的undo log
+            if (version_link.has_value() && version_link->prev_.IsValid() &&
+                version_link->prev_.prev_txn_ == context->txn_->get_transaction_id()) {
+                need_create_undo = false;
+            }
+            
+            // 只有当前事务第一次修改该记录时才创建undo log，保存最初的旧值
+            if (need_create_undo) {
+                RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+                char* slot = page_handle.get_slot(rid.slot_no);
+                RmRecord current_record(file_hdr_.record_size, slot);
+                context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::UPDATE_TUPLE);
+            }
         }
     }
 

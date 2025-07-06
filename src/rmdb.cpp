@@ -16,9 +16,11 @@ See the Mulan PSL v2 for more details. */
 #include <unistd.h>
 
 #include <atomic>
+#include <sstream>
 
 #include "analyze/analyze.h"
 #include "errors.h"
+#include "optimizer/explain_plan.h"
 #include "optimizer/optimizer.h"
 #include "optimizer/plan.h"
 #include "optimizer/planner.h"
@@ -148,11 +150,11 @@ void *client_handler(void *sock_fd) {
                     data_send[str.length()] = '\0';
                     offset = str.length();
 
-                    // 回滚事务
-                    txn_manager->abort(context->txn_, log_manager.get());
-                    txn_id = INVALID_TXN_ID;
+                        // 回滚事务
+                        txn_manager->abort(context->txn_, log_manager.get());
+                        txn_id = INVALID_TXN_ID;
 
-                    std::cout << e.GetInfo() << std::endl;
+                        std::cout << e.GetInfo() << std::endl;
 
                     std::fstream outfile;
                     outfile.open("output.txt", std::ios::out | std::ios::app);
