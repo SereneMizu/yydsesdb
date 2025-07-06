@@ -136,26 +136,26 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             }
             case WType::UPDATE_TUPLE: {
                 // 回滚更新
-                // char* current_record_data = fh->get_record(write_record->GetRid(), context).get()->data;
+                char* current_record_data = fh->get_record(write_record->GetRid(), context).get()->data;
                 fh->update_record(write_record->GetRid(), write_record_data, context);
 
                 // // 下面是索引
-                // TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
-                // for (auto index_it : tab.indexes) {
-                //     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
-                //     std::vector<char> new_key;
+                TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
+                for (auto index_it : tab.indexes) {
+                    IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                    std::vector<char> new_key;
 
-                //     for (auto col_it : index_it.cols) {
-                //         new_key.insert(new_key.end(), current_record_data + col_it.offset, current_record_data + col_it.offset + col_it.len);
-                //     }
+                    for (auto col_it : index_it.cols) {
+                        new_key.insert(new_key.end(), current_record_data + col_it.offset, current_record_data + col_it.offset + col_it.len);
+                    }
 
-                //     std::vector<char> old_key;
-                //     for (auto col_it : index_it.cols) {
-                //         old_key.insert(old_key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
-                //     }
-                //     ih->delete_entry(new_key.data(), txn);
-                //     ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
-                // }
+                    std::vector<char> old_key;
+                    for (auto col_it : index_it.cols) {
+                        old_key.insert(old_key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                    }
+                    ih->delete_entry(new_key.data(), txn);
+                    ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
+                }
                 break;
             }
         }
