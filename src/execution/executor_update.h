@@ -13,6 +13,8 @@ See the Mulan PSL v2 for more details. */
 #include "execution_manager.h"
 #include "executor_abstract.h"
 #include "index/ix.h"
+#include "record/rm_defs.h"
+#include "recovery/log_manager.h"
 #include "system/sm.h"
 
 class UpdateExecutor : public AbstractExecutor {
@@ -64,23 +66,20 @@ class UpdateExecutor : public AbstractExecutor {
                         int old_value = *(int *)(record->data + col_meta->offset);
                         value.set_int(old_value + setItem.rhs.int_val);
                     }
+                } else {
+                    if (col_meta->type == TYPE_FLOAT) {
+                        value.type = TYPE_FLOAT;
+                        value.set_float(setItem.rhs.float_val);
+                    } else if (col_meta->type == TYPE_INT) {
+                        value.type = TYPE_INT;
+                        value.set_int(setItem.rhs.int_val);
+                    }
                 }
                 value.init_raw(col_meta->len);
                 memcpy(newItem.get() + col_meta->offset, value.raw->data, col_meta->len);
             }
-            // for (auto &indexItem : tab_.indexes) {
-            //     auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-            //     int length = indexItem.col_tot_len;
-            //     char key[length];
-            //     char *p = key;
-            //     for (int i = 0; i < indexItem.col_num; i++) {
-            //         const char *move = record->data + indexItem.cols[i].offset;
-            //         memcpy(p, move, indexItem.cols[i].len);
-            //         p += indexItem.cols[i].len;
-            //     }
-            //     indexHandler->delete_entry(key, context_->txn_);
-            //     indexHandler->insert_entry(key, it, context_->txn_);
-            // }
+
+            // 先检查新索引键是否冲突，避免删除旧索引后发现冲突导致数据丢失
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(
                     sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
@@ -107,9 +106,19 @@ class UpdateExecutor : public AbstractExecutor {
                     }
                 }
             }
-            fh_->update_record(it, newItem.get(), context_);
-            // 事务
-            context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
+            // 确认无冲突后，删除旧索引项
+            for (auto &indexItem : tab_.indexes) {
+                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                int length = indexItem.col_tot_len;
+                char key[length];
+                char *p = key;
+                for (int i = 0; i < indexItem.col_num; i++) {
+                    const char *move = record->data + indexItem.cols[i].offset;
+                    memcpy(p, move, indexItem.cols[i].len);
+                    p += indexItem.cols[i].len;
+                }
+                indexHandler->delete_entry(key, context_->txn_);
+            }
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
                 int length = indexItem.col_tot_len;
@@ -122,6 +131,12 @@ class UpdateExecutor : public AbstractExecutor {
                 }
                 indexHandler->insert_entry(key, it, context_->txn_);
             }
+            fh_->update_record(it, newItem.get(), context_);
+            // 事务
+            RmRecord newRecord(record->size);
+            memcpy(newRecord.data, newItem.get(), record->size);
+            context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(new UpdateLogRecord(context_->txn_->get_transaction_id(), updateRecord, newRecord, it, tab_name_)));
+            context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
         }
         return nullptr;
     }

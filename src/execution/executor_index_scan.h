@@ -8,13 +8,13 @@
 // MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 // See the Mulan PSL v2 for more details. */
 
-// #pragma once
+#pragma once
 
-// #include "execution_defs.h"
-// #include "execution_manager.h"
-// #include "executor_abstract.h"
-// #include "index/ix.h"
-// #include "system/sm.h"
+#include "execution_defs.h"
+#include "execution_manager.h"
+#include "executor_abstract.h"
+#include "index/ix.h"
+#include "system/sm.h"
 
 class IndexScanExecutor : public AbstractExecutor {
    private:
