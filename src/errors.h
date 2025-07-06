@@ -159,3 +159,13 @@ class PageNotExistError : public RMDBError {
     PageNotExistError(const std::string &table_name, int page_no)
         : RMDBError("Page " + std::to_string(page_no) + " in table " + table_name + "not exits") {}
 };
+
+class ColumnNoGroupError : public RMDBError{
+public:
+  ColumnNoGroupError(const std::string& col_name) : RMDBError("Column not in group by: " + col_name) {}
+};
+
+class WhereAggError : public  RMDBError {
+public:
+  WhereAggError(): RMDBError("Aggregate function in where clause") {}
+};

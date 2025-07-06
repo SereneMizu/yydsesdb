@@ -27,6 +27,7 @@ using namespace ast;
 WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE
 // non-keywords
 %token LEQ NEQ GEQ T_EOF
+%token AVG SUM COUNT MAX MIN AS GROUP HAVING LIMIT
 
 // type-specific tokens
 %token <sv_str> IDENTIFIER VALUE_STRING
@@ -46,14 +47,21 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGI
 %type <sv_str> tbName colName
 %type <sv_strs> tableList colNameList
 %type <sv_col> col
-%type <sv_cols> colList selector
+%type <sv_cols> colList selector group_col_list
 %type <sv_set_clause> setClause
 %type <sv_set_clauses> setClauses
 %type <sv_cond> condition
-%type <sv_conds> whereClause optWhereClause opt_on_clause
-%type <sv_orderby>  order_clause opt_order_clause
+%type <sv_conds> whereClause optWhereClause opt_on_clause having_clause
+%type <sv_orderby>  order_clause 
+/* %type <sv_orderby>  order_clause opt_order_clause */
 %type <sv_orderby_dir> opt_asc_desc
 %type <sv_setKnobType> set_knob_type
+%type <sv_aggType> agg_type
+%type <sv_groupBy> opt_group_clause
+%type <orderby_clause_ptr> opt_order_clause
+%type <orderby_item_ptr> order_single_item
+%type <orderby_item_vec_ptr> order_item_list 
+%type <sv_limit> limit_clause limit_clause_opt
 
 %%
 start:
@@ -76,6 +84,81 @@ start:
     {
         parse_tree = nullptr;
         YYACCEPT;
+    }
+    ;
+
+limit_clause_opt:
+        limit_clause
+    |   /* empty */
+    {
+        $$ = nullptr;
+    }
+    ;
+
+limit_clause:
+    LIMIT VALUE_INT
+    {
+        $$ = std::make_shared<ast::LimitClause>($2);
+    }
+    ;
+
+agg_type:
+    SUM
+    {
+        $$ = AggType::SUM;
+    }
+    | COUNT
+    {
+        $$ = AggType::COUNT;
+    }
+    | MIN
+    {
+        $$ = AggType::MIN;
+    }
+    | MAX
+    {
+        $$ = AggType::MAX;
+    }
+    | AVG
+    {
+        $$ = AggType::AVG;
+    }
+    ;
+
+opt_group_clause:
+    /* epsilon */ { /* ignore*/ }
+    |
+    GROUP BY group_col_list
+    {
+       $$ =  std::make_shared<GroupBy>($3);
+    }
+    |
+    GROUP BY group_col_list having_clause
+    {
+        $$ = std::make_shared<GroupBy>($3, $4);
+    }
+    ;
+
+group_col_list:
+    col
+    {
+        $$ = std::vector<std::shared_ptr<Col>>{$1};
+    }
+    | group_col_list ',' col
+    {
+        $$.push_back($3);
+    }
+    ;
+
+having_clause:
+    HAVING condition
+    {
+        $$ = std::vector<std::shared_ptr<BinaryExpr>>{$2};
+    }
+    |
+    having_clause AND condition
+    {
+        $$.push_back($3);
     }
     ;
 
@@ -160,9 +243,17 @@ dml:
     {
         $$ = std::make_shared<UpdateStmt>($2, $4, $5);
     }
-    |   SELECT selector FROM tableList optWhereClause opt_order_clause
+    |   SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause limit_clause_opt
     {
-        $$ = std::make_shared<SelectStmt>($2, $4, current_jointree, $5, $6);
+        $$ = std::make_shared<SelectStmt>(
+            std::move($2),
+            std::move($4),
+            current_jointree,
+            std::move($5),
+            std::move($6),
+            std::move($7),
+            std::move($8)
+        );
     }
     ;
 
@@ -275,6 +366,24 @@ col:
     {
         $$ = std::make_shared<Col>("", $1);
     }
+    |   agg_type '(' colName ')'
+    {
+        $$ = std::make_shared<Col>("", $3);
+        $$->is_agg = true;
+        $$->agg_type = $1;
+    }
+    |   agg_type '(' tbName '.' colName ')'
+    {
+        $$ = std::make_shared<Col>($3, $5);
+        $$->is_agg = true;
+        $$->agg_type = $1;
+    }
+    |   agg_type '(' '*' ')'
+    {
+        $$ = std::make_shared<Col>("", "*");
+        $$->is_agg = true;
+        $$->agg_type = ast::AggType::COUNT_ALL;
+    }
     ;
 
 colList:
@@ -284,6 +393,16 @@ colList:
     }
     |   colList ',' col
     {
+        $$.push_back($3);
+    }
+    |   col AS colName
+    {
+        $1->alias = $3;
+        $$ = std::vector<std::shared_ptr<Col>>{$1};
+    }
+    |   colList ',' col AS colName
+    {
+        $3->alias = $5;
         $$.push_back($3);
     }
     ;
@@ -323,6 +442,7 @@ expr:
     |   col
     {
         $$ = std::static_pointer_cast<Expr>($1);
+        $$->is_agg = $1->is_agg;
     }
     ;
 
@@ -347,9 +467,12 @@ setClause:
 selector:
         '*'
     {
-        $$ = {};
+        $$ = std::vector<std::shared_ptr<Col>>();
     }
     |   colList
+    {
+        $$ = $1;
+    }
     ;
 
 tableList:
@@ -391,11 +514,36 @@ opt_on_clause:
     ;
 
 opt_order_clause:
-    ORDER BY order_clause      
+    ORDER BY order_item_list      
     { 
-        $$ = $3; 
+        $$ = std::make_shared<OrderBy>(std::move(*$3)); 
     }
-    |   /* epsilon */ { /* ignore*/ }
+    |   /* epsilon */ 
+    { 
+        /* ignore*/ 
+        $$ = nullptr;
+    }
+    ;
+
+order_single_item:
+      col  opt_asc_desc 
+    { 
+        $$ = std::make_shared<OrderByItem>($1, $2);
+    }
+    ;   
+
+order_item_list:
+    order_single_item
+    {
+        $$ = std::make_shared<std::vector<std::shared_ptr<OrderByItem>>>(
+            std::vector<std::shared_ptr<OrderByItem>>{ $1 }
+        ); 
+    }
+    |   order_item_list ',' order_single_item
+    {
+        $1->push_back($3); 
+        $$ = $1;
+    }
     ;
 
 order_clause:
