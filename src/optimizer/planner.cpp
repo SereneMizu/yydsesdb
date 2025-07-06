@@ -79,8 +79,8 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
             isBetween = true;
             isNotPosition++;
         }
-        if (curPosition > max) {
-            max = curPosition;
+        if (curPosition + isNotPosition > max) {
+            max = curPosition + isNotPosition;
             index_col_names = std::move(middleColomnNames);
             left_conds.clear();
             if (isBetween) {
