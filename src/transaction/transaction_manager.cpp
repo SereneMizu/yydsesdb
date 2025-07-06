@@ -602,13 +602,13 @@ bool TransactionManager::CheckWriteConflict(Transaction* txn, Rid rid) {
  * @param txn 当前事务指针
  * @param rid 被修改记录的标识符
  * @param old_record 修改前的记录数据
- * @param is_delete 是否为删除操作
+ * @param operation_type 操作类型（INSERT_TUPLE/DELETE_TUPLE/UPDATE_TUPLE）
  * @return 新创建的撤销链接
  */
-UndoLink TransactionManager::CreateUndoLog(Transaction* txn, Rid rid, const RmRecord& old_record, bool is_delete) {
+UndoLink TransactionManager::CreateUndoLog(Transaction* txn, Rid rid, const RmRecord& old_record, WType operation_type) {
     // 创建新的撤销日志条目
     UndoLog undo_log;
-    undo_log.is_deleted_ = is_delete;  // 标记是否为删除操作
+    undo_log.operation_type_ = operation_type;  // 设置操作类型
     
     // 撤销日志的时间戳在事务提交时设置，这里先设置为无效时间戳
     // 这样可以区分已提交和未提交的撤销日志
@@ -663,6 +663,21 @@ std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, 
     // 如果是同一事务的修改，应该能看到自己的修改结果
     if (version_link->prev_.IsValid() &&
         version_link->prev_.prev_txn_ == txn->get_transaction_id()) {
+        // 获取当前事务创建的撤销日志
+        auto undo_log = GetUndoLogOptional(version_link->prev_);
+        if (undo_log.has_value()) {
+            // 根据操作类型判断当前事务执行的操作
+            if (undo_log->operation_type_ == WType::INSERT_TUPLE) {
+                // 插入操作：当前事务插入的记录，对自己可见
+                return current_record;
+            } else if (undo_log->operation_type_ == WType::DELETE_TUPLE) {
+                // 删除操作：当前事务删除的记录，对自己不可见
+                return std::nullopt;
+            } else if (undo_log->operation_type_ == WType::UPDATE_TUPLE) {
+                // 更新操作：当前事务更新的记录，对自己可见（看到最新版本）
+                return current_record;
+            }
+        }
         // 当前事务创建的版本，返回当前记录（最新版本）
         return current_record;
     }
@@ -673,12 +688,14 @@ std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, 
         // 有其他事务正在修改，当前事务应该看到撤销日志中的旧版本
         auto undo_log = GetUndoLogOptional(version_link->prev_);
         if (undo_log.has_value()) {
-            // 如果旧版本是删除状态，返回nullopt表示记录不存在
-            if (undo_log->is_deleted_) {
+            // 根据操作类型判断如何处理旧版本
+            if (undo_log->operation_type_ == WType::INSERT_TUPLE) {
+                // 其他事务正在插入，当前事务看不到未提交的插入
                 return std::nullopt;
+            } else {
+                // 其他事务正在删除或更新，当前事务应该看到修改前的版本
+                return *undo_log->tuple_test_;
             }
-            // 返回撤销日志中保存的旧版本数据
-            return *undo_log->tuple_test_;
         }
         // 如果没有撤销日志，说明这是第一次修改，返回当前记录
         return current_record;
@@ -695,8 +712,8 @@ std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, 
             } else {
                 // 最新版本的提交时间戳大于读时间戳，该版本不可见
                 // 需要返回撤销日志中的旧版本
-                if (undo_log->is_deleted_) {
-                    return std::nullopt;  // 旧版本是删除状态
+                if (undo_log->operation_type_ == WType::INSERT_TUPLE) {
+                    return std::nullopt;  // 插入操作的旧版本表示记录不存在
                 }
                 return *undo_log->tuple_test_;  // 返回旧版本数据
             }

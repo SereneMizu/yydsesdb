@@ -139,7 +139,7 @@ class TransactionManager {
     bool CheckWriteConflict(Transaction* txn, Rid rid);
 
     /** @brief 为MVCC创建撤销日志 */
-    UndoLink CreateUndoLog(Transaction* txn, Rid rid, const RmRecord& old_record, bool is_delete = false);
+    UndoLink CreateUndoLog(Transaction* txn, Rid rid, const RmRecord& old_record, WType operation_type);
 
     /** @brief 根据快照隔离读取元组的可见版本 */
     std::optional<RmRecord> GetVisibleVersion(Transaction* txn, Rid rid, const RmRecord& current_record);

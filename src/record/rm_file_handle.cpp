@@ -74,7 +74,7 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
         RmRecord empty_record;
         empty_record.size = 0;
         empty_record.data = nullptr;
-        context->txn_mgr_->CreateUndoLog(context->txn_, new_rid, empty_record, true); // 插入操作的撤销是删除
+        context->txn_mgr_->CreateUndoLog(context->txn_, new_rid, empty_record, WType::INSERT_TUPLE);
     }
 
     return new_rid;
@@ -120,7 +120,7 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
             RmPageHandle page_handle = fetch_page_handle(rid.page_no);
             char* slot = page_handle.get_slot(rid.slot_no);
             RmRecord current_record(file_hdr_.record_size, slot);
-            context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, true);
+            context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::DELETE_TUPLE);
         }
         
         // 在MVCC模式下，删除操作只创建撤销日志，不进行物理删除
@@ -161,7 +161,7 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
             RmPageHandle page_handle = fetch_page_handle(rid.page_no);
             char* slot = page_handle.get_slot(rid.slot_no);
             RmRecord current_record(file_hdr_.record_size, slot);
-            context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, false);
+            context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::UPDATE_TUPLE);
         }
     }
 
