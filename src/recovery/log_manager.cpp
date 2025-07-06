@@ -18,9 +18,7 @@ See the Mulan PSL v2 for more details. */
  * @return {lsn_t} 返回该日志的日志记录号
  */
 lsn_t LogManager::add_log_to_buffer(LogRecord* log_record) {
-    std::unique_lock<std::mutex> lock(latch_);
     if (log_record->log_tot_len_ > LOG_BUFFER_SIZE) {
-        lock.unlock();
         lsn_t lsn = global_lsn_++;
         log_record->lsn_ = lsn;
         disk_manager_->write_log(reinterpret_cast<char*>(log_record), log_record->log_tot_len_);
@@ -28,9 +26,7 @@ lsn_t LogManager::add_log_to_buffer(LogRecord* log_record) {
         return lsn;
     }
     if (log_buffer_.is_full(log_record->log_tot_len_)) {
-        lock.unlock();
         flush_log_to_disk();
-        lock.lock();
     }
 
     log_record->lsn_ = global_lsn_++;

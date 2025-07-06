@@ -304,6 +304,7 @@ class UpdateLogRecord : public LogRecord {
         : UpdateLogRecord() {
         log_tid_ = txn_id;
         old_value_ = old_value;
+        new_value_ = new_value;
         rid_ = rid;
         log_tot_len_ += sizeof(int);
         log_tot_len_ += old_value_.size;
