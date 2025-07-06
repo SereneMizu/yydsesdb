@@ -25,6 +25,7 @@ See the Mulan PSL v2 for more details. */
 #include "plan.h"
 #include "record/rm.h"
 #include "system/sm.h"
+#include "optimizer/explain_plan.h"
 
 class ExplainPlanNode;
 
@@ -44,7 +45,8 @@ class Planner {
     void get_plan_aliases(const ExplainPlanNode* plan, std::vector<std::string>& aliases);
     void get_plan_real_tables(const ExplainPlanNode* plan, std::vector<std::string>& real_names);
     void build_alias_map(const ast::SelectStmt& ast, std::map<std::string, std::string>& alias_to_table);
-
+    
+    void load_data_from_file(const std::string& file_path, const std::string& table_name, Context* context);
    public:
     Planner(SmManager *sm_manager)
         : sm_manager_(sm_manager) {
@@ -53,6 +55,7 @@ class Planner {
     std::unique_ptr<ExplainPlanNode> CreateExplainPlan(const ast::SelectStmt& ast);
 
     std::shared_ptr<Plan> do_planner(std::shared_ptr<Query> query, Context *context);
+
 
     void set_enable_nestedloop_join(bool set_val) {
         enable_nestedloop_join = set_val;

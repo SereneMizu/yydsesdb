@@ -68,6 +68,8 @@ class Portal {
             return std::make_shared<PortalStmt>(PORTAL_CMD_UTILITY, std::vector<TabCol>(), std::unique_ptr<AbstractExecutor>(), plan);
         } else if (auto x = std::dynamic_pointer_cast<DDLPlan>(plan)) {
             return std::make_shared<PortalStmt>(PORTAL_MULTI_QUERY, std::vector<TabCol>(), std::unique_ptr<AbstractExecutor>(), plan);
+        } else if (auto x = std::dynamic_pointer_cast<LoadPlan>(plan)) {
+            return std::make_shared<PortalStmt>(PORTAL_CMD_UTILITY, std::vector<TabCol>(), std::unique_ptr<AbstractExecutor>(), plan);
         } else if (auto x = std::dynamic_pointer_cast<DMLPlan>(plan)) {
             switch (x->tag) {
                 case T_select: {
@@ -107,19 +109,17 @@ class Portal {
 
                     return std::make_shared<PortalStmt>(PORTAL_DML_WITHOUT_SELECT, std::vector<TabCol>(), std::move(root), plan);
                 }
-
                 case T_Insert: {
                     std::unique_ptr<AbstractExecutor> root =
                         std::make_unique<InsertExecutor>(sm_manager_, x->tab_name_, x->values_, context);
                     return std::make_shared<PortalStmt>(PORTAL_DML_WITHOUT_SELECT, std::vector<TabCol>(), std::move(root), plan);
                 }
-
                 default:
-                    throw InternalError("Unexpected field type");
+                    throw InternalError("Unexpected DML plan tag");
                     break;
             }
         } else {
-            throw InternalError("Unexpected field type");
+            throw InternalError("Unexpected or unsupported plan type");
         }
         return nullptr;
     }
