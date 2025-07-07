@@ -41,6 +41,7 @@ class DeleteExecutor : public AbstractExecutor {
         for (auto it : rids_) {
             auto ridRecord = fh_->get_record(it, context_);
             RmRecord delete_record(ridRecord->size);
+            
             memcpy(delete_record.data, ridRecord->data, ridRecord->size);
             //留了加索引相关的位置
             for (auto &indexItem : tab_.indexes) {
