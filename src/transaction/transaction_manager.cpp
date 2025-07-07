@@ -36,9 +36,11 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
         txn->set_start_ts(next_timestamp_.fetch_add(1));
     }
     txn_map[txn->get_transaction_id()] = txn;
-    auto begin_log = new BeginLogRecord(txn->get_transaction_id());
-    begin_log->prev_lsn_ = txn->get_prev_lsn();
-    txn->set_prev_lsn(log_manager->add_log_to_buffer(begin_log));
+    auto newLog = new BeginLogRecord(txn->get_transaction_id());
+    newLog->prev_lsn_ = txn->get_prev_lsn();
+    txn->set_prev_lsn(log_manager->add_log_to_buffer(newLog));
+    log_manager->flush_log_to_disk();
+    delete newLog;
     return txn;
 }
 
