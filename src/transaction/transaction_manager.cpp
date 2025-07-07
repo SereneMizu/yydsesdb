@@ -36,6 +36,7 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
         txn->set_start_ts(next_timestamp_.fetch_add(1));
     }
     txn_map[txn->get_transaction_id()] = txn;
+    txn->set_prev_lsn(log_manager->add_log_to_buffer(new BeginLogRecord(txn->get_transaction_id())));
     return txn;
 }
 
@@ -77,7 +78,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         lock_manager_->unlock(txn, lock_set_it);
     }
     lock_set->clear();
-
+    txn->set_prev_lsn(log_manager->add_log_to_buffer(new CommitLogRecord(txn->get_transaction_id())));
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::COMMITTED);
 }
@@ -167,7 +168,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
         lock_manager_->unlock(txn, lock_set_it);
     }
     lock_set->clear();
-
+    txn->set_prev_lsn(log_manager->add_log_to_buffer(new AbortLogRecord(txn->get_transaction_id())));
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::ABORTED);
 }
