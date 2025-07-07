@@ -98,7 +98,6 @@ void SmManager::open_db(const std::string &db_name) {
         const std::string &tab_name = tableTab.first;
         fhs_.emplace(tab_name, rm_manager_->open_file(tab_name));
         for (auto &index : tableTab.second.indexes) {
-            std::cout << ix_manager_->get_index_name(index.tab_name, index.cols) << std::endl;
             ihs_.emplace(ix_manager_->get_index_name(index.tab_name, index.cols), ix_manager_->open_index(index.tab_name, index.cols));
         }
     }
@@ -269,8 +268,8 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
         }
         indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
     }
-    context->txn_->set_prev_lsn(context->log_mgr_->add_log_to_buffer(new CreateIndexLogRecord(context->txn_->get_transaction_id(),tab_name ,ix_manager_->get_index_name(tab_name, ColomnMetas),col_names)));
     ihs_.emplace(ix_manager_->get_index_name(tab_name, ColomnMetas), std::move(indexHandler));
+    flush_meta();
 }
 /**
  * @description: 删除索引
@@ -291,8 +290,8 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<std::s
     ix_manager_->destroy_index(tab_name, col_names);
 
     db_.get_table(tab_name).indexes.erase(db_.get_table(tab_name).get_index_meta(col_names));
-    context->txn_->set_prev_lsn(context->log_mgr_->add_log_to_buffer(new DropIndexLogRecord(context->txn_->get_transaction_id(),tab_name ,ix_manager_->get_index_name(tab_name, col_names),col_names)));
     ihs_.erase(ix_manager_->get_index_name(tab_name, col_names));
+    flush_meta();
 }
 
 /**
