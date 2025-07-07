@@ -44,7 +44,9 @@ typedef enum PlanTag {
     T_SortMerge,  // sort merge join
     T_SemiJoin,
     T_Sort,
-    T_Projection
+    T_Projection,
+    T_Aggregation,
+    T_Limit,
 } PlanTag;
 
 // 查询执行计划
@@ -52,6 +54,10 @@ class Plan {
    public:
     PlanTag tag;
     virtual ~Plan() = default;
+
+    virtual std::shared_ptr<Plan> get_subplan() const {
+        return nullptr; 
+    }
 };
 
 class ScanPlan : public Plan {
@@ -100,30 +106,73 @@ class JoinPlan : public Plan {
 
 class ProjectionPlan : public Plan {
    public:
-    ProjectionPlan(PlanTag tag, std::shared_ptr<Plan> subplan, std::vector<TabCol> sel_cols) {
+    ProjectionPlan(PlanTag tag, std::shared_ptr<Plan> subplan, std::vector<TabCol> sel_cols, bool is_agg) {
         Plan::tag = tag;
         subplan_ = std::move(subplan);
         sel_cols_ = std::move(sel_cols);
+        is_agg_ = is_agg;
     }
     ~ProjectionPlan() {
     }
     std::shared_ptr<Plan> subplan_;
     std::vector<TabCol> sel_cols_;
+    bool is_agg_;
+    
+    std::shared_ptr<Plan> get_subplan() const override {
+        return subplan_;
+    }
+};
+
+class AggPlan : public Plan{
+ public:
+  AggPlan(PlanTag tag, std::shared_ptr<Plan> subplan, std::vector<TabCol> group_cols, std::vector<AggColumn> agg_cols,std::vector<HavingCondition> having_conds)
+        {
+                Plan::tag = tag;
+                subplan_ = std::move(subplan);
+                group_cols_ = std::move(group_cols);
+                agg_cols_ = std::move(agg_cols);
+                having_conds_ = std::move(having_conds);
+        }
+        ~AggPlan(){}
+        std::shared_ptr<Plan> subplan_;
+        std::vector<TabCol> group_cols_;
+        std::vector<AggColumn> agg_cols_;
+        std::vector<HavingCondition> having_conds_;
+
+        
+        std::shared_ptr<Plan> get_subplan() const override {
+            return subplan_;
+        }
 };
 
 class SortPlan : public Plan {
    public:
-    SortPlan(PlanTag tag, std::shared_ptr<Plan> subplan, TabCol sel_col, bool is_desc) {
+    SortPlan(PlanTag tag, std::shared_ptr<Plan> subplan, std::shared_ptr<ast::OrderBy> order_by) {
         Plan::tag = tag;
         subplan_ = std::move(subplan);
-        sel_col_ = sel_col;
-        is_desc_ = is_desc;
+        order_by_ = std::move(order_by);
     }
     ~SortPlan() {
     }
     std::shared_ptr<Plan> subplan_;
-    TabCol sel_col_;
-    bool is_desc_;
+    std::shared_ptr<ast::OrderBy> order_by_;
+};
+
+class LimitPlan : public Plan {
+    public:
+        std::shared_ptr<Plan> subplan_;
+        int limit_count_;
+
+        LimitPlan(PlanTag tag, std::shared_ptr<Plan> subplan, int limit_count)
+        {
+            Plan::tag = tag;
+            subplan_ = std::move(subplan);
+            limit_count_ = limit_count;
+        }
+    
+        std::shared_ptr<Plan> get_subplan() const override {
+            return subplan_;
+        }
 };
 
 // dml语句，包括insert; delete; update; select语句　
@@ -146,6 +195,10 @@ class DMLPlan : public Plan {
     std::vector<Value> values_;
     std::vector<Condition> conds_;
     std::vector<SetClause> set_clauses_;
+
+    std::shared_ptr<Plan> get_subplan() const override {
+        return subplan_;
+    }
 };
 
 // ddl语句, 包括create/drop table; create/drop index;

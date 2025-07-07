@@ -46,6 +46,8 @@ class SmManager {
 
     ~SmManager() {}
 
+    int get_table_cardinality(const std::string& tab_name);
+
     BufferPoolManager* get_bpm() { return buffer_pool_manager_; }
 
     RmManager* get_rm_manager() { return rm_manager_; }  
