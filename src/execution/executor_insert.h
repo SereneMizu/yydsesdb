@@ -84,7 +84,9 @@ class InsertExecutor : public AbstractExecutor {
             }
             ih->insert_entry(key, rid_, context_->txn_);
         }
-        context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(new InsertLogRecord(context_->txn_->get_transaction_id(),rec,rid_,tab_name_)));
+        InsertLogRecord* insertLog = new InsertLogRecord(context_->txn_->get_transaction_id(),rec,rid_,tab_name_);
+        insertLog->prev_lsn_ = context_->txn_->get_prev_lsn();
+        context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(insertLog));
         return nullptr;
     }
     Rid &rid() override {

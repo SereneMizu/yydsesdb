@@ -58,7 +58,9 @@ class DeleteExecutor : public AbstractExecutor {
             }
             fh_->delete_record(it, context_);
             // 事务
-            context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(new DeleteLogRecord(context_->txn_->get_transaction_id(),delete_record,it,tab_name_)));
+            DeleteLogRecord* deleteLog = new DeleteLogRecord(context_->txn_->get_transaction_id(),delete_record,it,tab_name_);
+            deleteLog->prev_lsn_ = context_->txn_->get_prev_lsn();
+            context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(deleteLog));
             context_->txn_->append_write_record(new WriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record));
         }
         return nullptr;

@@ -20,7 +20,7 @@ void RecoveryManager::analyze() {
     lsnLen.clear();
     char initBuffer[LOG_BUFFER_SIZE];
     size_t dOffest = 0;
-    size_t lsn = 0;
+    int lsn = 0;
     while (1) {
         int bytesRead = disk_manager_->read_log(initBuffer, LOG_BUFFER_SIZE, dOffest);
         if (bytesRead <= 0) {
