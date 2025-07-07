@@ -36,6 +36,16 @@ class Query {
     std::vector<Value> values;
 
     std::vector<std::shared_ptr<ast::JoinExpr>> jointree;
+
+    std::vector<AggColumn> agg_cols;
+    std::vector<TabCol> group_cols;
+    std::vector<HavingCondition> having_conds;
+    
+    std::shared_ptr<ast::LimitClause> limit_clause;
+
+    bool is_agg = false;
+    bool is_group = false;
+
     Query() {
     }
 };
@@ -60,4 +70,6 @@ class Analyze {
     void check_clause(const std::vector<std::string> &tab_names, std::vector<Condition> &conds);
     Value convert_sv_value(const std::shared_ptr<ast::Value> &sv_val);
     CompOp convert_sv_comp_op(ast::SvCompOp op);
+    void get_having(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv_conds, std::vector<HavingCondition> &conds);
+    void check_having(const std::vector<std::string> &tab_names, std::vector<HavingCondition> &conds);
 };

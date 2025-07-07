@@ -9,6 +9,9 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 #include "rm_file_handle.h"
 
+#include "transaction/transaction_manager.h"
+
+
 /**
  * @description: 获取当前表中记录号为rid的记录
  * @param {Rid&} rid 记录号，指定记录的位置
@@ -20,7 +23,21 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
     // 1. 获取指定记录所在的page handle
     // 2. 初始化一个指向RmRecord的指针（赋值其内部的data和size）
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
-    return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+    auto current_record = std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+
+    // MVCC: 快照隔离读取
+    if (context->txn_ && context->txn_mgr_ &&
+        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        auto visible_record = context->txn_mgr_->GetVisibleVersion(context->txn_, rid, *current_record);
+        if (visible_record.has_value()) {
+            return std::make_unique<RmRecord>(visible_record.value());
+        } else {
+            // 记录对当前事务不可见（已被删除）
+            return nullptr;
+        }
+    }
+
+    return current_record;
 }
 
 /**
@@ -47,7 +64,20 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
         // 满了
         file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
     }
-    return Rid{page_handle.page->get_page_id().page_no, slot_no};
+    
+    Rid new_rid{page_handle.page->get_page_id().page_no, slot_no};
+
+    // MVCC: 为新插入的记录创建版本链接
+    if (context && context->txn_ && context->txn_mgr_ &&
+        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        // 为新插入的记录创建撤销日志，表示这是一个插入操作
+        RmRecord empty_record;
+        empty_record.size = 0;
+        empty_record.data = nullptr;
+        context->txn_mgr_->CreateUndoLog(context->txn_, new_rid, empty_record, WType::INSERT_TUPLE);
+    }
+
+    return new_rid;
 }
 
 /**
@@ -77,7 +107,49 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
     // 1. 获取指定记录所在的page handle
     // 2. 更新page_handle.page_hdr中的数据结构
     // 注意考虑删除一条记录后页面未满的情况，需要调用release_page_handle()
+
+    bool force_physical = (context != nullptr && context->force_physical_delete_);
+    
+    // 步骤 2: 决定最终的删除模式
+    // 满足以下任一条件，就执行物理删除：
+    // a) Context 指令要求强制执行。
+    // b) 系统不处于 MVCC 模式。
+    bool is_physical_delete = force_physical || 
+                              (context != nullptr && context->txn_mgr_ && context->txn_mgr_->get_concurrency_mode() != ConcurrencyMode::MVCC);
+    if (!is_physical_delete) {
+        // MVCC: 检查写入冲突（回滚过程中跳过检查）
+        // if (context->txn_ && context->txn_mgr_ && !context->is_rollback_ &&
+        //     context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        if (context && context->txn_ && !context->is_rollback_) {
+                if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
+                    throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+                }
+
+            // 创建撤销日志 - 直接读取当前记录，不通过MVCC可见性检查（回滚过程中不创建）
+            // if (!context->is_rollback_) {
+                RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+                char* slot = page_handle.get_slot(rid.slot_no);
+                // 增加健壮性检查：如果记录已被物理删除，则不创建撤销日志
+                if (slot == nullptr || !Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
+                    return;
+                }
+                RmRecord current_record(file_hdr_.record_size, slot);
+                context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::DELETE_TUPLE);
+            // }
+            
+            // 在MVCC模式下，删除操作只创建撤销日志，不进行物理删除
+            // 记录的可见性由版本链控制
+            return;
+        }
+    }
+
+    // 非MVCC模式下才进行物理删除
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+    // 检查记录位图，如果记录不存在，直接返回
+    if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
+        return;
+    }
+
     bool should_release = page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page;
 
     Bitmap::reset(page_handle.bitmap, rid.slot_no);
@@ -96,6 +168,36 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
     // Todo:
     // 1. 获取指定记录所在的page handle
     // 2. 更新记录
+
+    // MVCC: 检查写入冲突（回滚过程中跳过检查）
+    if (context->txn_ && context->txn_mgr_ && !context->is_rollback_ &&
+        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
+            throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+        }
+
+        // 创建撤销日志 - 只有当前事务第一次修改该记录时才创建（回滚过程中不创建）
+        if (!context->is_rollback_) {
+            // 检查当前记录的版本链，判断是否已经被当前事务修改过
+            auto version_link = context->txn_mgr_->GetVersionLink(rid);
+            bool need_create_undo = true;
+            
+            // 如果版本链存在且最新版本是由当前事务创建的，则不需要创建新的undo log
+            if (version_link.has_value() && version_link->prev_.IsValid() &&
+                version_link->prev_.prev_txn_ == context->txn_->get_transaction_id()) {
+                need_create_undo = false;
+            }
+            
+            // 只有当前事务第一次修改该记录时才创建undo log，保存最初的旧值
+            if (need_create_undo) {
+                RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+                char* slot = page_handle.get_slot(rid.slot_no);
+                RmRecord current_record(file_hdr_.record_size, slot);
+                context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::UPDATE_TUPLE);
+            }
+        }
+    }
+
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     char* slot = page_handle.get_slot(rid.slot_no);
     memcpy(slot, buf, file_hdr_.record_size);

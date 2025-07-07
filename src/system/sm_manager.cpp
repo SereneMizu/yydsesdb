@@ -327,3 +327,28 @@ void SmManager::show_index(const std::string &tab_name, Context *context) {
     printer.print_separator(context);
     outfile.close();
 }
+
+int SmManager::get_table_cardinality(const std::string& tab_name) {
+    if (db_.tabs_.find(tab_name) == db_.tabs_.end()) {
+        throw TableNotFoundError(tab_name);
+    }
+    
+    auto it = fhs_.find(tab_name);
+    if (it == fhs_.end()) {
+        throw InternalError("File handle for table " + tab_name + " not found in cache.");
+    }
+    RmFileHandle* file_handle = it->second.get();
+    
+    RmFileHdr file_hdr = file_handle->get_file_hdr();
+
+    int total_records = 0;
+    for (int page_no = RM_FIRST_RECORD_PAGE; page_no < file_hdr.num_pages; ++page_no) {
+        RmPageHandle page_handle = file_handle->fetch_page_handle(page_no);
+        
+        total_records += page_handle.page_hdr->num_records;
+
+        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+    }
+    
+    return total_records;
+}

@@ -189,6 +189,11 @@ class IndexScanExecutor : public AbstractExecutor {
             bool judge = true;
             rid_ = scan_->rid();
             auto RecordPtr = fh_->get_record(rid_, context_);
+            // 在MVCC模式下，如果记录不可见则跳过
+            if (RecordPtr == nullptr) {
+                scan_->next();
+                continue;
+            }
             for (auto &it : fed_conds_) {
                 if (!mainJudge(it, RecordPtr.get())) {
                     judge = false;
@@ -199,9 +204,6 @@ class IndexScanExecutor : public AbstractExecutor {
                 break;
             }
             scan_->next();
-            if (scan_->is_end()) {
-                break;
-            }
         }
         return;
     }
@@ -215,6 +217,11 @@ class IndexScanExecutor : public AbstractExecutor {
             bool judge = true;
             rid_ = scan_->rid();
             auto RecordPtr = fh_->get_record(rid_, context_);
+            // 在MVCC模式下，如果记录不可见则跳过
+            if (RecordPtr == nullptr) {
+                scan_->next();
+                continue;
+            }
             for (auto &it : fed_conds_) {
                 if (!mainJudge(it, RecordPtr.get())) {
                     judge = false;
@@ -225,9 +232,6 @@ class IndexScanExecutor : public AbstractExecutor {
                 break;
             }
             scan_->next();
-            if (scan_->is_end()) {
-                break;
-            }
         }
     }
 

@@ -1,7 +1,7 @@
 **/build/
 .vscode
+.trae
 **/*.swp
 **/*.pdf
 .DS_Store
 .cache
-.trae

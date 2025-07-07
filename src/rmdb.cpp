@@ -14,8 +14,11 @@ See the Mulan PSL v2 for more details. */
 #include <setjmp.h>
 #include <signal.h>
 #include <unistd.h>
+#include <sstream>
+#include <algorithm>
 
 #include <atomic>
+#include <sstream>
 
 #include "analyze/analyze.h"
 #include "errors.h"
@@ -24,6 +27,8 @@ See the Mulan PSL v2 for more details. */
 #include "optimizer/planner.h"
 #include "portal.h"
 #include "recovery/log_recovery.h"
+#include "optimizer/explain_plan.h"
+#include "transaction/transaction_manager.h"
 
 #define SOCK_PORT 8765
 #define MAX_CONN_LIMIT 8
@@ -37,7 +42,7 @@ auto rm_manager = std::make_unique<RmManager>(disk_manager.get(), buffer_pool_ma
 auto ix_manager = std::make_unique<IxManager>(disk_manager.get(), buffer_pool_manager.get());
 auto sm_manager = std::make_unique<SmManager>(disk_manager.get(), buffer_pool_manager.get(), rm_manager.get(), ix_manager.get());
 auto lock_manager = std::make_unique<LockManager>();
-auto txn_manager = std::make_unique<TransactionManager>(lock_manager.get(), sm_manager.get());
+auto txn_manager = std::make_unique<TransactionManager>(lock_manager.get(), sm_manager.get(), ConcurrencyMode::MVCC);
 auto planner = std::make_unique<Planner>(sm_manager.get());
 auto optimizer = std::make_unique<Optimizer>(sm_manager.get(), planner.get());
 auto ql_manager = std::make_unique<QlManager>(sm_manager.get(), txn_manager.get(), nullptr);
@@ -47,6 +52,35 @@ auto portal = std::make_unique<Portal>(sm_manager.get());
 auto analyze = std::make_unique<Analyze>(sm_manager.get());
 pthread_mutex_t *buffer_mutex;
 pthread_mutex_t *sockfd_mutex;
+
+void print_explain_plan(const ExplainPlanNode* node, int indent, std::stringstream& ss) {
+    if (!node) return;
+    for (int i = 0; i < indent; ++i) { ss << "\t"; }
+    ss << node->ToString() << std::endl;
+
+    if (!node->children.empty()) {
+        // 只对非Join节点的子节点进行排序
+        if (node->type == ExplainPlanNode::Type::Join) {
+            for (const auto& child : node->children) {
+                print_explain_plan(child.get(), indent + 1, ss);
+            }
+        } else {
+            std::vector<const ExplainPlanNode*> child_pointers;
+            for (const auto& child : node->children) {
+                child_pointers.push_back(child.get());
+            }
+            
+            std::sort(child_pointers.begin(), child_pointers.end(), 
+                [](const ExplainPlanNode* a, const ExplainPlanNode* b) {
+                    return CompareExplainPlanNodes(a, b);
+                });
+            
+            for (const auto* child_ptr : child_pointers) {
+                print_explain_plan(child_ptr, indent + 1, ss);
+            }
+        }
+    }
+}
 
 static jmp_buf jmpbuf;
 void sigint_handler(int signo) {
@@ -99,7 +133,6 @@ void *client_handler(void *sock_fd) {
             break;
         }
 
-
         if (strcmp(data_recv, "exit") == 0) {
             std::cout << "Client exit." << std::endl;
             break;
@@ -115,41 +148,82 @@ void *client_handler(void *sock_fd) {
         offset = 0;
 
         // 开启事务，初始化系统所需的上下文信息（包括事务对象指针、锁管理器指针、日志管理器指针、存放结果的buffer、记录结果长度的变量）
-        Context *context = new Context(lock_manager.get(), log_manager.get(), nullptr, data_send, &offset);
+        Context *context = new Context(lock_manager.get(), log_manager.get(), nullptr, txn_manager.get(), data_send, &offset);
         SetTransaction(&txn_id, context);
 
         // 用于判断是否已经调用了yy_delete_buffer来删除buf
         bool finish_analyze = false;
         pthread_mutex_lock(buffer_mutex);
-        //main：创建词法缓冲区
+        // main：创建词法缓冲区
         YY_BUFFER_STATE buf = yy_scan_string(data_recv);
         if (yyparse() == 0) {
             if (ast::parse_tree != nullptr) {
-                try {
-                    // analyze and rewrite
-                    //main：构造语义树
-                    std::shared_ptr<Query> query = analyze->do_analyze(ast::parse_tree);
-                    yy_delete_buffer(buf);
-                    finish_analyze = true;
-                    pthread_mutex_unlock(buffer_mutex);
-                    // 优化器
-                    //main：优化器生成逻辑计划
-                    std::shared_ptr<Plan> plan = optimizer->plan_query(query, context);
-                    // portal
-                    //main：执行
-                    std::shared_ptr<PortalStmt> portalStmt = portal->start(plan, context);
-                    //main：获取结果
-                    portal->run(portalStmt, ql_manager.get(), &txn_id, context);
-                    portal->drop();
-                } catch (TransactionAbortException &e) {
-                    // 事务需要回滚，需要把abort信息返回给客户端并写入output.txt文件中
-                    std::string str = "abort\n";
-                    memcpy(data_send, str.c_str(), str.length());
-                    data_send[str.length()] = '\0';
-                    offset = str.length();
+                // 检查是否EXPLAIN
+                bool is_explain_query = false;
+                if (auto select_ast = std::dynamic_pointer_cast<ast::SelectStmt>(ast::parse_tree)) {
+                    if (select_ast->is_explain_) {
+                        is_explain_query = true;
+                        try {
+                            auto plan = planner->CreateExplainPlan(*select_ast);
+
+                            if (plan) {
+                                std::stringstream ss;
+                                print_explain_plan(plan.get(), 0, ss);
+                                std::string result_str = ss.str();
+                                
+                                // 发送缓冲区
+                                memcpy(data_send, result_str.c_str(), result_str.length());
+                                offset = result_str.length();
+
+                                // 文件
+                                std::fstream outfile;
+                                outfile.open("output.txt", std::ios::out | std::ios::app); // 以追加模式打开
+                                outfile << result_str;
+                                outfile.close();
+                            }
+                        } catch (const RMDBError &e) {
+                            std::string error_msg = e.what();
+                            memcpy(data_send, error_msg.c_str(), error_msg.length());
+                            offset = error_msg.length();
+                        }
+                    }
+                }
+                // 不是EXPLAIN
+                if (!is_explain_query) {
+                    try {
+                        printf("开始 try\n");
+                        // analyze and rewrite
+                        //main：构造语义树
+                        std::shared_ptr<Query> query = analyze->do_analyze(ast::parse_tree);
+                        yy_delete_buffer(buf);
+                        finish_analyze = true;
+                        pthread_mutex_unlock(buffer_mutex);
+                        // 优化器
+                        printf("开始 优化\n");
+                        //main：优化器生成逻辑计划
+                        std::shared_ptr<Plan> plan = optimizer->plan_query(query, context);
+                        printf("结束 优化\n");
+                        // portal
+                        printf("开始 portal\n");
+                        //main：执行
+                        std::shared_ptr<PortalStmt> portalStmt = portal->start(plan, context);
+                        //main：获取结果
+                        std::cout << "开始 portal run" << std::endl;
+                        portal->run(portalStmt, ql_manager.get(), &txn_id, context);
+                        printf("开始 portal drop\n");
+                        portal->drop();
+                    } catch (TransactionAbortException &e) {
+                        printf("开始 TransactionAbortException\n");
+                        // 事务需要回滚，需要把abort信息返回给客户端并写入output.txt文件中
+                        std::string str = "abort\n";
+                        memcpy(data_send, str.c_str(), str.length());
+                        data_send[str.length()] = '\0';
+                        offset = str.length();
 
                     // 回滚事务
                     txn_manager->abort(context->txn_, log_manager.get());
+                    txn_id = INVALID_TXN_ID;
+
                     std::cout << e.GetInfo() << std::endl;
 
                     std::fstream outfile;
@@ -157,22 +231,36 @@ void *client_handler(void *sock_fd) {
                     outfile << str;
                     outfile.close();
                 } catch (RMDBError &e) {
-
                     // 遇到异常，需要打印failure到output.txt文件中，并发异常信息返回给客户端
                     std::cerr << e.what() << std::endl;
 
-                    memcpy(data_send, e.what(), e.get_msg_len());
-                    data_send[e.get_msg_len()] = '\n';
-                    data_send[e.get_msg_len() + 1] = '\0';
-                    offset = e.get_msg_len() + 1;
+                        memcpy(data_send, e.what(), e.get_msg_len());
+                        data_send[e.get_msg_len()] = '\n';
+                        data_send[e.get_msg_len() + 1] = '\0';
+                        offset = e.get_msg_len() + 1;
 
-                    // 将报错信息写入output.txt
-                    std::fstream outfile;
-                    outfile.open("output.txt", std::ios::out | std::ios::app);
-                    outfile << "failure\n";
-                    outfile.close();
+                        // 将报错信息写入output.txt
+                        std::fstream outfile;
+                        outfile.open("output.txt", std::ios::out | std::ios::app);
+                        outfile << "failure\n";
+                        outfile.close();
+                    }
                 }
             }
+        }
+        else
+        {
+            // 解析失败，输出failure到output.txt文件中
+            std::string error_msg = "Parser Error";
+            memcpy(data_send, error_msg.c_str(), error_msg.length());
+            data_send[error_msg.length()] = '\n';
+            data_send[error_msg.length() + 1] = '\0';
+            offset = error_msg.length() + 1;
+
+            std::fstream outfile;
+            outfile.open("output.txt", std::ios::out | std::ios::app);
+            outfile << "failure\n";
+            outfile.close();
         }
 
         if (finish_analyze == false) {
@@ -187,6 +275,7 @@ void *client_handler(void *sock_fd) {
         // 如果是单挑语句，需要按照一个完整的事务来执行，所以执行完当前语句后，自动提交事务
         if (context->txn_->get_txn_mode() == false) {
             txn_manager->commit(context->txn_, context->log_mgr_);
+            txn_id = INVALID_TXN_ID;
         }
     }
 
@@ -205,7 +294,7 @@ void start_server() {
 
     int sockfd_server;
     int fd_temp;
-    struct sockaddr_in s_addr_in {};
+    struct sockaddr_in s_addr_in{};
 
     // 初始化连接
     sockfd_server = socket(AF_INET, SOCK_STREAM, 0);  // ipv4,TCP
@@ -233,7 +322,7 @@ void start_server() {
     while (!should_exit) {
         std::cout << "Waiting for new connection..." << std::endl;
         pthread_t thread_id;
-        struct sockaddr_in s_addr_client {};
+        struct sockaddr_in s_addr_client{};
         int client_length = sizeof(s_addr_client);
 
         if (setjmp(jmpbuf)) {

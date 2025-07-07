@@ -10,6 +10,7 @@ See the Mulan PSL v2 for more details. */
 
 #pragma once
 
+#include <cstddef>
 #include <iostream>
 #include <mutex>
 #include <vector>
@@ -81,7 +82,8 @@ class BeginLogRecord : public LogRecord {
         log_tid_ = INVALID_TXN_ID;
         prev_lsn_ = INVALID_LSN;
     }
-    BeginLogRecord(txn_id_t txn_id) : BeginLogRecord() {
+    BeginLogRecord(txn_id_t txn_id)
+        : BeginLogRecord() {
         log_tid_ = txn_id;
     }
     // 序列化Begin日志记录到dest中
