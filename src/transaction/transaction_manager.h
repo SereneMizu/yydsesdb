@@ -59,6 +59,16 @@ class TransactionManager {
         concurrency_mode_ = concurrency_mode;
     }
 
+    // 用于保存已提交事务的撤销日志和提交时间戳
+    struct CommittedUndoInfo {
+        timestamp_t commit_ts_;
+        std::vector<UndoLog> undo_logs_;
+    };
+
+    std::shared_mutex committed_undo_logs_mutex_;
+    // 从已提交的 txn_id 到其版本信息的映射
+    std::unordered_map<txn_id_t, CommittedUndoInfo> committed_undo_logs_;
+
     ~TransactionManager() = default;
 
     Transaction* begin(Transaction* txn, LogManager* log_manager);

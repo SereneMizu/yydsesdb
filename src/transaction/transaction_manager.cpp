@@ -143,6 +143,24 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::COMMITTED);
 
+    // ============================ 修改开始 ============================
+    // 在从全局事务表移除事务对象之前，将其撤销日志保存下来
+    if (concurrency_mode_ == ConcurrencyMode::MVCC && txn->GetUndoLogNum() > 0) {
+        // 1. 创建一个结构来保存提交后的信息
+        CommittedUndoInfo info;
+        info.commit_ts_ = txn->get_commit_ts();
+        
+        // 2. 从事务对象中“取走”撤销日志。
+        // 这需要您已在 Transaction 类中实现 TakeUndoLogs 方法
+        info.undo_logs_ = txn->TakeUndoLogs(); 
+        
+        // 3. 在写锁的保护下，将信息存入 committed_undo_logs_ 表
+        std::unique_lock<std::shared_mutex> lock(committed_undo_logs_mutex_);
+        committed_undo_logs_[txn->get_transaction_id()] = std::move(info);
+    }
+    // ============================= 修改结束 =============================
+
+
     // 从全局事务表中移除事务
     std::unique_lock<std::mutex> lock(latch_);
     txn_map.erase(txn->get_transaction_id());
@@ -447,30 +465,62 @@ std::optional<VersionUndoLink> TransactionManager::GetVersionLink(Rid rid) {
  * @return 撤销日志，如果事务不存在或索引无效则返回nullopt
  */
 std::optional<UndoLog> TransactionManager::GetUndoLogOptional(UndoLink link) {
-    // 检查撤销链接是否有效
+    // // 检查撤销链接是否有效
+    // if (!link.IsValid()) {
+    //     return std::nullopt;  // 无效链接
+    // }
+
+    // // 获取事务映射表的锁来查找事务
+    // std::unique_lock<std::mutex> lock(latch_);
+    // auto txn_iter = txn_map.find(link.prev_txn_);
+
+    // // 如果事务不存在（可能已经提交或回滚），返回nullopt
+    // if (txn_iter == txn_map.end()) {
+    //     return std::nullopt;
+    // }
+
+    // Transaction* txn = txn_iter->second;
+    // lock.unlock();  // 释放锁，避免长时间持有
+
+    // // 检查日志索引是否在有效范围内
+    // if (link.prev_log_idx_ >= static_cast<int>(txn->GetUndoLogNum())) {
+    //     return std::nullopt;  // 索引超出范围
+    // }
+
+    // // 返回指定索引的撤销日志
+    // return txn->GetUndoLog(link.prev_log_idx_);
     if (!link.IsValid()) {
-        return std::nullopt;  // 无效链接
-    }
-
-    // 获取事务映射表的锁来查找事务
-    std::unique_lock<std::mutex> lock(latch_);
-    auto txn_iter = txn_map.find(link.prev_txn_);
-
-    // 如果事务不存在（可能已经提交或回滚），返回nullopt
-    if (txn_iter == txn_map.end()) {
         return std::nullopt;
     }
 
-    Transaction* txn = txn_iter->second;
-    lock.unlock();  // 释放锁，避免长时间持有
-
-    // 检查日志索引是否在有效范围内
-    if (link.prev_log_idx_ >= static_cast<int>(txn->GetUndoLogNum())) {
-        return std::nullopt;  // 索引超出范围
+    // 1. 检查活跃事务 (当前逻辑)
+    {
+        std::unique_lock<std::mutex> lock(latch_);
+        auto txn_iter = txn_map.find(link.prev_txn_);
+        if (txn_iter != txn_map.end()) {
+            Transaction* txn = txn_iter->second;
+            lock.unlock();
+            if (link.prev_log_idx_ >= static_cast<int>(txn->GetUndoLogNum())) {
+                return std::nullopt;
+            }
+            return txn->GetUndoLog(link.prev_log_idx_);
+        }
     }
 
-    // 返回指定索引的撤销日志
-    return txn->GetUndoLog(link.prev_log_idx_);
+    // 2. 如果没找到，则检查已提交的事务
+    {
+        std::shared_lock<std::shared_mutex> lock(committed_undo_logs_mutex_);
+        auto committed_iter = committed_undo_logs_.find(link.prev_txn_);
+        if (committed_iter != committed_undo_logs_.end()) {
+            const auto& info = committed_iter->second;
+            if (link.prev_log_idx_ >= static_cast<int>(info.undo_logs_.size())) {
+                return std::nullopt;
+            }
+            return info.undo_logs_[link.prev_log_idx_];
+        }
+    }
+
+    return std::nullopt;
 }
 
 /**

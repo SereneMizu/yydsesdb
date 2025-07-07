@@ -80,6 +80,10 @@ class Transaction {
         return thread_id_;
     }
 
+    inline std::vector<UndoLog> TakeUndoLogs() {
+        return std::move(undo_logs_);
+    }
+
     inline void set_txn_mode(bool txn_mode) {
         txn_mode_ = txn_mode;
     }
