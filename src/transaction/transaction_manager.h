@@ -143,7 +143,7 @@ class TransactionManager {
     timestamp_t GetWatermark();
 
     /** @brief 垃圾回收。仅在所有事务都未访问时调用。 */
-    // void GarbageCollection();
+    void GarbageCollection();
 
     /** @brief 检查写入冲突，用于MVCC快照隔离 */
     bool CheckWriteConflict(Transaction* txn, Rid rid);

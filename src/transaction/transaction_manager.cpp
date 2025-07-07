@@ -165,6 +165,9 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     std::unique_lock<std::mutex> lock(latch_);
     txn_map.erase(txn->get_transaction_id());
     lock.unlock();
+
+    // GC
+    GarbageCollection();
 }
 
 /**
@@ -567,38 +570,38 @@ timestamp_t TransactionManager::GetWatermark() {
  * - 需要更复杂的回收逻辑
  * - 性能考虑，暂时禁用自动回收
  */
-// void TransactionManager::GarbageCollection() {
-//     // 获取系统水位线，表示所有活跃事务的最小读时间戳
-//     timestamp_t watermark = GetWatermark();
+void TransactionManager::GarbageCollection() {
+    // 获取系统水位线，表示所有活跃事务的最小读时间戳
+    timestamp_t watermark = GetWatermark();
 
-//     // 获取版本信息的独占锁，确保回收过程中不会有并发修改
-//     std::unique_lock<std::shared_mutex> version_lock(version_info_mutex_);
-//
-//     // 遍历所有页面的版本信息
-//     for (auto& page_pair : version_info_) {
-//         auto page_version_info = page_pair.second;
-//         // 获取页面级别的独占锁
-//         std::unique_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
+    // 获取版本信息的独占锁，确保回收过程中不会有并发修改
+    std::unique_lock<std::shared_mutex> version_lock(version_info_mutex_);
 
-//         // 遍历页面中所有槽位的版本链
-//         for (auto slot_iter = page_version_info->prev_version_.begin();
-//              slot_iter != page_version_info->prev_version_.end();) {
-//             // 检查版本链中的撤销日志是否可以被回收
-//             auto& version_link = slot_iter->second;
-//             if (version_link.prev_.IsValid()) {
-//                 // 获取撤销日志信息
-//                 auto undo_log = GetUndoLogOptional(version_link.prev_);
-//                 // 如果撤销日志的时间戳小于水位线，说明没有事务会再访问
-//                 if (undo_log.has_value() && undo_log->ts_ < watermark) {
-//                     // 可以安全回收这个版本
-//                     slot_iter = page_version_info->prev_version_.erase(slot_iter);
-//                     continue;  // 继续处理下一个版本
-//                 }
-//             }
-//             ++slot_iter;  // 移动到下一个槽位
-//         }
-//     }
-// }
+    // 遍历所有页面的版本信息
+    for (auto& page_pair : version_info_) {
+        auto page_version_info = page_pair.second;
+        // 获取页面级别的独占锁
+        std::unique_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
+
+        // 遍历页面中所有槽位的版本链
+        for (auto slot_iter = page_version_info->prev_version_.begin();
+             slot_iter != page_version_info->prev_version_.end();) {
+            // 检查版本链中的撤销日志是否可以被回收
+            auto& version_link = slot_iter->second;
+            if (version_link.prev_.IsValid()) {
+                // 获取撤销日志信息
+                auto undo_log = GetUndoLogOptional(version_link.prev_);
+                // 如果撤销日志的时间戳小于水位线，说明没有事务会再访问
+                if (undo_log.has_value() && undo_log->ts_ < watermark) {
+                    // 可以安全回收这个版本
+                    slot_iter = page_version_info->prev_version_.erase(slot_iter);
+                    continue;  // 继续处理下一个版本
+                }
+            }
+            ++slot_iter;  // 移动到下一个槽位
+        }
+    }
+}
 
 /**
  * @brief 检查写入冲突，用于MVCC快照隔离
