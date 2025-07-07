@@ -108,28 +108,48 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
     // 2. 更新page_handle.page_hdr中的数据结构
     // 注意考虑删除一条记录后页面未满的情况，需要调用release_page_handle()
 
-    // MVCC: 检查写入冲突（回滚过程中跳过检查）
-    if (context->txn_ && context->txn_mgr_ && !context->is_rollback_ &&
-        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
-        if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
-            throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-        }
+    bool force_physical = (context != nullptr && context->force_physical_delete_);
+    
+    // 步骤 2: 决定最终的删除模式
+    // 满足以下任一条件，就执行物理删除：
+    // a) Context 指令要求强制执行。
+    // b) 系统不处于 MVCC 模式。
+    bool is_physical_delete = force_physical || 
+                              (context != nullptr && context->txn_mgr_ && context->txn_mgr_->get_concurrency_mode() != ConcurrencyMode::MVCC);
+    if (!is_physical_delete) {
+        // MVCC: 检查写入冲突（回滚过程中跳过检查）
+        // if (context->txn_ && context->txn_mgr_ && !context->is_rollback_ &&
+        //     context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        if (context && context->txn_ && !context->is_rollback_) {
+                if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
+                    throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+                }
 
-        // 创建撤销日志 - 直接读取当前记录，不通过MVCC可见性检查（回滚过程中不创建）
-        if (!context->is_rollback_) {
-            RmPageHandle page_handle = fetch_page_handle(rid.page_no);
-            char* slot = page_handle.get_slot(rid.slot_no);
-            RmRecord current_record(file_hdr_.record_size, slot);
-            context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::DELETE_TUPLE);
+            // 创建撤销日志 - 直接读取当前记录，不通过MVCC可见性检查（回滚过程中不创建）
+            // if (!context->is_rollback_) {
+                RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+                char* slot = page_handle.get_slot(rid.slot_no);
+                // 增加健壮性检查：如果记录已被物理删除，则不创建撤销日志
+                if (slot == nullptr || !Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
+                    return;
+                }
+                RmRecord current_record(file_hdr_.record_size, slot);
+                context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::DELETE_TUPLE);
+            // }
+            
+            // 在MVCC模式下，删除操作只创建撤销日志，不进行物理删除
+            // 记录的可见性由版本链控制
+            return;
         }
-        
-        // 在MVCC模式下，删除操作只创建撤销日志，不进行物理删除
-        // 记录的可见性由版本链控制
-        return;
     }
 
     // 非MVCC模式下才进行物理删除
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+    // 检查记录位图，如果记录不存在，直接返回
+    if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
+        return;
+    }
+
     bool should_release = page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page;
 
     Bitmap::reset(page_handle.bitmap, rid.slot_no);

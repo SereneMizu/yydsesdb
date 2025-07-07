@@ -12,6 +12,7 @@ See the Mulan PSL v2 for more details. */
 
 #include <iostream>
 #include <map>
+#include <tuple> 
 
 // 此处重载了<<操作符，在ColMeta中进行了调用
 template<typename T, typename = typename std::enable_if<std::is_enum<T>::value, T>::type>
@@ -37,6 +38,10 @@ struct Rid {
     }
 
     friend bool operator!=(const Rid &x, const Rid &y) { return !(x == y); }
+
+    bool operator<(const Rid& other) const {
+        return std::tie(page_no, slot_no) < std::tie(other.page_no, other.slot_no);
+    }
 };
 
 enum ColType {

@@ -27,6 +27,7 @@ public:
           data_send_(data_send), offset_(offset), txn_mgr_(nullptr) {
             ellipsis_ = false;
             is_rollback_ = false;
+            force_physical_delete_ = false;
           }
     
     Context (LockManager *lock_mgr, LogManager *log_mgr, 
@@ -36,6 +37,7 @@ public:
           data_send_(data_send), offset_(offset) {
             ellipsis_ = false;
             is_rollback_ = false;
+            force_physical_delete_ = false;
           }
 
     TransactionManager *txn_mgr_;
@@ -46,4 +48,7 @@ public:
     int *offset_;
     bool ellipsis_;
     bool is_rollback_;  // 标识当前是否在回滚过程中
+
+    // 新增一个标志位，用于从调用方（如 commit）向下游函数（如 delete_record）传递“强制物理删除”的指令
+    bool force_physical_delete_{false};
 };
