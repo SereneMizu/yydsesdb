@@ -58,7 +58,7 @@ void RecoveryManager::analyze() {
                     auto newLog = new AbortLogRecord();
                     newLog->deserialize(initBuffer + bOffest);
                     activeTXN.erase(newLog->log_tid_);
-                    rolled_backT.erase(newLog->log_tid_);
+                    rolled_backT.insert(newLog->log_tid_);
                     lsnLen[newLog->lsn_] = newLog->log_tot_len_;
                     lsnOffest[newLog->lsn_] = dOffest;
                     bOffest += newLog->log_tot_len_;
