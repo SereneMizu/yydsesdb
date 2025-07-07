@@ -25,7 +25,9 @@ enum LogType : int {
     DELETE,
     begin,
     commit,
-    ABORT
+    ABORT,
+    CREATE_INDEX,
+    DROP_INDEX
 };
 static std::string LogTypeStr[] = {
     "UPDATE",
@@ -33,7 +35,10 @@ static std::string LogTypeStr[] = {
     "DELETE",
     "BEGIN",
     "COMMIT",
-    "ABORT"};
+    "ABORT",
+    "CREATE_INDEX",
+    "DROP_INDEX"
+};
 
 class LogRecord {
    public:
@@ -220,7 +225,285 @@ class InsertLogRecord : public LogRecord {
     char* table_name_;        // 插入记录的表名称
     size_t table_name_size_;  // 表名称的大小
 };
+class CreateIndexLogRecord : public LogRecord {
+   public:
+    CreateIndexLogRecord() {
+        log_type_ = LogType::CREATE_INDEX;
+        lsn_ = INVALID_LSN;
+        log_tot_len_ = LOG_HEADER_SIZE;
+        log_tid_ = INVALID_TXN_ID;
+        prev_lsn_ = INVALID_LSN;
+        table_name_ = nullptr;
+        index_name_ = nullptr;
+    }
+    
+    CreateIndexLogRecord(txn_id_t txn_id, const std::string& table_name, const std::string& index_name, const std::vector<std::string>& col_names)
+        : CreateIndexLogRecord() {
+        log_tid_ = txn_id;
+        
+        // 存储表名
+        table_name_size_ = table_name.length();
+        table_name_ = new char[table_name_size_];
+        memcpy(table_name_, table_name.c_str(), table_name_size_);
+        
+        // 存储索引名
+        index_name_size_ = index_name.length();
+        index_name_ = new char[index_name_size_];
+        memcpy(index_name_, index_name.c_str(), index_name_size_);
+        
+        // 存储列名
+        col_count_ = col_names.size();
+        col_names_ = new char*[col_count_];
+        col_name_sizes_ = new size_t[col_count_];
+        for (size_t i = 0; i < col_count_; ++i) {
+            col_name_sizes_[i] = col_names[i].length();
+            col_names_[i] = new char[col_name_sizes_[i]];
+            memcpy(col_names_[i], col_names[i].c_str(), col_name_sizes_[i]);
+        }
+        
+        // 计算总长度
+        log_tot_len_ += sizeof(size_t) + table_name_size_;  // 表名
+        log_tot_len_ += sizeof(size_t) + index_name_size_;  // 索引名
+        log_tot_len_ += sizeof(size_t);  // 列数量
+        for (size_t i = 0; i < col_count_; ++i) {
+            log_tot_len_ += sizeof(size_t) + col_name_sizes_[i];  // 每个列名
+        }
+    }
+    
+    ~CreateIndexLogRecord() {
+        delete[] table_name_;
+        delete[] index_name_;
+        if (col_names_) {
+            for (size_t i = 0; i < col_count_; ++i) {
+                delete[] col_names_[i];
+            }
+            delete[] col_names_;
+        }
+        delete[] col_name_sizes_;
+    }
 
+    void serialize(char* dest) const override {
+        LogRecord::serialize(dest);
+        int offset = OFFSET_LOG_DATA;
+        
+        // 序列化表名
+        memcpy(dest + offset, &table_name_size_, sizeof(size_t));
+        offset += sizeof(size_t);
+        memcpy(dest + offset, table_name_, table_name_size_);
+        offset += table_name_size_;
+        
+        // 序列化索引名
+        memcpy(dest + offset, &index_name_size_, sizeof(size_t));
+        offset += sizeof(size_t);
+        memcpy(dest + offset, index_name_, index_name_size_);
+        offset += index_name_size_;
+        
+        // 序列化列数量
+        memcpy(dest + offset, &col_count_, sizeof(size_t));
+        offset += sizeof(size_t);
+        
+        // 序列化每个列名
+        for (size_t i = 0; i < col_count_; ++i) {
+            memcpy(dest + offset, &col_name_sizes_[i], sizeof(size_t));
+            offset += sizeof(size_t);
+            memcpy(dest + offset, col_names_[i], col_name_sizes_[i]);
+            offset += col_name_sizes_[i];
+        }
+    }
+    
+    void deserialize(const char* src) override {
+        LogRecord::deserialize(src);
+        int offset = OFFSET_LOG_DATA;
+        
+        // 反序列化表名
+        table_name_size_ = *reinterpret_cast<const size_t*>(src + offset);
+        offset += sizeof(size_t);
+        table_name_ = new char[table_name_size_];
+        memcpy(table_name_, src + offset, table_name_size_);
+        offset += table_name_size_;
+        
+        // 反序列化索引名
+        index_name_size_ = *reinterpret_cast<const size_t*>(src + offset);
+        offset += sizeof(size_t);
+        index_name_ = new char[index_name_size_];
+        memcpy(index_name_, src + offset, index_name_size_);
+        offset += index_name_size_;
+        
+        // 反序列化列数量
+        col_count_ = *reinterpret_cast<const size_t*>(src + offset);
+        offset += sizeof(size_t);
+        
+        // 反序列化每个列名
+        col_names_ = new char*[col_count_];
+        col_name_sizes_ = new size_t[col_count_];
+        for (size_t i = 0; i < col_count_; ++i) {
+            col_name_sizes_[i] = *reinterpret_cast<const size_t*>(src + offset);
+            offset += sizeof(size_t);
+            col_names_[i] = new char[col_name_sizes_[i]];
+            memcpy(col_names_[i], src + offset, col_name_sizes_[i]);
+            offset += col_name_sizes_[i];
+        }
+    }
+    
+    void format_print() override {
+        printf("create index record\n");
+        LogRecord::format_print();
+        printf("table name: %.*s\n", (int)table_name_size_, table_name_);
+        printf("index name: %.*s\n", (int)index_name_size_, index_name_);
+        printf("column count: %zu\n", col_count_);
+        for (size_t i = 0; i < col_count_; ++i) {
+            printf("column %zu: %.*s\n", i, (int)col_name_sizes_[i], col_names_[i]);
+        }
+    }
+
+    char* table_name_;        // 表名
+    size_t table_name_size_;  // 表名大小
+    char* index_name_;        // 索引名
+    size_t index_name_size_;  // 索引名大小
+    char** col_names_;        // 列名数组
+    size_t* col_name_sizes_;  // 列名大小数组
+    size_t col_count_;        // 列数量
+};
+
+class DropIndexLogRecord : public LogRecord {
+   public:
+    DropIndexLogRecord() {
+        log_type_ = LogType::DROP_INDEX;
+        lsn_ = INVALID_LSN;
+        log_tot_len_ = LOG_HEADER_SIZE;
+        log_tid_ = INVALID_TXN_ID;
+        prev_lsn_ = INVALID_LSN;
+        table_name_ = nullptr;
+        index_name_ = nullptr;
+    }
+    
+    DropIndexLogRecord(txn_id_t txn_id, const std::string& table_name, const std::string& index_name, const std::vector<std::string>& col_names)
+        : DropIndexLogRecord() {
+        log_tid_ = txn_id;
+        
+        // 存储表名
+        table_name_size_ = table_name.length();
+        table_name_ = new char[table_name_size_];
+        memcpy(table_name_, table_name.c_str(), table_name_size_);
+        
+        // 存储索引名
+        index_name_size_ = index_name.length();
+        index_name_ = new char[index_name_size_];
+        memcpy(index_name_, index_name.c_str(), index_name_size_);
+        
+        // 存储列名
+        col_count_ = col_names.size();
+        col_names_ = new char*[col_count_];
+        col_name_sizes_ = new size_t[col_count_];
+        for (size_t i = 0; i < col_count_; ++i) {
+            col_name_sizes_[i] = col_names[i].length();
+            col_names_[i] = new char[col_name_sizes_[i]];
+            memcpy(col_names_[i], col_names[i].c_str(), col_name_sizes_[i]);
+        }
+        
+        // 计算总长度
+        log_tot_len_ += sizeof(size_t) + table_name_size_;  // 表名
+        log_tot_len_ += sizeof(size_t) + index_name_size_;  // 索引名
+        log_tot_len_ += sizeof(size_t);  // 列数量
+        for (size_t i = 0; i < col_count_; ++i) {
+            log_tot_len_ += sizeof(size_t) + col_name_sizes_[i];  // 每个列名
+        }
+    }
+    
+    ~DropIndexLogRecord() {
+        delete[] table_name_;
+        delete[] index_name_;
+        if (col_names_) {
+            for (size_t i = 0; i < col_count_; ++i) {
+                delete[] col_names_[i];
+            }
+            delete[] col_names_;
+        }
+        delete[] col_name_sizes_;
+    }
+
+    void serialize(char* dest) const override {
+        LogRecord::serialize(dest);
+        int offset = OFFSET_LOG_DATA;
+        
+        // 序列化表名
+        memcpy(dest + offset, &table_name_size_, sizeof(size_t));
+        offset += sizeof(size_t);
+        memcpy(dest + offset, table_name_, table_name_size_);
+        offset += table_name_size_;
+        
+        // 序列化索引名
+        memcpy(dest + offset, &index_name_size_, sizeof(size_t));
+        offset += sizeof(size_t);
+        memcpy(dest + offset, index_name_, index_name_size_);
+        offset += index_name_size_;
+        
+        // 序列化列数量
+        memcpy(dest + offset, &col_count_, sizeof(size_t));
+        offset += sizeof(size_t);
+        
+        // 序列化每个列名
+        for (size_t i = 0; i < col_count_; ++i) {
+            memcpy(dest + offset, &col_name_sizes_[i], sizeof(size_t));
+            offset += sizeof(size_t);
+            memcpy(dest + offset, col_names_[i], col_name_sizes_[i]);
+            offset += col_name_sizes_[i];
+        }
+    }
+    
+    void deserialize(const char* src) override {
+        LogRecord::deserialize(src);
+        int offset = OFFSET_LOG_DATA;
+        
+        // 反序列化表名
+        table_name_size_ = *reinterpret_cast<const size_t*>(src + offset);
+        offset += sizeof(size_t);
+        table_name_ = new char[table_name_size_];
+        memcpy(table_name_, src + offset, table_name_size_);
+        offset += table_name_size_;
+        
+        // 反序列化索引名
+        index_name_size_ = *reinterpret_cast<const size_t*>(src + offset);
+        offset += sizeof(size_t);
+        index_name_ = new char[index_name_size_];
+        memcpy(index_name_, src + offset, index_name_size_);
+        offset += index_name_size_;
+        
+        // 反序列化列数量
+        col_count_ = *reinterpret_cast<const size_t*>(src + offset);
+        offset += sizeof(size_t);
+        
+        // 反序列化每个列名
+        col_names_ = new char*[col_count_];
+        col_name_sizes_ = new size_t[col_count_];
+        for (size_t i = 0; i < col_count_; ++i) {
+            col_name_sizes_[i] = *reinterpret_cast<const size_t*>(src + offset);
+            offset += sizeof(size_t);
+            col_names_[i] = new char[col_name_sizes_[i]];
+            memcpy(col_names_[i], src + offset, col_name_sizes_[i]);
+            offset += col_name_sizes_[i];
+        }
+    }
+    
+    void format_print() override {
+        printf("drop index record\n");
+        LogRecord::format_print();
+        printf("table name: %.*s\n", (int)table_name_size_, table_name_);
+        printf("index name: %.*s\n", (int)index_name_size_, index_name_);
+        printf("column count: %zu\n", col_count_);
+        for (size_t i = 0; i < col_count_; ++i) {
+            printf("column %zu: %.*s\n", i, (int)col_name_sizes_[i], col_names_[i]);
+        }
+    }
+
+    char* table_name_;        // 表名
+    size_t table_name_size_;  // 表名大小
+    char* index_name_;        // 索引名
+    size_t index_name_size_;  // 索引名大小
+    char** col_names_;        // 列名数组
+    size_t* col_name_sizes_;  // 列名大小数组
+    size_t col_count_;        // 列数量
+};
 /**
  * TODO: delete操作的日志记录
  */

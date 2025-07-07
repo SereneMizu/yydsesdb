@@ -243,8 +243,6 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
     if (ix_manager_->exists(tab_name, col_names)) {
         throw IndexExistsError(tab_name, col_names);
     }
-    // 不加锁会报错，加锁试试
-    //  context->lock_mgr_->lock_shared_on_table(context->txn_,fhs_[tab_name]->GetFd());
     TabMeta &table = db_.get_table(tab_name);
     std::vector<ColMeta> ColomnMetas;
     IndexMeta curIndex;
@@ -271,6 +269,7 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
         }
         indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
     }
+    context->txn_->set_prev_lsn(context->log_mgr_->add_log_to_buffer(new CreateIndexLogRecord(context->txn_->get_transaction_id(),tab_name ,ix_manager_->get_index_name(tab_name, ColomnMetas),col_names)));
     ihs_.emplace(ix_manager_->get_index_name(tab_name, ColomnMetas), std::move(indexHandler));
 }
 /**
@@ -292,6 +291,7 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<std::s
     ix_manager_->destroy_index(tab_name, col_names);
 
     db_.get_table(tab_name).indexes.erase(db_.get_table(tab_name).get_index_meta(col_names));
+    context->txn_->set_prev_lsn(context->log_mgr_->add_log_to_buffer(new DropIndexLogRecord(context->txn_->get_transaction_id(),tab_name ,ix_manager_->get_index_name(tab_name, col_names),col_names)));
     ihs_.erase(ix_manager_->get_index_name(tab_name, col_names));
 }
 

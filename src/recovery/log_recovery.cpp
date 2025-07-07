@@ -66,6 +66,28 @@ void RecoveryManager::analyze() {
                     lsn = newLog->lsn_;
                     break;
                 }
+                case LogType::CREATE_INDEX:{
+                    auto newLog = new CreateIndexLogRecord();
+                    newLog->deserialize(initBuffer + bOffest);
+                    lsnLen[newLog->lsn_] = newLog->log_tot_len_;
+                    lsnOffest[newLog->lsn_] = dOffest;
+                    bOffest += newLog->log_tot_len_;
+                    dOffest += newLog->log_tot_len_;
+                    activeTXN[newLog->log_tid_] = newLog->lsn_;
+                    dirtyPage.emplace_back(newLog->lsn_);
+                    lsn = newLog->lsn_;
+                }
+                case LogType::DROP_INDEX:{
+                    auto newLog = new DropIndexLogRecord();
+                    newLog->deserialize(initBuffer + bOffest);
+                    lsnLen[newLog->lsn_] = newLog->log_tot_len_;
+                    lsnOffest[newLog->lsn_] = dOffest;
+                    bOffest += newLog->log_tot_len_;
+                    dOffest += newLog->log_tot_len_;
+                    activeTXN[newLog->log_tid_] = newLog->lsn_;
+                    dirtyPage.emplace_back(newLog->lsn_);
+                    lsn = newLog->lsn_;
+                }
                 case LogType::INSERT: {
                     auto newLog = new InsertLogRecord();
                     newLog->deserialize(initBuffer + bOffest);
