@@ -38,29 +38,64 @@ class DeleteExecutor : public AbstractExecutor {
 
     std::unique_ptr<RmRecord> Next() override {
         for (auto it : rids_) {
+            // 在MVCC模式下，我们需要获取记录的原始数据来创建撤销日志
+            // 但删除操作本身应该总是执行，不管记录当前是否可见
+            
+            // 首先尝试获取可见版本用于索引删除和撤销日志
             auto ridRecord = fh_->get_record(it, context_);
-            if (ridRecord == nullptr) {
-                // 记录不可见或已被删除，跳过
-                continue;
-            }
-            RmRecord delete_record(ridRecord->size);
-            memcpy(delete_record.data, ridRecord->data, ridRecord->size);
-            //留了加索引相关的位置
-            for (auto &indexItem : tab_.indexes) {
-                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-                int length = indexItem.col_tot_len;
-                char key[length];
-                char *p = key;
-                for (int i = 0; i < indexItem.col_num; i++) {
-                    const char *move = ridRecord->data + indexItem.cols[i].offset;
-                    memcpy(p, move, indexItem.cols[i].len);
-                    p += indexItem.cols[i].len;
+            
+            if (ridRecord != nullptr) {
+                // 记录可见，正常处理索引删除
+                RmRecord delete_record(ridRecord->size);
+                memcpy(delete_record.data, ridRecord->data, ridRecord->size);
+                
+                //留了加索引相关的位置
+                for (auto &indexItem : tab_.indexes) {
+                    auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                    int length = indexItem.col_tot_len;
+                    char key[length];
+                    char *p = key;
+                    for (int i = 0; i < indexItem.col_num; i++) {
+                        const char *move = ridRecord->data + indexItem.cols[i].offset;
+                        memcpy(p, move, indexItem.cols[i].len);
+                        p += indexItem.cols[i].len;
+                    }
+                    indexHandler->delete_entry(key, context_->txn_);
                 }
-                indexHandler->delete_entry(key, context_->txn_);
+                
+                // 执行删除操作
+                fh_->delete_record(it, context_);
+                // 事务
+                context_->txn_->append_write_record(new WriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record));
+            } else {
+                // 记录不可见，但仍需要执行删除操作（在MVCC模式下这会创建撤销日志）
+                // 对于不可见的记录，我们需要直接读取物理记录来处理索引和撤销日志
+                RmPageHandle page_handle = fh_->fetch_page_handle(it.page_no);
+                if (Bitmap::is_set(page_handle.bitmap, it.slot_no)) {
+                    // 物理记录存在，读取原始数据
+                    char* slot = page_handle.get_slot(it.slot_no);
+                    RmRecord delete_record(fh_->get_file_hdr().record_size, slot);
+                    
+                    // 处理索引删除
+                    for (auto &indexItem : tab_.indexes) {
+                        auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                        int length = indexItem.col_tot_len;
+                        char key[length];
+                        char *p = key;
+                        for (int i = 0; i < indexItem.col_num; i++) {
+                            const char *move = slot + indexItem.cols[i].offset;
+                            memcpy(p, move, indexItem.cols[i].len);
+                            p += indexItem.cols[i].len;
+                        }
+                        indexHandler->delete_entry(key, context_->txn_);
+                    }
+                    
+                    // 执行删除操作
+                    fh_->delete_record(it, context_);
+                    // 事务
+                    context_->txn_->append_write_record(new WriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record));
+                }
             }
-            fh_->delete_record(it, context_);
-            // 事务
-            context_->txn_->append_write_record(new WriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record));
         }
         return nullptr;
     }
