@@ -236,7 +236,17 @@ class IndexScanExecutor : public AbstractExecutor {
     }
 
     std::unique_ptr<RmRecord> Next() override {
-        return fh_->get_record(rid_, context_);
+        // 在MVCC模式下，确保返回的记录对当前事务可见
+        auto record = fh_->get_record(rid_, context_);
+        if (record == nullptr) {
+            // 如果当前记录不可见，继续查找下一个可见记录
+            nextTuple();
+            if (is_end()) {
+                return nullptr;
+            }
+            return fh_->get_record(rid_, context_);
+        }
+        return record;
     }
 
     Rid &rid() override {
