@@ -294,6 +294,10 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                 // }
                 break;
             }
+            case WType::DELETE_INTENT: {
+                // 删除意图不需要实际的回滚操作，只需要从写集合中移除
+                break;
+            }
         }
         write_set->pop_back();
     }
@@ -648,6 +652,26 @@ void TransactionManager::GarbageCollection() {
             ++slot_iter;  // 移动到下一个槽位
         }
     }
+}
+
+bool TransactionManager::CheckDeleteIntentConflict(Transaction* current_txn, const std::string& table_name) {
+    if (concurrency_mode_ != ConcurrencyMode::MVCC) {
+        return false;  // 非MVCC模式不需要检查删除意图冲突
+    }
+    
+    std::unique_lock<std::mutex> lock(latch_);
+    for (auto& txn_pair : txn_map) {
+        if (txn_pair.first != current_txn->get_transaction_id()) {
+            auto write_set = txn_pair.second->get_write_set();
+            for (auto& write_record : *write_set) {
+                if (write_record->GetWriteType() == WType::DELETE_INTENT && 
+                    write_record->GetTableName() == table_name) {
+                    return true;  // 发现删除意图冲突
+                }
+            }
+        }
+    }
+    return false;  // 没有冲突
 }
 
 /**

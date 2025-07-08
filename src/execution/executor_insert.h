@@ -38,6 +38,15 @@ class InsertExecutor : public AbstractExecutor {
     };
 
     std::unique_ptr<RmRecord> Next() override {
+        // 在MVCC模式下检查是否存在删除意图冲突
+        if (context_->txn_ && context_->txn_mgr_ && 
+            context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+            // 检查当前活跃事务是否有删除意图
+            if (context_->txn_mgr_->CheckDeleteIntentConflict(context_->txn_, tab_name_)) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
+        }
+        
         // Make record buffer
         RmRecord rec(fh_->get_file_hdr().record_size);
         for (size_t i = 0; i < values_.size(); i++) {

@@ -37,6 +37,19 @@ class DeleteExecutor : public AbstractExecutor {
     }
 
     std::unique_ptr<RmRecord> Next() override {
+        // 如果没有找到匹配的记录，在MVCC模式下创建删除意图记录
+        if (rids_.empty() && context_->txn_ && context_->txn_mgr_ && 
+            context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+            // 创建一个虚拟的Rid来表示删除意图
+            Rid intent_rid;
+            intent_rid.page_no = -1;  // 使用特殊值表示这是删除意图
+            intent_rid.slot_no = -1;
+            
+            // 创建删除意图记录
+            context_->txn_->append_write_record(new WriteRecord(WType::DELETE_INTENT, tab_name_, intent_rid));
+            return nullptr;
+        }
+        
         for (auto it : rids_) {
             // 在MVCC模式下，我们需要获取记录的原始数据来创建撤销日志
             // 但删除操作本身应该总是执行，不管记录当前是否可见
