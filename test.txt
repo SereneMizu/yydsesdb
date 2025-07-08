@@ -1,0 +1,19 @@
+
+create table students(id int, name char(16), age int, gpa float);
+create index students(id);
+
+begin;
+insert into students values(2, 'Bob', 21, 3.5);
+insert into students values(1, 'Alice', 20, 3.8);
+
+commit;
+
+
+begin;
+insert into students values(4, 'David', 19, 3.2);
+insert into students values(3, 'Charlie', 22, 3.9);
+-- 不提交，直接crash
+crash;
+select * from students where id>=1;
+select * from students;
+show index from students;
