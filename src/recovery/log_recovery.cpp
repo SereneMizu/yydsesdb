@@ -84,7 +84,6 @@ void RecoveryManager::analyze() {
                 default:
                     break;
             }
-            
         }
         if (bytesRead < LOG_BUFFER_SIZE) break;
     }
@@ -133,9 +132,13 @@ void RecoveryManager::redo() {
                 if (undoList.find(newLog->log_tid_) == undoList.end()) {
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
-                    auto &table = sm_manager_->db_.get_table(tabName);
+                    auto& table = sm_manager_->db_.get_table(tabName);
                     Rid rid = handler->insert_record(newLog->insert_value_.data, nullptr);
-                    insertIndex(tabName, table, newLog->insert_value_.data, rid);
+                    try {
+                        insertIndex(tabName, table, newLog->insert_value_.data, rid);
+                    } catch (RMDBError& e) {
+                        handler->delete_record(rid, nullptr);
+                    }
                 }
                 clean(initbuffer, newLog);
                 break;
@@ -146,7 +149,7 @@ void RecoveryManager::redo() {
                 if (undoList.find(newLog->log_tid_) == undoList.end()) {
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
-                    auto &table = sm_manager_->db_.get_table(tabName);
+                    auto& table = sm_manager_->db_.get_table(tabName);
                     auto pageHandler = handler->fetch_page_handle(newLog->rid_.page_no);
                     if (pageHandler.page->get_page_lsn() < newLog->lsn_) {
                         auto record = handler->get_record(newLog->rid_, nullptr);
@@ -164,13 +167,18 @@ void RecoveryManager::redo() {
                 if (undoList.find(newLog->log_tid_) == undoList.end()) {
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
-                    auto &table = sm_manager_->db_.get_table(tabName);
+                    auto& table = sm_manager_->db_.get_table(tabName);
                     auto pageHandler = handler->fetch_page_handle(newLog->rid_.page_no);
                     if (pageHandler.page->get_page_lsn() < newLog->lsn_) {
                         auto oldRecord = handler->get_record(newLog->rid_, nullptr);
                         handler->update_record(newLog->rid_, newLog->new_value_.data, nullptr);
-                        deleteIndex(tabName, table, oldRecord->data);
-                        insertIndex(tabName, table, newLog->new_value_.data, newLog->rid_);
+                        deleteIndex(tabName, table, newLog->old_value_.data);
+                        try {
+                            insertIndex(tabName, table, newLog->new_value_.data, newLog->rid_);
+                        } catch (const std::exception& e) {
+                            handler->update_record(newLog->rid_, newLog->old_value_.data, nullptr);
+                             insertIndex(tabName, table, newLog->old_value_.data, newLog->rid_);
+                        }
                     }
                     buffer_pool_manager_->unpin_page(pageHandler.page->get_page_id(), true);
                 }
@@ -208,7 +216,7 @@ void RecoveryManager::undo() {
                     newLog->deserialize(initbuffer);
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
-                    auto &table = sm_manager_->db_.get_table(tabName);
+                    auto& table = sm_manager_->db_.get_table(tabName);
                     auto rec = handler->get_record(newLog->rid_, nullptr);
                     handler->delete_record(newLog->rid_, nullptr);
                     for (auto& index : table.indexes) {
@@ -230,18 +238,23 @@ void RecoveryManager::undo() {
                     newLog->deserialize(initbuffer);
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
-                    auto &table = sm_manager_->db_.get_table(tabName);
+                    auto& table = sm_manager_->db_.get_table(tabName);
                     handler->insert_record(newLog->delete_value_.data, nullptr);
-                    for (auto& index : table.indexes) {
-                        auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
-                        char* key = new char[index.col_tot_len];
-                        size_t offset = 0;
-                        for (size_t i = 0; i < index.col_num; ++i) {
-                            memcpy(key + offset, newLog->delete_value_.data + index.cols[i].offset, index.cols[i].len);
-                            offset += index.cols[i].len;
+                    try {
+                        for (auto& index : table.indexes) {
+                            auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
+                            char* key = new char[index.col_tot_len];
+                            size_t offset = 0;
+                            for (size_t i = 0; i < index.col_num; ++i) {
+                                memcpy(key + offset, newLog->delete_value_.data + index.cols[i].offset, index.cols[i].len);
+                                offset += index.cols[i].len;
+                            }
+                            ih->insert_entry(key, newLog->rid_, nullptr);
                         }
-                        ih->insert_entry(key, newLog->rid_, nullptr);
+                    } catch (const std::exception& e) {
+                        handler->delete_record(newLog->rid_, nullptr);
                     }
+
                     it = newLog->prev_lsn_;
                     clean(initbuffer, newLog);
                     break;
@@ -251,7 +264,7 @@ void RecoveryManager::undo() {
                     newLog->deserialize(initbuffer);
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
-                    auto &table = sm_manager_->db_.get_table(tabName);
+                    auto& table = sm_manager_->db_.get_table(tabName);
                     auto oldRecord = handler->get_record(newLog->rid_, nullptr);
                     handler->update_record(newLog->rid_, newLog->old_value_.data, nullptr);
                     for (auto& index : table.indexes) {
@@ -264,16 +277,22 @@ void RecoveryManager::undo() {
                         }
                         ih->delete_entry(key, nullptr);
                     }
-                    for (auto& index : table.indexes) {
-                        auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
-                        char* key = new char[index.col_tot_len];
-                        size_t offset = 0;
-                        for (size_t i = 0; i < index.col_num; ++i) {
-                            memcpy(key + offset, newLog->old_value_.data + index.cols[i].offset, index.cols[i].len);
-                            offset += index.cols[i].len;
+                    try {
+                        for (auto& index : table.indexes) {
+                            auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
+                            char* key = new char[index.col_tot_len];
+                            size_t offset = 0;
+                            for (size_t i = 0; i < index.col_num; ++i) {
+                                memcpy(key + offset, newLog->old_value_.data + index.cols[i].offset, index.cols[i].len);
+                                offset += index.cols[i].len;
+                            }
+                            ih->insert_entry(key, newLog->rid_, nullptr);
                         }
-                        ih->insert_entry(key, newLog->rid_, nullptr);
+                    } catch (const std::exception& e) {
+                        handler->update_record(newLog->rid_, newLog->new_value_.data, nullptr);
+                        insertIndex(tabName, table, newLog->new_value_.data, newLog->rid_);
                     }
+
                     it = newLog->prev_lsn_;
                     clean(initbuffer, newLog);
                     break;
