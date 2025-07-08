@@ -331,8 +331,8 @@ void SmManager::show_index(const std::string &tab_name, Context *context) {
     outfile.close();
 }
 
-void SmManager::createStaticPoint(){
-    auto logM =  disk_manager_->GetLogFd();
+void SmManager::createStaticPoint() {
+    auto logM = disk_manager_->GetLogFd();
     disk_manager_->close_file(logM);
     disk_manager_->destroy_file(LOG_FILE_NAME);
     disk_manager_->create_file(LOG_FILE_NAME);
@@ -346,27 +346,60 @@ void SmManager::createStaticPoint(){
     flush_meta();
 }
 
-int SmManager::get_table_cardinality(const std::string& tab_name) {
+int SmManager::get_table_cardinality(const std::string &tab_name) {
     if (db_.tabs_.find(tab_name) == db_.tabs_.end()) {
         throw TableNotFoundError(tab_name);
     }
-    
+
     auto it = fhs_.find(tab_name);
     if (it == fhs_.end()) {
         throw InternalError("File handle for table " + tab_name + " not found in cache.");
     }
-    RmFileHandle* file_handle = it->second.get();
-    
+    RmFileHandle *file_handle = it->second.get();
+
     RmFileHdr file_hdr = file_handle->get_file_hdr();
 
     int total_records = 0;
     for (int page_no = RM_FIRST_RECORD_PAGE; page_no < file_hdr.num_pages; ++page_no) {
         RmPageHandle page_handle = file_handle->fetch_page_handle(page_no);
-        
+
         total_records += page_handle.page_hdr->num_records;
 
         buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
     }
-    
+
     return total_records;
+}
+
+void SmManager::remakeIndex() {
+    std::map<std::string, TabMeta> tempTables;
+    for (auto &it : db_.tabs_) {
+        TabMeta middletab;
+        for(auto index:it.second.indexes){
+            IndexMeta indexToDelete;
+            indexToDelete.col_num = index.col_num;
+            indexToDelete.col_tot_len = index.col_tot_len;
+            for(auto col:index.cols){
+                indexToDelete.cols.push_back(col);
+            }
+            indexToDelete.cols = index.cols;
+            indexToDelete.tab_name = index.tab_name;
+            middletab.indexes.push_back(indexToDelete);
+        }
+        tempTables.emplace(it.first, middletab);
+    }
+    for (auto &it : db_.tabs_) {
+        for (auto index : it.second.indexes) {
+            drop_index(index.tab_name, index.cols, nullptr);
+        }
+    }
+    for (auto &it : tempTables) {
+        for (auto index : it.second.indexes) {
+            std::vector<std::string> col_names;
+            for (auto colomnMeta : index.cols) {
+                col_names.emplace_back(colomnMeta.name);
+            }
+            create_index(index.tab_name, col_names, nullptr);
+        }
+    }
 }

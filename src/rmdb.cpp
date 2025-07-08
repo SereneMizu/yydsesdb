@@ -384,6 +384,7 @@ int main(int argc, char **argv) {
         // Open database
         sm_manager->open_db(db_name);
         // recovery database
+        sm_manager->remakeIndex();
         recovery->analyze();
         recovery->redo();
         recovery->undo();

@@ -83,4 +83,6 @@ class SmManager {
     void drop_index(const std::string& tab_name, const std::vector<ColMeta>& col_names, Context* context);
 
     void createStaticPoint();
+
+    void remakeIndex();
 };
