@@ -43,34 +43,40 @@ void RecoveryManager::analyze() {
             switch (logType) {
                 case LogType::begin: {
                     newLog = new BeginLogRecord();
+                    processLogRecord(newLog, logType);
                     activeTXN[newLog->log_tid_] = newLog->lsn_;
                     break;
                 }
                 case LogType::commit: {
-                    auto newLog = new CommitLogRecord();
+                    newLog = new CommitLogRecord();
+                    processLogRecord(newLog, logType);
                     activeTXN.erase(newLog->log_tid_);
                     break;
                 }
                 case LogType::ABORT: {
-                    auto newLog = new AbortLogRecord();
+                    newLog = new AbortLogRecord();
+                    processLogRecord(newLog, logType);
                     activeTXN.erase(newLog->log_tid_);
                     undoList.insert(newLog->log_tid_);
                     break;
                 }
                 case LogType::INSERT: {
-                    auto newLog = new InsertLogRecord();
+                    newLog = new InsertLogRecord();
+                    processLogRecord(newLog, logType);
                     activeTXN[newLog->log_tid_] = newLog->lsn_;
                     dirtyPage.emplace_back(newLog->lsn_);
                     break;
                 }
                 case LogType::DELETE: {
-                    auto newLog = new DeleteLogRecord();
+                    newLog = new DeleteLogRecord();
+                    processLogRecord(newLog, logType);
                     activeTXN[newLog->log_tid_] = newLog->lsn_;
                     dirtyPage.emplace_back(newLog->lsn_);
                     break;
                 }
                 case LogType::UPDATE: {
-                    auto newLog = new UpdateLogRecord();
+                    newLog = new UpdateLogRecord();
+                    processLogRecord(newLog, logType);
                     activeTXN[newLog->log_tid_] = newLog->lsn_;
                     dirtyPage.emplace_back(newLog->lsn_);
                     break;
@@ -78,7 +84,7 @@ void RecoveryManager::analyze() {
                 default:
                     break;
             }
-            processLogRecord(newLog, logType);
+            
         }
         if (bytesRead < LOG_BUFFER_SIZE) break;
     }
