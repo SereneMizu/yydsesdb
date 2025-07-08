@@ -37,16 +37,25 @@ class DeleteExecutor : public AbstractExecutor {
     }
 
     std::unique_ptr<RmRecord> Next() override {
-        // 如果没有找到匹配的记录，在MVCC模式下创建删除意图记录
-        if (rids_.empty() && context_->txn_ && context_->txn_mgr_ && 
+        // 在MVCC模式下，总是创建删除意图记录，表示当前事务正在执行删除操作
+        if (context_->txn_ && context_->txn_mgr_ && 
             context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
             // 创建一个虚拟的Rid来表示删除意图
             Rid intent_rid;
             intent_rid.page_no = -1;  // 使用特殊值表示这是删除意图
             intent_rid.slot_no = -1;
             
+            // 检查插入冲突
+            if (context_->txn_mgr_->CheckInsertConflict(context_->txn_, tab_name_)) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
+            
             // 创建删除意图记录
             context_->txn_->append_write_record(new WriteRecord(WType::DELETE_INTENT, tab_name_, intent_rid));
+        }
+        
+        // 如果没有找到可见的匹配记录，直接返回
+        if (rids_.empty()) {
             return nullptr;
         }
         

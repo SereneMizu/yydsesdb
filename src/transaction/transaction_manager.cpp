@@ -664,9 +664,32 @@ bool TransactionManager::CheckDeleteIntentConflict(Transaction* current_txn, con
         if (txn_pair.first != current_txn->get_transaction_id()) {
             auto write_set = txn_pair.second->get_write_set();
             for (auto& write_record : *write_set) {
-                if (write_record->GetWriteType() == WType::DELETE_INTENT && 
+                // 检查删除意图和正在进行的删除操作
+                if ((write_record->GetWriteType() == WType::DELETE_INTENT || 
+                     write_record->GetWriteType() == WType::DELETE_TUPLE) && 
                     write_record->GetTableName() == table_name) {
-                    return true;  // 发现删除意图冲突
+                    return true;  // 发现删除冲突
+                }
+            }
+        }
+    }
+    return false;  // 没有冲突
+}
+
+bool TransactionManager::CheckInsertConflict(Transaction* current_txn, const std::string& table_name) {
+    if (concurrency_mode_ != ConcurrencyMode::MVCC) {
+        return false;  // 非MVCC模式不需要检查插入冲突
+    }
+    
+    std::unique_lock<std::mutex> lock(latch_);
+    for (auto& txn_pair : txn_map) {
+        if (txn_pair.first != current_txn->get_transaction_id()) {
+            auto write_set = txn_pair.second->get_write_set();
+            for (auto& write_record : *write_set) {
+                // 检查插入操作
+                if (write_record->GetWriteType() == WType::INSERT_TUPLE && 
+                    write_record->GetTableName() == table_name) {
+                    return true;  // 发现插入冲突
                 }
             }
         }
