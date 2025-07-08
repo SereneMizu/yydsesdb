@@ -276,8 +276,7 @@ void RecoveryManager::undo() {
         }
     }
 }
-template <typename LogRecordType>
-void clean(char* buffer, LogRecordType* log_record) {
+void RecoveryManager::clean(char* buffer, LogRecord* log_record) {
     delete[] buffer;
     delete log_record;
 }

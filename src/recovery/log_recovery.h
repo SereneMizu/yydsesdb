@@ -33,7 +33,7 @@ class RecoveryManager {
         buffer_pool_manager_ = buffer_pool_manager;
         sm_manager_ = sm_manager;
     }
-
+    void clean(char* buffer, LogRecord* log_record);
     void analyze();
     void redo();
     void undo();
