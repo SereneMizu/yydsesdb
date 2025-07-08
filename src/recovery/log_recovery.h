@@ -12,19 +12,22 @@ See the Mulan PSL v2 for more details. */
 
 #include <map>
 #include <unordered_map>
+
 #include "log_manager.h"
 #include "storage/disk_manager.h"
 #include "system/sm_manager.h"
 
 class RedoLogsInPage {
-public:
-    RedoLogsInPage() { table_file_ = nullptr; }
+   public:
+    RedoLogsInPage() {
+        table_file_ = nullptr;
+    }
     RmFileHandle* table_file_;
-    std::vector<lsn_t> redo_logs_;   // 在该page上需要redo的操作的lsn
+    std::vector<lsn_t> redo_logs_;  // 在该page上需要redo的操作的lsn
 };
 
 class RecoveryManager {
-public:
+   public:
     RecoveryManager(DiskManager* disk_manager, BufferPoolManager* buffer_pool_manager, SmManager* sm_manager) {
         disk_manager_ = disk_manager;
         buffer_pool_manager_ = buffer_pool_manager;
@@ -34,14 +37,17 @@ public:
     void analyze();
     void redo();
     void undo();
-private:
-    LogBuffer buffer_;                                              // 读入日志
-    DiskManager* disk_manager_;                                     // 用来读写文件
-    BufferPoolManager* buffer_pool_manager_;                        // 对页面进行读写
-    SmManager* sm_manager_;                                         // 访问数据库元数据
-    std::unordered_map<txn_id_t,lsn_t> activeTXN;
+    void deleteIndex(const std::string& tabName, TabMeta& table, const char* record_data);
+    void insertIndex(const std::string& tabName, TabMeta& table, const char* record_data, const Rid& rid);
+
+   private:
+    LogBuffer buffer_;                        // 读入日志
+    DiskManager* disk_manager_;               // 用来读写文件
+    BufferPoolManager* buffer_pool_manager_;  // 对页面进行读写
+    SmManager* sm_manager_;                   // 访问数据库元数据
+    std::unordered_map<txn_id_t, lsn_t> activeTXN;
+    std::unordered_set<txn_id_t> undoList;
     std::vector<lsn_t> dirtyPage;
-    std::unordered_map<lsn_t,int> lsnLen;
-    std::unordered_map<lsn_t,int> lsnOffest;
-    std::unordered_set<txn_id_t> rolled_backT; //不知道是否会运行
+    std::unordered_map<lsn_t, int> lsnLen;
+    std::unordered_map<lsn_t, int> lsnOffest;
 };

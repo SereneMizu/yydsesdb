@@ -82,9 +82,9 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         lock_manager_->unlock(txn, lock_set_it);
     }
     lock_set->clear();
-    auto commit_log = new CommitLogRecord(txn->get_transaction_id());
-    commit_log->prev_lsn_ = txn->get_prev_lsn();
-    txn->set_prev_lsn(log_manager->add_log_to_buffer(commit_log));
+    auto newLog = new CommitLogRecord(txn->get_transaction_id());
+    newLog->prev_lsn_ = txn->get_prev_lsn();
+    txn->set_prev_lsn(log_manager->add_log_to_buffer(newLog));
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::COMMITTED);
 }
@@ -174,9 +174,9 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
         lock_manager_->unlock(txn, lock_set_it);
     }
     lock_set->clear();
-    auto abort_log = new AbortLogRecord(txn->get_transaction_id());
-    abort_log->prev_lsn_ = txn->get_prev_lsn();
-    txn->set_prev_lsn(log_manager->add_log_to_buffer(abort_log));
+    auto newLog = new AbortLogRecord(txn->get_transaction_id());
+    newLog->prev_lsn_ = txn->get_prev_lsn();
+    txn->set_prev_lsn(log_manager->add_log_to_buffer(newLog));
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::ABORTED);
 }
