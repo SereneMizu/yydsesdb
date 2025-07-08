@@ -70,6 +70,9 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
     // MVCC: 为新插入的记录创建版本链接
     if (context && context->txn_ && context->txn_mgr_ &&
         context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        if (context->txn_mgr_->CheckWriteConflict(context->txn_, new_rid)) {
+            throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::UPGRADE_CONFLICT);
+        }
         // 为新插入的记录创建撤销日志，表示这是一个插入操作
         RmRecord empty_record;
         empty_record.size = 0;
