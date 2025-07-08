@@ -682,58 +682,31 @@ bool TransactionManager::CheckDeleteIntentConflict(Transaction* current_txn, con
  * @return true表示存在写入冲突，false表示无冲突
  */
 bool TransactionManager::CheckWriteConflict(Transaction* txn, Rid rid) {
-    timestamp_t read_ts = txn->get_read_ts();
-
-    // 递归检查版本链冲突的辅助函数
-    std::function<bool(std::optional<VersionUndoLink>)>
-        checkConflictRecursive = [&](std::optional<VersionUndoLink> version_link) -> bool {
-        // 检查版本链是否存在且有效
-        if (!version_link.has_value() || !version_link->prev_.IsValid()) {
-            return false;  // 无冲突：没有更多版本需要检查
-        }
-
-        // 检查是否为同一事务的操作
-        if (version_link->prev_.prev_txn_ == txn->get_transaction_id()) {
-            return false;  // 无冲突：同一事务可以多次修改自己的记录
-        }
-
-        // 获取撤销日志
-        auto undo_log = GetUndoLogOptional(version_link->prev_);
-        if (!undo_log.has_value()) {
-            return false;  // 无冲突：无法获取撤销日志，保守处理为无冲突
-        }
-
-        // 情况1：检查未提交事务冲突
-        if (version_link->in_progress_) {
-            std::unique_lock<std::mutex> lock(latch_);  // 加锁保护txn_map访问
-            // 检查创建该版本的事务是否仍在运行
-            if (txn_map.find(version_link->prev_.prev_txn_) != txn_map.end()) {
-                if (undo_log->operation_type_ == WType::DELETE_TUPLE) {
-                    // 多个删除操作是兼容的，不产生冲突
-                    return false;
-                }
-                return true;  // 存在冲突：另一个未提交事务正在修改此记录
-            }
-            // 该事务已结束，继续检查更旧的版本
-        } else {
-            // 情况2：检查已提交事务冲突
-            if (undo_log->ts_ != INVALID_TIMESTAMP && undo_log->ts_ > read_ts) {
-                return true;  // 存在冲突：违反快照隔离的可重复读要求
-            }
-        }
-
-        // 递归检查前一个版本
-        if (undo_log->prev_version_.IsValid()) {
-            VersionUndoLink prev_version_link{undo_log->prev_version_, false};
-            return checkConflictRecursive(prev_version_link);
-        }
-
-        return false;  // 无冲突：已检查完整个版本链
-    };
-
-    // 获取记录的版本链信息，开始递归检查
+    // Todo:
+    // 1. 获取当前元组最新的版本链
+    // 2. 判断是否存在该版本链
+    // 3. 如果存在，判断该版本链是否由正在执行的事务创建
+    // 4. 如果是正在执行的事务创建，则存在写冲突
+    // 5. 如果不是正在执行的事务创建，则判断该版本链的创建事务是否在当前事务的快照之后提交
+    // 6. 如果在当前事务的快照之后提交，则存在写冲突
+    // 7. 如果以上都不是，则不存在写冲突
     auto version_link = GetVersionLink(rid);
-    return checkConflictRecursive(version_link);
+    if (version_link.has_value()) {
+        if (version_link->in_progress_) {
+            if (version_link->prev_.prev_txn_ != txn->get_transaction_id()) {
+                return true;
+            }
+        } else {
+            std::shared_lock<std::shared_mutex> lock(committed_undo_logs_mutex_);
+            auto it = committed_undo_logs_.find(version_link->prev_.prev_txn_);
+            if (it != committed_undo_logs_.end()) {
+                if (it->second.commit_ts_ > txn->get_read_ts()) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
 }
 
 /**
