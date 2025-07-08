@@ -1195,12 +1195,12 @@ YY_RULE_SETUP
 #line 103 "lex.l"
 { return GEQ; }
 	YY_BREAK
-case 46:
+case 56:
 YY_RULE_SETUP
 #line 104 "lex.l"
 { return LEQ; }
 	YY_BREAK
-case 47:
+case 57:
 YY_RULE_SETUP
 #line 105 "lex.l"
 { return NEQ; }

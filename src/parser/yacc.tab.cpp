@@ -536,7 +536,7 @@ union yyalloc
 /* YYNTOKENS -- Number of terminals.  */
 #define YYNTOKENS  57
 /* YYNNTS -- Number of nonterminals.  */
-#define YYNNTS  32
+#define YYNNTS  41
 /* YYNRULES -- Number of rules.  */
 #define YYNRULES  80
 /* YYNSTATES -- Number of states.  */
@@ -653,7 +653,7 @@ yysymbol_name (yysymbol_kind_t yysymbol)
 
 /* YYPACT[STATE-NUM] -- Index in YYTABLE of the portion describing
    STATE-NUM.  */
-static const yytype_int8 yypact[] =
+static const yytype_int16 yypact[] =
 {
       51,     7,    -1,     9,   -29,    26,     4,   -29,   -16,   -36,
      -77,   -77,   -77,   -77,   -77,   -77,   -77,    43,    -8,   -77,
@@ -695,7 +695,7 @@ static const yytype_int8 yydefact[] =
 };
 
 /* YYPGOTO[NTERM-NUM].  */
-static const yytype_int8 yypgoto[] =
+static const yytype_int16 yypgoto[] =
 {
      -77,   -77,   -77,   -77,   -77,   -77,   -77,   -77,   -77,    64,
       35,   -77,   -77,   -76,    22,   -55,    -4,    -9,   -77,   -77,
@@ -1819,7 +1819,15 @@ yyreduce:
   case 27: /* dml: SELECT selector FROM tableList optWhereClause opt_order_clause  */
 #line 168 "/home/zkwyn/db/db2025/src/parser/yacc.y"
     {
-        (yyval.sv_node) = std::make_shared<SelectStmt>((yyvsp[-4].sv_cols), (yyvsp[-2].sv_strs), current_jointree, (yyvsp[-1].sv_conds), (yyvsp[0].sv_orderby));
+        (yyval.sv_node) = std::make_shared<SelectStmt>(
+            std::move((yyvsp[-6].sv_cols)),
+            std::move((yyvsp[-4].sv_strs)),
+            current_jointree,
+            std::move((yyvsp[-3].sv_conds)),
+            std::move((yyvsp[-2].orderby_clause_ptr)),
+            std::move((yyvsp[-1].sv_groupBy)),
+            std::move((yyvsp[0].sv_limit))
+        );
     }
 #line 1825 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
     break;
@@ -2066,6 +2074,7 @@ yyreduce:
 #line 328 "/home/zkwyn/db/db2025/src/parser/yacc.y"
     {
         (yyval.sv_expr) = std::static_pointer_cast<Expr>((yyvsp[0].sv_col));
+        (yyval.sv_expr)->is_agg = (yyvsp[0].sv_col)->is_agg;
     }
 #line 2071 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
     break;
@@ -2105,7 +2114,7 @@ yyreduce:
   case 63: /* selector: '*'  */
 #line 358 "/home/zkwyn/db/db2025/src/parser/yacc.y"
     {
-        (yyval.sv_cols) = {};
+        (yyval.sv_cols) = std::vector<std::shared_ptr<Col>>();
     }
 #line 2111 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
     break;
@@ -2169,7 +2178,7 @@ yyreduce:
   case 71: /* opt_order_clause: ORDER BY order_clause  */
 #line 404 "/home/zkwyn/db/db2025/src/parser/yacc.y"
     { 
-        (yyval.sv_orderby) = (yyvsp[0].sv_orderby); 
+        (yyval.orderby_clause_ptr) = std::make_shared<OrderBy>(std::move(*(yyvsp[0].orderby_item_vec_ptr))); 
     }
 #line 2175 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
     break;
@@ -2183,7 +2192,7 @@ yyreduce:
   case 73: /* order_clause: col opt_asc_desc  */
 #line 412 "/home/zkwyn/db/db2025/src/parser/yacc.y"
     { 
-        (yyval.sv_orderby) = std::make_shared<OrderBy>((yyvsp[-1].sv_col), (yyvsp[0].sv_orderby_dir));
+        (yyval.orderby_item_ptr) = std::make_shared<OrderByItem>((yyvsp[-1].sv_col), (yyvsp[0].sv_orderby_dir));
     }
 #line 2189 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
     break;
