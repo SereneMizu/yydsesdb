@@ -79,6 +79,11 @@ void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context)
             sm_manager_->show_index(x->tab_name_, context);
             break;
         }
+        case T_Static_point:
+        {
+// 这里还没有写静态检查点相关的方法
+            break;
+        }
         default:
             throw InternalError("Unexpected field type");
             break;

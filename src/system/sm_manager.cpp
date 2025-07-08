@@ -330,3 +330,6 @@ void SmManager::show_index(const std::string &tab_name, Context *context) {
     printer.print_separator(context);
     outfile.close();
 }
+void SmManager::createStaticPoint(){
+    
+}

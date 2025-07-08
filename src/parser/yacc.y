@@ -102,7 +102,7 @@ txnStmt:
     }
     |   CREATE STATIC_CHECKPOINT
     {
-        $$ = std::make_shared<TxnStaticCheckpoint>();
+        $$ = std::make_shared<StaticCheckpoint>();
     }
     | TXN_ROLLBACK
     {

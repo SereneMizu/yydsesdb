@@ -54,9 +54,8 @@ class Optimizer {
             // rollback;
             return std::make_shared<OtherPlan>(T_Transaction_rollback, std::string());
         }
-        else if(auto x = std::dynamic_pointer_cast<ast::TxnStaticCheckpoint>(query->parse)){
-            //这里还没有做。仍待处理
-            return nullptr;
+        else if(auto x = std::dynamic_pointer_cast<ast::StaticCheckpoint>(query->parse)){
+            return std::make_shared<OtherPlan>(T_Static_point, std::string());;
         }
         else if (auto x = std::dynamic_pointer_cast<ast::SetStmt>(query->parse)) {
             // Set Knob Plan

@@ -1715,7 +1715,7 @@ yyreduce:
   case 14: /* txnStmt: CREATE STATIC_CHECKPOINT  */
 #line 104 "/home/zkwyn/db/db2025/src/parser/yacc.y"
     {
-        (yyval.sv_node) = std::make_shared<TxnStaticCheckpoint>();
+        (yyval.sv_node) = std::make_shared<StaticCheckpoint>();
     }
 #line 1721 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
     break;
