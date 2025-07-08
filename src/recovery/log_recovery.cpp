@@ -133,7 +133,7 @@ void RecoveryManager::redo() {
                 if (undoList.find(newLog->log_tid_) == undoList.end()) {
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
-                    auto table = sm_manager_->db_.get_table(tabName);
+                    auto &table = sm_manager_->db_.get_table(tabName);
                     Rid rid = handler->insert_record(newLog->insert_value_.data, nullptr);
                     insertIndex(tabName, table, newLog->insert_value_.data, rid);
                 }
@@ -146,7 +146,7 @@ void RecoveryManager::redo() {
                 if (undoList.find(newLog->log_tid_) == undoList.end()) {
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
-                    auto table = sm_manager_->db_.get_table(tabName);
+                    auto &table = sm_manager_->db_.get_table(tabName);
                     auto pageHandler = handler->fetch_page_handle(newLog->rid_.page_no);
                     if (pageHandler.page->get_page_lsn() < newLog->lsn_) {
                         auto record = handler->get_record(newLog->rid_, nullptr);
@@ -164,7 +164,7 @@ void RecoveryManager::redo() {
                 if (undoList.find(newLog->log_tid_) == undoList.end()) {
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
-                    auto table = sm_manager_->db_.get_table(tabName);
+                    auto &table = sm_manager_->db_.get_table(tabName);
                     auto pageHandler = handler->fetch_page_handle(newLog->rid_.page_no);
                     if (pageHandler.page->get_page_lsn() < newLog->lsn_) {
                         auto oldRecord = handler->get_record(newLog->rid_, nullptr);
@@ -208,7 +208,7 @@ void RecoveryManager::undo() {
                     newLog->deserialize(initbuffer);
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
-                    auto table = sm_manager_->db_.get_table(tabName);
+                    auto &table = sm_manager_->db_.get_table(tabName);
                     auto rec = handler->get_record(newLog->rid_, nullptr);
                     handler->delete_record(newLog->rid_, nullptr);
                     for (auto& index : table.indexes) {
@@ -230,7 +230,7 @@ void RecoveryManager::undo() {
                     newLog->deserialize(initbuffer);
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
-                    auto table = sm_manager_->db_.get_table(tabName);
+                    auto &table = sm_manager_->db_.get_table(tabName);
                     handler->insert_record(newLog->delete_value_.data, nullptr);
                     for (auto& index : table.indexes) {
                         auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
@@ -251,7 +251,7 @@ void RecoveryManager::undo() {
                     newLog->deserialize(initbuffer);
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
-                    auto table = sm_manager_->db_.get_table(tabName);
+                    auto &table = sm_manager_->db_.get_table(tabName);
                     auto oldRecord = handler->get_record(newLog->rid_, nullptr);
                     handler->update_record(newLog->rid_, newLog->old_value_.data, nullptr);
                     for (auto& index : table.indexes) {
