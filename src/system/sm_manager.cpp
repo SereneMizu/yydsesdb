@@ -98,7 +98,6 @@ void SmManager::open_db(const std::string &db_name) {
         const std::string &tab_name = tableTab.first;
         fhs_.emplace(tab_name, rm_manager_->open_file(tab_name));
         for (auto &index : tableTab.second.indexes) {
-            std::cout << ix_manager_->get_index_name(index.tab_name, index.cols) << std::endl;
             ihs_.emplace(ix_manager_->get_index_name(index.tab_name, index.cols), ix_manager_->open_index(index.tab_name, index.cols));
         }
     }
@@ -369,4 +368,24 @@ int SmManager::get_table_cardinality(const std::string& tab_name) {
     }
     
     return total_records;
+}
+void SmManager::remakeIndex() {
+
+    auto tabs_copy = db_.tabs_;
+
+    for (auto const& [tab_name, tab_meta] : tabs_copy) {
+        for (auto const& index_meta : tab_meta.indexes) {
+            drop_index(tab_name, index_meta.cols, nullptr);
+        }
+    }
+
+    for (auto const& [tab_name, tab_meta] : tabs_copy) {
+        for (auto const& index_meta : tab_meta.indexes) {
+            std::vector<std::string> col_names;
+            for (auto const& col : index_meta.cols) {
+                col_names.push_back(col.name);
+            }
+            create_index(tab_name, col_names, nullptr);
+        }
+    }
 }
