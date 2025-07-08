@@ -79,11 +79,6 @@ void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context)
             sm_manager_->show_index(x->tab_name_, context);
             break;
         }
-        case T_Static_point:
-        {
-// 这里还没有写静态检查点相关的方法
-            break;
-        }
         default:
             throw InternalError("Unexpected field type");
             break;
@@ -126,6 +121,10 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
             case T_Transaction_abort: {
                 context->txn_ = txn_mgr_->get_transaction(*txn_id);
                 txn_mgr_->abort(context->txn_, context->log_mgr_);
+                break;
+            }
+            case T_Static_point:{
+                sm_manager_->createStaticPoint();
                 break;
             }
             default:

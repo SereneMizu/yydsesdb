@@ -437,7 +437,7 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
     } else if (auto x = std::dynamic_pointer_cast<ast::ShowIndex>(query->parse)) {
         plannerRoot = std::make_shared<DDLPlan>(T_ShowIndex, x->tab_name, std::vector<std::string>(), std::vector<ColDef>());
     } else if(auto x = std::dynamic_pointer_cast<ast::StaticCheckpoint>(query->parse)){
-        plannerRoot = std::make_shared<DDLPlan>(T_Static_point, std::vector<std::string>(), std::vector<ColDef>());
+        plannerRoot = std::make_shared<StaticPointPlan>(T_Static_point);
     }
     else if (auto x = std::dynamic_pointer_cast<ast::DeleteStmt>(query->parse)) {
         // delete;

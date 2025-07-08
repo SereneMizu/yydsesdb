@@ -165,6 +165,13 @@ class DDLPlan : public Plan {
     std::vector<ColDef> cols_;
 };
 
+class StaticPointPlan : public Plan {
+   public:
+   StaticPointPlan(PlanTag tag) {
+        Plan::tag = tag;
+    }
+
+};
 // help; show tables; desc tables; begin; abort; commit; rollback语句对应的plan
 class OtherPlan : public Plan {
    public:
