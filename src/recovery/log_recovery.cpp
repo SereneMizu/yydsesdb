@@ -254,26 +254,9 @@ void RecoveryManager::undo() {
                     auto &table = sm_manager_->db_.get_table(tabName);
                     auto oldRecord = handler->get_record(newLog->rid_, nullptr);
                     handler->update_record(newLog->rid_, newLog->old_value_.data, nullptr);
-                    for (auto& index : table.indexes) {
-                        auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
-                        char* key = new char[index.col_tot_len];
-                        size_t offset = 0;
-                        for (size_t i = 0; i < index.col_num; ++i) {
-                            memcpy(key + offset, newLog->new_value_.data + index.cols[i].offset, index.cols[i].len);
-                            offset += index.cols[i].len;
-                        }
-                        ih->delete_entry(key, nullptr);
-                    }
-                    for (auto& index : table.indexes) {
-                        auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
-                        char* key = new char[index.col_tot_len];
-                        size_t offset = 0;
-                        for (size_t i = 0; i < index.col_num; ++i) {
-                            memcpy(key + offset, newLog->old_value_.data + index.cols[i].offset, index.cols[i].len);
-                            offset += index.cols[i].len;
-                        }
-                        ih->insert_entry(key, newLog->rid_, nullptr);
-                    }
+                    deleteIndex(tabName, table, newLog->new_value_.data);
+                    insertIndex(tabName, table, newLog->old_value_.data, newLog->rid_);
+
                     it = newLog->prev_lsn_;
                     clean(initbuffer, newLog);
                     break;
