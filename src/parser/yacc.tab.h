@@ -94,11 +94,21 @@ extern int yydebug;
     NEQ = 295,                     /* NEQ  */
     GEQ = 296,                     /* GEQ  */
     T_EOF = 297,                   /* T_EOF  */
-    IDENTIFIER = 298,              /* IDENTIFIER  */
-    VALUE_STRING = 299,            /* VALUE_STRING  */
-    VALUE_INT = 300,               /* VALUE_INT  */
-    VALUE_FLOAT = 301,             /* VALUE_FLOAT  */
-    VALUE_BOOL = 302               /* VALUE_BOOL  */
+    AVG = 298,                     /* AVG  */
+    SUM = 299,                     /* SUM  */
+    COUNT = 300,                   /* COUNT  */
+    MAX = 301,                     /* MAX  */
+    MIN = 302,                     /* MIN  */
+    AS = 303,                      /* AS  */
+    GROUP = 304,                   /* GROUP  */
+    HAVING = 305,                  /* HAVING  */
+    LIMIT = 306,                   /* LIMIT  */
+    EXPLAIN = 307,                 /* EXPLAIN  */
+    IDENTIFIER = 308,              /* IDENTIFIER  */
+    VALUE_STRING = 309,            /* VALUE_STRING  */
+    VALUE_INT = 310,               /* VALUE_INT  */
+    VALUE_FLOAT = 311,             /* VALUE_FLOAT  */
+    VALUE_BOOL = 312               /* VALUE_BOOL  */
   };
   typedef enum yytokentype yytoken_kind_t;
 #endif
