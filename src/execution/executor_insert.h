@@ -53,6 +53,13 @@ class InsertExecutor : public AbstractExecutor {
             memcpy(rec.data + col.offset, val.raw->data, col.len);
         }
         
+        // 检查当前事务内部是否存在重复插入
+        if (context_->txn_ && context_->txn_mgr_) {
+            if (context_->txn_mgr_->CheckSelfDuplicateInsert(context_->txn_, tab_name_, rec)) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
+        }
+        
         // 在MVCC模式下进行冲突检测
         if (context_->txn_ && context_->txn_mgr_ &&
             context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {

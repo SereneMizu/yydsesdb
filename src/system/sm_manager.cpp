@@ -283,14 +283,10 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<std::s
     if (!db_.is_table(tab_name)) {
         throw TableNotFoundError(tab_name);
     }
-    std::cout << "开始close_index" << std::endl;
     auto indexName = ix_manager_->get_index_name(tab_name, col_names);
     auto indexId = ihs_.at(indexName).get();
-    std::cout << "开始拿at" << std::endl;
     ix_manager_->close_index(indexId);
-    std::cout << "开始destroy_index" << std::endl;
     ix_manager_->destroy_index(tab_name, col_names);
-    std::cout << "开始erase" << std::endl;
     db_.get_table(tab_name).indexes.erase(db_.get_table(tab_name).get_index_meta(col_names));
     ihs_.erase(ix_manager_->get_index_name(tab_name, col_names));
 }

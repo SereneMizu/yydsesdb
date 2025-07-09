@@ -723,6 +723,24 @@ bool TransactionManager::CheckDuplicateInsertConflict(Transaction* current_txn, 
     return false;  // 没有冲突
 }
 
+bool TransactionManager::CheckSelfDuplicateInsert(Transaction* current_txn, const std::string& table_name, const RmRecord& record) {
+    // 检查当前事务自己的写集合中是否已经存在相同的记录
+    auto write_set = current_txn->get_write_set();
+    for (auto& write_record : *write_set) {
+        // 检查插入操作并比较记录内容
+        if (write_record->GetWriteType() == WType::INSERT_TUPLE && 
+            write_record->GetTableName() == table_name) {
+            // 比较记录内容是否相同
+            const auto& other_record = write_record->GetRecord();
+            if (record.size == other_record.size && 
+                memcmp(record.data, other_record.data, record.size) == 0) {
+                return true;  // 发现当前事务内部的重复插入
+            }
+        }
+    }
+    return false;  // 没有重复
+}
+
 /**
  * @brief 检查写入冲突，用于MVCC快照隔离
  * 支持递归检查版本链，确保在多层版本链中正确检测冲突
