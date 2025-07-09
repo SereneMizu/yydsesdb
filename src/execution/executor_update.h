@@ -76,7 +76,6 @@ class UpdateExecutor : public AbstractExecutor {
                 memcpy(newItem.get() + col_meta->offset, value.raw->data, col_meta->len);
             }
 
-            // 先检查新索引键是否冲突，避免删除旧索引后发现冲突导致数据丢失
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(
                     sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
@@ -91,7 +90,6 @@ class UpdateExecutor : public AbstractExecutor {
 
                 std::vector<Rid> exists;
                 if (indexHandler->get_value(key, &exists, context_->txn_)) {
-                    // 检查是否有其他记录使用相同的索引键
                     for (auto &rid : exists) {
                         if (!(rid == it)) {
                             throw RMDBError("index already exists");
@@ -99,7 +97,6 @@ class UpdateExecutor : public AbstractExecutor {
                     }
                 }
             }
-            // 确认无冲突后，删除旧索引项
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
                 int length = indexItem.col_tot_len;
@@ -125,7 +122,6 @@ class UpdateExecutor : public AbstractExecutor {
                 indexHandler->insert_entry(key, it, context_->txn_);
             }
             fh_->update_record(it, newItem.get(), context_);
-            // 事务
             RmRecord newRecord(record->size);
             memcpy(newRecord.data, newItem.get(), record->size);
             context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));

@@ -97,18 +97,19 @@ void SmManager::open_db(const std::string &db_name) {
     for (auto &table_entry : db_.tabs_) {
         const std::string &tab_name = table_entry.first;
         fhs_.emplace(tab_name, rm_manager_->open_file(tab_name));
+        
 
         // Make a copy of the indexes to iterate over, to avoid iterator invalidation
         auto indexes_copy = table_entry.second.indexes;
         for (auto &index : indexes_copy) {
             ihs_.emplace(ix_manager_->get_index_name(index.tab_name, index.cols),
                          ix_manager_->open_index(index.tab_name, index.cols));
-            std::vector<std::string> col_names;
-            for (auto &col : index.cols) {
-                col_names.emplace_back(col.name);
-            }
-            drop_index(tab_name, col_names, nullptr);
-            create_index(tab_name, col_names, nullptr);
+            // std::vector<std::string> col_names;
+            // for (auto &col : index.cols) {
+            //     col_names.emplace_back(col.name);
+            // }
+            // drop_index(tab_name, col_names, nullptr);
+            // create_index(tab_name, col_names, nullptr);
         }
     }
 }
@@ -278,7 +279,13 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
             memcpy(key.get() + indexOffset, curRecord->data + curIndex.cols[i].offset, curIndex.cols[i].len);
             indexOffset += curIndex.cols[i].len;
         }
-        indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
+        if(context){
+             indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
+        }
+        else{
+            indexHandler->insert_entry(key.get(), indexScan.rid(), nullptr);
+        }
+       
     }
     ihs_.emplace(ix_manager_->get_index_name(tab_name, ColomnMetas), std::move(indexHandler));
     flush_meta();
@@ -353,6 +360,22 @@ void SmManager::createStaticPoint(){
         ix_manager_->flush(start.second.get());
     }
     flush_meta();
+}
+void SmManager::newIndex(){
+    for (auto &table_entry : db_.tabs_) {
+        const std::string &tab_name = table_entry.first;
+        auto indexes_copy = table_entry.second.indexes;
+        for (auto &index : indexes_copy) {
+            ihs_.emplace(ix_manager_->get_index_name(index.tab_name, index.cols),
+                         ix_manager_->open_index(index.tab_name, index.cols));
+            std::vector<std::string> col_names;
+            for (auto &col : index.cols) {
+                col_names.emplace_back(col.name);
+            }
+            drop_index(tab_name, col_names, nullptr);
+            create_index(tab_name, col_names, nullptr);
+        }
+    }
 }
 
 int SmManager::get_table_cardinality(const std::string& tab_name) {
