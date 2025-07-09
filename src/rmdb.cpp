@@ -190,7 +190,7 @@ void *client_handler(void *sock_fd) {
                 // 不是EXPLAIN
                 if (!is_explain_query) {
                     try {
-                        printf("开始 try\n");
+
                         // analyze and rewrite
                         //main：构造语义树
                         std::shared_ptr<Query> query = analyze->do_analyze(ast::parse_tree);
@@ -198,21 +198,15 @@ void *client_handler(void *sock_fd) {
                         finish_analyze = true;
                         pthread_mutex_unlock(buffer_mutex);
                         // 优化器
-                        printf("开始 优化\n");
                         //main：优化器生成逻辑计划
                         std::shared_ptr<Plan> plan = optimizer->plan_query(query, context);
-                        printf("结束 优化\n");
                         // portal
-                        printf("开始 portal\n");
                         //main：执行
                         std::shared_ptr<PortalStmt> portalStmt = portal->start(plan, context);
                         //main：获取结果
-                        std::cout << "开始 portal run" << std::endl;
                         portal->run(portalStmt, ql_manager.get(), &txn_id, context);
-                        printf("开始 portal drop\n");
                         portal->drop();
                     } catch (TransactionAbortException &e) {
-                        printf("开始 TransactionAbortException\n");
                         // 事务需要回滚，需要把abort信息返回给客户端并写入output.txt文件中
                         std::string str = "abort\n";
                         memcpy(data_send, str.c_str(), str.length());
@@ -228,7 +222,6 @@ void *client_handler(void *sock_fd) {
                         outfile << str;
                         outfile.close();
                     } catch (RMDBError &e) {
-                        printf("开始 RMDBError\n");
 
                         // 遇到异常，需要打印failure到output.txt文件中，并发异常信息返回给客户端
                         std::cerr << e.what() << std::endl;

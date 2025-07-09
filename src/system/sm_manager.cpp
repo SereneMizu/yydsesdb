@@ -347,10 +347,10 @@ void SmManager::createStaticPoint(){
     disk_manager_->create_file(LOG_FILE_NAME);
     disk_manager_->SetLogFd(-1);
     for (auto &start : fhs_) {
-        rm_manager_->close_file(start.second.get());
+        rm_manager_->flush(start.second.get());
     }
     for (auto &start : ihs_) {
-        ix_manager_->close_index(start.second.get());
+        ix_manager_->flush(start.second.get());
     }
     flush_meta();
 }
