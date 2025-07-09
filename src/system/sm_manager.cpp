@@ -278,7 +278,13 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
             memcpy(key.get() + indexOffset, curRecord->data + curIndex.cols[i].offset, curIndex.cols[i].len);
             indexOffset += curIndex.cols[i].len;
         }
-        indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
+        if(context){
+            indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
+        }
+        else{
+            indexHandler->insert_entry(key.get(), indexScan.rid(), nullptr);
+        }
+        
     }
     ihs_.emplace(ix_manager_->get_index_name(tab_name, ColomnMetas), std::move(indexHandler));
     flush_meta();

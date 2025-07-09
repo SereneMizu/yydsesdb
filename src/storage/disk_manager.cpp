@@ -165,11 +165,11 @@ void DiskManager::close_file(int fd) {
     // Todo:
     // 调用close()函数
     // 注意不能关闭未打开的文件，并且需要更新文件打开列表
-    const std::string path = fd2path_[fd];
-
-    if (fd2path_.count(fd)) {
-        close(fd);
+    if (fd2path_.find(fd) == fd2path_.end()) {
+        return;  // 如果fd不存在，直接返回
     }
+    const std::string path = fd2path_.at(fd);
+    close(fd);
     fd2path_.erase(fd);
     path2fd_.erase(path);
 }
