@@ -94,18 +94,21 @@ void SmManager::open_db(const std::string &db_name) {
     std::ifstream fs(DB_META_NAME);
     fs >> db_;
     fs.close();
-    for (auto &tableTab : db_.tabs_) {
-        const std::string &tab_name = tableTab.first;
+    for (auto &table_entry : db_.tabs_) {
+        const std::string &tab_name = table_entry.first;
         fhs_.emplace(tab_name, rm_manager_->open_file(tab_name));
-        for (auto &index : tableTab.second.indexes) {
-            ihs_.emplace(ix_manager_->get_index_name(index.tab_name, index.cols), ix_manager_->open_index(index.tab_name, index.cols));
-            auto indexName = ix_manager_->get_index_name(tab_name, index.cols);
+
+        // Make a copy of the indexes to iterate over, to avoid iterator invalidation
+        auto indexes_copy = table_entry.second.indexes;
+        for (auto &index : indexes_copy) {
+            ihs_.emplace(ix_manager_->get_index_name(index.tab_name, index.cols),
+                         ix_manager_->open_index(index.tab_name, index.cols));
             std::vector<std::string> col_names;
             for (auto &col : index.cols) {
                 col_names.emplace_back(col.name);
             }
-            drop_index(tab_name,index.cols,nullptr);
-            create_index(tab_name,col_names,nullptr);
+            drop_index(tab_name, col_names, nullptr);
+            create_index(tab_name, col_names, nullptr);
         }
     }
 }
