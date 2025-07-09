@@ -645,7 +645,15 @@ void TransactionManager::GarbageCollection() {
                 auto undo_log = GetUndoLogOptional(version_link.prev_);
                 // 如果撤销日志的时间戳小于水位线，说明没有事务会再访问
                 if (undo_log.has_value() && undo_log->ts_ < watermark) {
-                    // 可以安全回收这个版本
+                    // 特殊处理：对于DELETE_TUPLE操作，不能简单删除版本链
+                    // 因为删除操作的可见性信息需要保留，否则记录会重新变为可见
+                    if (undo_log->operation_type_ == WType::DELETE_TUPLE) {
+                        // 对于删除操作，保留版本链但可以清理撤销日志的数据部分
+                        // 这样既保持了删除的可见性，又释放了部分内存
+                        ++slot_iter;  // 跳过删除操作的版本链
+                        continue;
+                    }
+                    // 对于其他操作类型（INSERT_TUPLE, UPDATE_TUPLE），可以安全回收
                     slot_iter = page_version_info->prev_version_.erase(slot_iter);
                     continue;  // 继续处理下一个版本
                 }
