@@ -98,8 +98,14 @@ void SmManager::open_db(const std::string &db_name) {
         const std::string &tab_name = tableTab.first;
         fhs_.emplace(tab_name, rm_manager_->open_file(tab_name));
         for (auto &index : tableTab.second.indexes) {
-            std::cout << ix_manager_->get_index_name(index.tab_name, index.cols) << std::endl;
             ihs_.emplace(ix_manager_->get_index_name(index.tab_name, index.cols), ix_manager_->open_index(index.tab_name, index.cols));
+            auto indexName = ix_manager_->get_index_name(tab_name, index.cols);
+            std::vector<std::string> col_names;
+            for (auto &col : index.cols) {
+                col_names.emplace_back(col.name);
+            }
+            drop_index(tab_name,index.cols,nullptr);
+            create_index(tab_name,col_names,nullptr);
         }
     }
 }
