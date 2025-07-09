@@ -134,6 +134,11 @@ void SmManager::close_db() {
         ix_manager_->close_index(start.second.get());
     }
     flush_meta();
+    auto logM =  disk_manager_->GetLogFd();
+    disk_manager_->close_file(logM);
+    disk_manager_->destroy_file(LOG_FILE_NAME);
+    disk_manager_->create_file(LOG_FILE_NAME);
+    disk_manager_->SetLogFd(-1);
     db_.tabs_.clear();
     db_.name_.clear();
     ihs_.clear();
