@@ -73,7 +73,6 @@ class SeqScanExecutor : public AbstractExecutor {
             bool judge = true;
             rid_ = scan_->rid();
             auto RecordPtr = fh_->get_record(rid_, context_);
-            // 在MVCC模式下，如果记录不可见则跳过
             if (RecordPtr == nullptr) {
                 scan_->next();
                 continue;
@@ -101,7 +100,6 @@ class SeqScanExecutor : public AbstractExecutor {
             bool judge = true;
             rid_ = scan_->rid();
             auto RecordPtr = fh_->get_record(rid_, context_);
-            // 在MVCC模式下，如果记录不可见则跳过
             if (RecordPtr == nullptr) {
                 scan_->next();
                 continue;
@@ -119,10 +117,8 @@ class SeqScanExecutor : public AbstractExecutor {
         }
     }
     std::unique_ptr<RmRecord> Next() override {
-        // 在MVCC模式下，确保返回的记录对当前事务可见
         auto record = fh_->get_record(rid_, context_);
         if (record == nullptr) {
-            // 如果当前记录不可见，继续查找下一个可见记录
             nextTuple();
             if (is_end()) {
                 return nullptr;

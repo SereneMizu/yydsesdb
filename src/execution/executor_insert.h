@@ -52,17 +52,13 @@ class InsertExecutor : public AbstractExecutor {
             val.init_raw(col.len);
             memcpy(rec.data + col.offset, val.raw->data, col.len);
         }
-        
-        // 检查当前事务内部是否存在重复插入
-        if (context_->txn_ && context_->txn_mgr_) {
+
+        if (context_->txn_ && context_->txn_mgr_ &&
+            context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+            // 检查当前事务内部是否存在重复插入
             if (context_->txn_mgr_->CheckSelfDuplicateInsert(context_->txn_, tab_name_, rec)) {
                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
             }
-        }
-        
-        // 在MVCC模式下进行冲突检测
-        if (context_->txn_ && context_->txn_mgr_ &&
-            context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
             // 检查是否存在删除意图冲突
             if (context_->txn_mgr_->CheckDeleteIntentConflict(context_->txn_, tab_name_)) {
                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
@@ -71,15 +67,11 @@ class InsertExecutor : public AbstractExecutor {
             if (context_->txn_mgr_->CheckDuplicateInsertConflict(context_->txn_, tab_name_, rec)) {
                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
             }
-        }
-        
-        // 检查表中是否已存在相同的记录（包括已提交的记录）
-        if (context_->txn_ && context_->txn_mgr_) {
             if (context_->txn_mgr_->CheckTableDuplicateRecord(context_->txn_, tab_name_, rec)) {
                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
             }
         }
-        
+
         for (auto &indexItem : tab_.indexes) {
             auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
             int length = indexItem.col_tot_len;
