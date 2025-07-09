@@ -697,6 +697,32 @@ bool TransactionManager::CheckInsertConflict(Transaction* current_txn, const std
     return false;  // 没有冲突
 }
 
+bool TransactionManager::CheckDuplicateInsertConflict(Transaction* current_txn, const std::string& table_name, const RmRecord& record) {
+    if (concurrency_mode_ != ConcurrencyMode::MVCC) {
+        return false;  // 非MVCC模式不需要检查重复插入冲突
+    }
+    
+    std::unique_lock<std::mutex> lock(latch_);
+    for (auto& txn_pair : txn_map) {
+        if (txn_pair.first != current_txn->get_transaction_id()) {
+            auto write_set = txn_pair.second->get_write_set();
+            for (auto& write_record : *write_set) {
+                // 检查插入操作并比较记录内容
+                if (write_record->GetWriteType() == WType::INSERT_TUPLE && 
+                    write_record->GetTableName() == table_name) {
+                    // 比较记录内容是否相同
+                    const auto& other_record = write_record->GetRecord();
+                    if (record.size == other_record.size && 
+                        memcmp(record.data, other_record.data, record.size) == 0) {
+                        return true;  // 发现相同记录的插入冲突
+                    }
+                }
+            }
+        }
+    }
+    return false;  // 没有冲突
+}
+
 /**
  * @brief 检查写入冲突，用于MVCC快照隔离
  * 支持递归检查版本链，确保在多层版本链中正确检测冲突

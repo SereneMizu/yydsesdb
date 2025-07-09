@@ -160,6 +160,9 @@ class TransactionManager {
     /** @brief 检查是否存在插入冲突 */
     bool CheckInsertConflict(Transaction* current_txn, const std::string& table_name);
 
+    /** @brief 检查是否存在相同记录的插入冲突 */
+    bool CheckDuplicateInsertConflict(Transaction* current_txn, const std::string& table_name, const RmRecord& record);
+
     struct PageVersionInfo {
         std::shared_mutex mutex_;
         /** 存储所有槽的先前版本信息。注意：不要使用 `[x]` 来访问它，因为

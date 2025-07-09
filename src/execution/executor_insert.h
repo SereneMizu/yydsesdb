@@ -38,30 +38,34 @@ class InsertExecutor : public AbstractExecutor {
     };
 
     std::unique_ptr<RmRecord> Next() override {
-        // 在MVCC模式下检查是否存在删除意图冲突
-        if (context_->txn_ && context_->txn_mgr_ && 
-            context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
-            // 检查当前活跃事务是否有删除意图
-            if (context_->txn_mgr_->CheckDeleteIntentConflict(context_->txn_, tab_name_)) {
-                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-            }
-        }
-        
         // Make record buffer
         RmRecord rec(fh_->get_file_hdr().record_size);
         for (size_t i = 0; i < values_.size(); i++) {
             auto &col = tab_.cols[i];
             auto &val = values_[i];
-            if(col.type == TYPE_FLOAT && val.type == TYPE_INT){
+            if (col.type == TYPE_FLOAT && val.type == TYPE_INT) {
                 val.type = TYPE_FLOAT;
                 val.set_float(val.int_val);
-            }
-            else if (col.type != val.type) {
+            } else if (col.type != val.type) {
                 throw IncompatibleTypeError(coltype2str(col.type), coltype2str(val.type));
             }
             val.init_raw(col.len);
             memcpy(rec.data + col.offset, val.raw->data, col.len);
         }
+        
+        // 在MVCC模式下进行冲突检测
+        if (context_->txn_ && context_->txn_mgr_ &&
+            context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+            // 检查是否存在删除意图冲突
+            if (context_->txn_mgr_->CheckDeleteIntentConflict(context_->txn_, tab_name_)) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
+            // 检查是否存在相同记录的插入冲突
+            if (context_->txn_mgr_->CheckDuplicateInsertConflict(context_->txn_, tab_name_, rec)) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
+        }
+        
         for (auto &indexItem : tab_.indexes) {
             auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
             int length = indexItem.col_tot_len;
@@ -80,7 +84,7 @@ class InsertExecutor : public AbstractExecutor {
         // Insert into record file
         rid_ = fh_->insert_record(rec.data, context_);
         // 事务
-        context_->txn_->append_write_record(new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_));
+        context_->txn_->append_write_record(new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_, rec));
         // Insert into index
         for (size_t i = 0; i < tab_.indexes.size(); ++i) {
             auto &index = tab_.indexes[i];
