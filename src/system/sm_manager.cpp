@@ -221,6 +221,30 @@ void SmManager::create_table(const std::string &tab_name, const std::vector<ColD
     flush_meta();
 }
 
+void SmManager::rebuild_all_indexes() {
+    // 遍历所有表
+    for (auto &table_entry : db_.tabs_) {
+        const std::string &tab_name = table_entry.first;
+        TabMeta &table_meta = table_entry.second;
+
+        // 创建当前表所有索引的副本，以避免在迭代时修改集合
+        auto indexes_copy = table_meta.indexes;
+        for (auto &index_meta : indexes_copy) {
+            // 提取索引的列名
+            std::vector<std::string> col_names;
+            for (const auto &col_meta : index_meta.cols) {
+                col_names.push_back(col_meta.name);
+            }
+
+            // 删除现有索引
+            drop_index(tab_name, col_names, nullptr);
+
+            // 重新创建索引
+            create_index(tab_name, col_names, nullptr);
+        }
+    }
+}
+
 /**
  * @description: 删除表
  * @param {string&} tab_name 表的名称
@@ -361,22 +385,7 @@ void SmManager::createStaticPoint(){
     }
     flush_meta();
 }
-void SmManager::newIndex(){
-    for (auto &table_entry : db_.tabs_) {
-        const std::string &tab_name = table_entry.first;
-        auto indexes_copy = table_entry.second.indexes;
-        for (auto &index : indexes_copy) {
-            ihs_.emplace(ix_manager_->get_index_name(index.tab_name, index.cols),
-                         ix_manager_->open_index(index.tab_name, index.cols));
-            std::vector<std::string> col_names;
-            for (auto &col : index.cols) {
-                col_names.emplace_back(col.name);
-            }
-            drop_index(tab_name, col_names, nullptr);
-            create_index(tab_name, col_names, nullptr);
-        }
-    }
-}
+
 
 int SmManager::get_table_cardinality(const std::string& tab_name) {
     if (db_.tabs_.find(tab_name) == db_.tabs_.end()) {

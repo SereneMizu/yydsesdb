@@ -88,6 +88,7 @@ void RecoveryManager::analyze() {
         }
         if (bytesRead < LOG_BUFFER_SIZE) break;
     }
+    sm_manager_->rebuild_all_indexes();
 }
 
 /**
@@ -211,6 +212,7 @@ void RecoveryManager::undo() {
             }
         }
     }
+    sm_manager_->rebuild_all_indexes();
 }
 void RecoveryManager::clean(char* buffer, LogRecord* log_record) {
     delete[] buffer;

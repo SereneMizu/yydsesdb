@@ -84,5 +84,7 @@ class SmManager {
 
     void createStaticPoint();
 
-    void newIndex();
+
+
+    void rebuild_all_indexes();
 };
