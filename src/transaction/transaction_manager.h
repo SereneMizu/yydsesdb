@@ -166,6 +166,9 @@ class TransactionManager {
     /** @brief 检查当前事务内部是否存在相同记录的插入 */
     bool CheckSelfDuplicateInsert(Transaction* current_txn, const std::string& table_name, const RmRecord& record);
 
+    /** @brief 检查表中是否已存在相同的记录（包括已提交的记录） */
+    bool CheckTableDuplicateRecord(Transaction* current_txn, const std::string& table_name, const RmRecord& record);
+
     struct PageVersionInfo {
         std::shared_mutex mutex_;
         /** 存储所有槽的先前版本信息。注意：不要使用 `[x]` 来访问它，因为

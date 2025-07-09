@@ -14,6 +14,7 @@ See the Mulan PSL v2 for more details. */
 
 #include "index/ix_index_handle.h"
 #include "record/rm_file_handle.h"
+#include "record/rm_scan.h"
 #include "system/sm_manager.h"
 
 std::unordered_map<txn_id_t, Transaction*> TransactionManager::txn_map = {};
@@ -893,4 +894,38 @@ std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, 
     // 从版本链的头部开始进行递归判断
     auto version_link = GetVersionLink(rid);
     return findVisibleVersion(current_record, version_link);
+}
+
+bool TransactionManager::CheckTableDuplicateRecord(Transaction* current_txn, const std::string& table_name, const RmRecord& record) {
+    // 获取表的文件句柄
+    auto table_handle = sm_manager_->fhs_.at(table_name).get();
+    
+    // 创建一个临时的Context对象用于读取记录
+    Context temp_context(lock_manager_, nullptr, current_txn);
+    
+    // 扫描表中的所有记录
+    for (RmScan scan(table_handle); !scan.is_end(); scan.next()) {
+        auto rid = scan.rid();
+        auto current_record = table_handle->get_record(rid, &temp_context);
+        
+        // 在MVCC模式下，需要获取对当前事务可见的版本
+        if (concurrency_mode_ == ConcurrencyMode::MVCC) {
+            auto visible_record = GetVisibleVersion(current_txn, rid, *current_record);
+            if (visible_record.has_value()) {
+                // 比较记录内容是否相同
+                if (record.size == visible_record->size && 
+                    memcmp(record.data, visible_record->data, record.size) == 0) {
+                    return true;  // 发现相同的记录
+                }
+            }
+        } else {
+            // 非MVCC模式直接比较记录内容
+            if (record.size == current_record->size && 
+                memcmp(record.data, current_record->data, record.size) == 0) {
+                return true;  // 发现相同的记录
+            }
+        }
+    }
+    
+    return false;  // 没有发现相同的记录
 }

@@ -73,6 +73,13 @@ class InsertExecutor : public AbstractExecutor {
             }
         }
         
+        // 检查表中是否已存在相同的记录（包括已提交的记录）
+        if (context_->txn_ && context_->txn_mgr_) {
+            if (context_->txn_mgr_->CheckTableDuplicateRecord(context_->txn_, tab_name_, rec)) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
+        }
+        
         for (auto &indexItem : tab_.indexes) {
             auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
             int length = indexItem.col_tot_len;
