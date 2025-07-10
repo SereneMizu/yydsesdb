@@ -44,6 +44,7 @@ class InsertExecutor : public AbstractExecutor {
             auto &col = tab_.cols[i];
             auto &val = values_[i];
             if (col.type == TYPE_FLOAT && val.type == TYPE_INT) {
+            if (col.type == TYPE_FLOAT && val.type == TYPE_INT) {
                 val.type = TYPE_FLOAT;
                 val.set_float(val.int_val);
             } else if (col.type != val.type) {
@@ -97,11 +98,14 @@ class InsertExecutor : public AbstractExecutor {
             auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
             char *key = new char[index.col_tot_len];
             size_t offset = 0;
-            for (size_t i = 0; i < index.col_num; ++i) {
-                memcpy(key + offset, rec.data + index.cols[i].offset, index.cols[i].len);
-                offset += index.cols[i].len;
+            for (size_t j = 0; j < index.col_num; ++j) {
+                memcpy(key + offset, rec.data + index.cols[j].offset, index.cols[j].len);
+                offset += index.cols[j].len;
             }
             ih->insert_entry(key, rid_, context_->txn_);
+            // 记录索引
+            context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, rid_, key, index.col_tot_len));
+            delete[] key;
         }
         return nullptr;
     }

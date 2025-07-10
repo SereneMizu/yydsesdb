@@ -75,51 +75,48 @@ class UpdateExecutor : public AbstractExecutor {
                 memcpy(newItem.get() + col_meta->offset, value.raw->data, col_meta->len);
             }
 
-            for (auto &indexItem : tab_.indexes) {
-                auto &indexHandler = sm_manager_->ihs_.at(
-                    sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-                int length = indexItem.col_tot_len;
-                char key[length];
-                char *p = key;
-                for (int i = 0; i < indexItem.col_num; i++) {
-                    const char *move = newItem.get() + indexItem.cols[i].offset;
-                    memcpy(p, move, indexItem.cols[i].len);
-                    p += indexItem.cols[i].len;
-                }
+            // // 更新索引：先检查唯一性约束，然后删除旧索引，插入新索引
+            // for (auto &indexItem : tab_.indexes) {
+            //     auto &indexHandler = sm_manager_->ihs_.at(
+            //         sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
 
-                std::vector<Rid> exists;
-                if (indexHandler->get_value(key, &exists, context_->txn_)) {
-                    for (auto &rid : exists) {
-                        if (!(rid == it)) {
-                            throw RMDBError("index already exists");
-                        }
-                    }
-                }
-            }
-            for (auto &indexItem : tab_.indexes) {
-                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-                int length = indexItem.col_tot_len;
-                char key[length];
-                char *p = key;
-                for (int i = 0; i < indexItem.col_num; i++) {
-                    const char *move = record->data + indexItem.cols[i].offset;
-                    memcpy(p, move, indexItem.cols[i].len);
-                    p += indexItem.cols[i].len;
-                }
-                indexHandler->delete_entry(key, context_->txn_);
-            }
-            for (auto &indexItem : tab_.indexes) {
-                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-                int length = indexItem.col_tot_len;
-                char key[length];
-                char *p = key;
-                for (int i = 0; i < indexItem.col_num; i++) {
-                    const char *move = newItem.get() + indexItem.cols[i].offset;
-                    memcpy(p, move, indexItem.cols[i].len);
-                    p += indexItem.cols[i].len;
-                }
-                indexHandler->insert_entry(key, it, context_->txn_);
-            }
+            //     // 构建新记录的索引键
+            //     char *new_key = new char[indexItem.col_tot_len];
+            //     size_t offset = 0;
+            //     for (int i = 0; i < indexItem.col_num; i++) {
+            //         memcpy(new_key + offset, newItem.get() + indexItem.cols[i].offset, indexItem.cols[i].len);
+            //         offset += indexItem.cols[i].len;
+            //     }
+
+            //     // 检查唯一性约束
+            //     std::vector<Rid> exists;
+            //     if (indexHandler->get_value(new_key, &exists, context_->txn_)) {
+            //         for (auto &rid : exists) {
+            //             if (!(rid == it)) {
+            //                 delete[] new_key;
+            //                 throw RMDBError("index already exists");
+            //             }
+            //         }
+            //     }
+
+            //     // 构建旧记录的索引键
+            //     char *old_key = new char[indexItem.col_tot_len];
+            //     offset = 0;
+            //     for (int i = 0; i < indexItem.col_num; i++) {
+            //         memcpy(old_key + offset, record->data + indexItem.cols[i].offset, indexItem.cols[i].len);
+            //         offset += indexItem.cols[i].len;
+            //     }
+
+            //     // 删除旧索引项
+            //     indexHandler->delete_entry(old_key, context_->txn_);
+            //     // 插入新索引项
+            //     indexHandler->insert_entry(new_key, it, context_->txn_);
+
+            //     // update操作的索引不需要记录到事务中进行回滚
+
+            //     delete[] old_key;
+            //     delete[] new_key;
+            // }
             fh_->update_record(it, newItem.get(), context_);
             // 事务
             RmRecord newRecord(record->size);
