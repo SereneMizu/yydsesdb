@@ -168,7 +168,7 @@ class InsertLogRecord : public LogRecord {
         table_name_ = nullptr;
     }
     ~InsertLogRecord() {
-        delete table_name_;
+        delete []table_name_;
     }
     InsertLogRecord(txn_id_t txn_id, RmRecord& insert_value, Rid& rid, std::string table_name)
         : InsertLogRecord() {
@@ -238,7 +238,7 @@ class DeleteLogRecord : public LogRecord {
         table_name_ = nullptr;
     }
     ~DeleteLogRecord() {
-        delete table_name_;
+        delete []table_name_;
     }
     DeleteLogRecord(txn_id_t txn_id, RmRecord& delete_value, Rid& rid, std::string table_name)
         : DeleteLogRecord() {
@@ -307,7 +307,7 @@ class UpdateLogRecord : public LogRecord {
         table_name_ = nullptr;
     }
     ~UpdateLogRecord() {
-        delete table_name_;
+        delete []table_name_;
     }
     UpdateLogRecord(txn_id_t txn_id, RmRecord& old_value, RmRecord& new_value, Rid& rid, std::string table_name)
         : UpdateLogRecord() {

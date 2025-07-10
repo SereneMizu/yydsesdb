@@ -74,7 +74,9 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         //         fh_->update_record(write_record->GetRid(), write_record->GetRecord().data, context);
         //         break;
         // }
+        WriteRecord* write_record = write_set->front();
         write_set->pop_front();
+        delete write_record;
     }
 
     auto lock_set = txn->get_lock_set();
@@ -178,6 +180,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             }
         }
         write_set->pop_back();
+        delete write_record;
     }
 
     auto lock_set = txn->get_lock_set();
