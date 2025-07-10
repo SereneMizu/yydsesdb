@@ -284,10 +284,21 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
             memcpy(key.get() + indexOffset, curRecord->data + curIndex.cols[i].offset, curIndex.cols[i].len);
             indexOffset += curIndex.cols[i].len;
         }
+        std::vector<Rid> r;
         if(context){
-             indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
+            if(indexHandler->get_value(key.get(),&r,nullptr)){
+                ix_manager_->close_index(indexHandler.get());
+                ix_manager_->destroy_index(tab_name,col_names);
+                throw RMDBError("create error");
+            }
+            indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
         }
         else{
+            if(indexHandler->get_value(key.get(),&r,nullptr)){
+                ix_manager_->close_index(indexHandler.get());
+                ix_manager_->destroy_index(tab_name,col_names);
+                throw RMDBError("create error");
+            }
             indexHandler->insert_entry(key.get(), indexScan.rid(), nullptr);
         }
        
@@ -295,6 +306,7 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
     ihs_.emplace(ix_manager_->get_index_name(tab_name, ColomnMetas), std::move(indexHandler));
     flush_meta();
 }
+
 /**
  * @description: 删除索引
  * @param {string&} tab_name 表名称
@@ -367,6 +379,7 @@ void SmManager::createStaticPoint(){
     flush_meta();
 }
 void SmManager::newIndex(){
+    auto *context = new Context(nullptr, nullptr,new Transaction(10000));
     for (auto &table_entry : db_.tabs_) {
         const std::string &tab_name = table_entry.first;
         auto indexes_copy = table_entry.second.indexes;
@@ -377,10 +390,11 @@ void SmManager::newIndex(){
             for (auto &col : index.cols) {
                 col_names.emplace_back(col.name);
             }
-            drop_index(tab_name, col_names, nullptr);
-            create_index(tab_name, col_names, nullptr);
+            drop_index(tab_name, col_names, context);
+            create_index(tab_name, col_names, context);
         }
     }
+    delete context;
 }
 
 int SmManager::get_table_cardinality(const std::string& tab_name) {
