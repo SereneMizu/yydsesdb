@@ -41,24 +41,25 @@ class DeleteExecutor : public AbstractExecutor {
         for (auto it : rids_) {
             auto ridRecord = fh_->get_record(it, context_);
             RmRecord delete_record(ridRecord->size);
-            
+
             memcpy(delete_record.data, ridRecord->data, ridRecord->size);
-            //留了加索引相关的位置
+            // 删除索引项
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-                int length = indexItem.col_tot_len;
-                char key[length];
-                char *p = key;
+                char *key = new char[indexItem.col_tot_len];
+                size_t offset = 0;
                 for (int i = 0; i < indexItem.col_num; i++) {
-                    const char *move = ridRecord->data + indexItem.cols[i].offset;
-                    memcpy(p, move, indexItem.cols[i].len);
-                    p += indexItem.cols[i].len;
+                    memcpy(key + offset, ridRecord->data + indexItem.cols[i].offset, indexItem.cols[i].len);
+                    offset += indexItem.cols[i].len;
                 }
                 indexHandler->delete_entry(key, context_->txn_);
+                // 记录索引写入操作到事务中，用于回滚
+                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record, key, indexItem.col_tot_len));
+                delete[] key;  // 立即释放临时key内存
             }
             fh_->delete_record(it, context_);
             // 事务
-            DeleteLogRecord* deleteLog = new DeleteLogRecord(context_->txn_->get_transaction_id(),delete_record,it,tab_name_);
+            DeleteLogRecord *deleteLog = new DeleteLogRecord(context_->txn_->get_transaction_id(), delete_record, it, tab_name_);
             deleteLog->prev_lsn_ = context_->txn_->get_prev_lsn();
             context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(deleteLog));
             context_->txn_->append_write_record(new WriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record));

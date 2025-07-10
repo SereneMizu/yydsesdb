@@ -12,6 +12,7 @@ See the Mulan PSL v2 for more details. */
 
 #include "record/rm_file_handle.h"
 #include "system/sm_manager.h"
+#include "system/sm_meta.h"
 
 std::unordered_map<txn_id_t, Transaction*> TransactionManager::txn_map = {};
 
@@ -105,82 +106,60 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // 5. 更新事务状态
     // 如果需要支持MVCC请在上述过程中添加代码
 
+    // 回滚索引写操作
+    auto index_write_set = txn->get_index_write_set();
+    while (!index_write_set->empty()) {
+        IndexWriteRecord* index_write_record = index_write_set->back();
+        TabMeta& tab_ = sm_manager_->db_.get_table(index_write_record->GetTableName());
+        for (auto& indexItem : tab_.indexes) {
+            // 获取索引处理器
+            auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(index_write_record->GetTableName(), indexItem.cols)).get();
+            switch (index_write_record->GetWriteType()) {
+                case WType::INSERT_TUPLE: {
+                    ih->delete_entry(index_write_record->GetKey(), nullptr);
+                    break;
+                }
+                case WType::DELETE_TUPLE: {
+                    ih->insert_entry(index_write_record->GetKey(), index_write_record->GetRid(), txn);
+                    break;
+                }
+                case WType::UPDATE_TUPLE: {
+                    break;
+                }
+            }
+        }
+        index_write_set->pop_back();
+        delete index_write_record;
+    }
+
+    // 回滚数据写操作
     auto write_set = txn->get_write_set();
     while (!write_set->empty()) {
-        // 回滚
         WriteRecord* write_record = write_set->back();
         char* write_record_data = write_record->GetRecord().data;
         Context* context = new Context(lock_manager_, log_manager, txn);
         RmFileHandle* fh = sm_manager_->fhs_.at(write_record->GetTableName()).get();
+
         switch (write_record->GetWriteType()) {
             case WType::INSERT_TUPLE: {
-                // 回滚插入
+                // 回滚插入：删除记录（索引已在上面处理）
                 fh->delete_record(write_record->GetRid(), context);
-                // 下面是索引
-                TabMeta& tab = sm_manager_->db_.get_table(write_record->GetTableName());
-                // for (auto index_it : tab.indexes) {
-                //     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
-                //     std::vector<char> key;
-                //     for (auto col_it : index_it.cols) {
-                //         key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
-                //     }
-                //     ih->delete_entry(key.data(), txn);
-                // }
-                for (auto& index : tab.indexes) {
-                    auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(write_record->GetTableName(), index.cols)).get();
-                    char* key = new char[index.col_tot_len];
-                    size_t offset = 0;
-                    for (size_t i = 0; i < index.col_num; ++i) {
-                        memcpy(key + offset, write_record_data + index.cols[i].offset, index.cols[i].len);
-                        offset += index.cols[i].len;
-                    }
-                    ih->delete_entry(key, nullptr);
-                    delete[] key;
-                }
                 break;
             }
             case WType::DELETE_TUPLE: {
-                // 回滚删除
-                Rid rid = fh->insert_record(write_record_data, context);
-                // 下面是索引
-                TabMeta& tab = sm_manager_->db_.get_table(write_record->GetTableName());
-                for (auto index_it : tab.indexes) {
-                    IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
-                    std::vector<char> key;
-                    for (auto col_it : index_it.cols) {
-                        key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
-                    }
-                    ih->insert_entry(key.data(), rid, txn);
-                }
+                // 回滚删除：重新插入记录（索引已在上面处理）
+                fh->insert_record(write_record_data, context);
                 break;
             }
             case WType::UPDATE_TUPLE: {
-                // 回滚更新
-                char* current_record_data = fh->get_record(write_record->GetRid(), context).get()->data;
+                // 回滚更新：恢复旧记录（索引已在上面处理）
                 fh->update_record(write_record->GetRid(), write_record_data, context);
-
-                // // 下面是索引
-                TabMeta& tab = sm_manager_->db_.get_table(write_record->GetTableName());
-                for (auto index_it : tab.indexes) {
-                    IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
-                    std::vector<char> new_key;
-
-                    for (auto col_it : index_it.cols) {
-                        new_key.insert(new_key.end(), current_record_data + col_it.offset, current_record_data + col_it.offset + col_it.len);
-                    }
-
-                    std::vector<char> old_key;
-                    for (auto col_it : index_it.cols) {
-                        old_key.insert(old_key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
-                    }
-                    ih->delete_entry(new_key.data(), txn);
-                    ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
-                }
                 break;
             }
         }
         write_set->pop_back();
         delete write_record;
+        delete context;
     }
 
     auto lock_set = txn->get_lock_set();
