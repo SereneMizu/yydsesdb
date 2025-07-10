@@ -42,8 +42,12 @@ void RmScan::next() {
         RmPageHandle page_handle = file_handle_->fetch_page_handle(rid_.page_no);
         rid_.slot_no = Bitmap::next_bit(true, page_handle.bitmap, file_handle_->file_hdr_.num_records_per_page, rid_.slot_no);
         if (rid_.slot_no < file_handle_->file_hdr_.num_records_per_page) {
+            // 找到记录后需要unpin页面
+            file_handle_->buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
             return;
         }
+        // 没找到记录也需要unpin页面
+        file_handle_->buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
         rid_.slot_no = -1;
         rid_.page_no++;
     }

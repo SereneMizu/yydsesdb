@@ -20,7 +20,9 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
     // 1. 获取指定记录所在的page handle
     // 2. 初始化一个指向RmRecord的指针（赋值其内部的data和size）
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
-    return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+    auto record = std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+    return record;
 }
 
 /**
@@ -47,7 +49,9 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
         // 满了
         file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
     }
-    return Rid{page_handle.page->get_page_id().page_no, slot_no};
+    Rid result = Rid{page_handle.page->get_page_id().page_no, slot_no};
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
+    return result;
 }
 
 /**
@@ -65,6 +69,7 @@ void RmFileHandle::insert_record(const Rid& rid, char* buf) {
         // 满了
         file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
     }
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 }
 
 /**
@@ -84,6 +89,7 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
     page_handle.page_hdr->num_records--;
 
     if (should_release) release_page_handle(page_handle);
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 }
 
 /**
@@ -99,6 +105,7 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     char* slot = page_handle.get_slot(rid.slot_no);
     memcpy(slot, buf, file_hdr_.record_size);
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 }
 
 /**
