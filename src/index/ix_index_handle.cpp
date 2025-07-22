@@ -270,6 +270,7 @@ bool IxIndexHandle::get_value(const char *key, std::vector<Rid> *result, Transac
     auto judge = leafHandler->leaf_lookup(key, &rid);
     if (judge&&result!=nullptr) result->push_back(*rid);
     buffer_pool_manager_->unpin_page(leafHandler->get_page_id(), false);
+    delete leafHandler;  // 释放IxNodeHandle对象
     return judge;
 }
 
@@ -349,6 +350,7 @@ void IxIndexHandle::insert_into_parent(IxNodeHandle *old_node, const char *key, 
         new_node->page_hdr->parent = newRootNode->get_page_no();
         file_hdr_->root_page_ = newRootNode->get_page_no();
         buffer_pool_manager_->unpin_page(newRootNode->get_page_id(), true);
+        delete newRootNode;  // 释放IxNodeHandle对象
     } else {
         auto newRootNode = fetch_node(old_node->page_hdr->parent);
         newRootNode->insert_pair(newRootNode->find_child(old_node) + 1, key, {new_node->get_page_no(), -1});
