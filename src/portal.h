@@ -86,24 +86,54 @@ class Portal {
                 }
 
                 case T_Update: {
-                    std::unique_ptr<AbstractExecutor> scan = convert_plan_executor(x->subplan_, context);
-                    std::vector<Rid> rids;
-                    for (scan->beginTuple(); !scan->is_end(); scan->nextTuple()) {
-                        rids.push_back(scan->rid());
-                    }
-                    std::unique_ptr<AbstractExecutor> root = std::make_unique<UpdateExecutor>(sm_manager_,
-                                                                                              x->tab_name_, x->set_clauses_, x->conds_, rids, context);
+                    // std::unique_ptr<AbstractExecutor> scan = convert_plan_executor(x->subplan_, context);
+                    // std::vector<Rid> rids;
+                    // for (scan->beginTuple(); !scan->is_end(); scan->nextTuple()) {
+                    //     rids.push_back(scan->rid());
+                    // }
+                    // std::unique_ptr<AbstractExecutor> root = std::make_unique<UpdateExecutor>(sm_manager_,
+                    //                                                                           x->tab_name_, x->set_clauses_, x->conds_, rids, context);
+                    // return std::make_shared<PortalStmt>(PORTAL_DML_WITHOUT_SELECT, std::vector<TabCol>(), std::move(root), plan);
+                    
+                    // 1. 创建用于查找待更新元组的子执行器（Scan算子）
+                    std::unique_ptr<AbstractExecutor> child_scan = convert_plan_executor(x->subplan_, context);
+                    
+                    // 【关键修改】
+                    // 2. 直接将子执行器传递给 UpdateExecutor 的新构造函数
+                    //    不再需要 for 循环来收集所有 rids
+                    std::unique_ptr<AbstractExecutor> root = std::make_unique<UpdateExecutor>(
+                        sm_manager_,
+                        x->tab_name_, 
+                        x->set_clauses_, 
+                        std::move(child_scan), // 将子算子传递进去
+                        context
+                    );
+                    
                     return std::make_shared<PortalStmt>(PORTAL_DML_WITHOUT_SELECT, std::vector<TabCol>(), std::move(root), plan);
                 }
                 case T_Delete: {
-                    std::unique_ptr<AbstractExecutor> scan = convert_plan_executor(x->subplan_, context);
-                    std::vector<Rid> rids;
-                    for (scan->beginTuple(); !scan->is_end(); scan->nextTuple()) {
-                        rids.push_back(scan->rid());
-                    }
+                    // std::unique_ptr<AbstractExecutor> scan = convert_plan_executor(x->subplan_, context);
+                    // std::vector<Rid> rids;
+                    // for (scan->beginTuple(); !scan->is_end(); scan->nextTuple()) {
+                    //     rids.push_back(scan->rid());
+                    // }
 
-                    std::unique_ptr<AbstractExecutor> root =
-                        std::make_unique<DeleteExecutor>(sm_manager_, x->tab_name_, x->conds_, rids, context);
+                    // std::unique_ptr<AbstractExecutor> root =
+                    //     std::make_unique<DeleteExecutor>(sm_manager_, x->tab_name_, x->conds_, rids, context);
+
+                    // return std::make_shared<PortalStmt>(PORTAL_DML_WITHOUT_SELECT, std::vector<TabCol>(), std::move(root), plan);
+
+                    // 1. 创建用于查找待删除元组的子执行器（Scan算子）
+                    std::unique_ptr<AbstractExecutor> child_scan = convert_plan_executor(x->subplan_, context);
+                    
+                    // 【关键修改】
+                    // 2. 直接将子执行器传递给 DeleteExecutor 的新构造函数
+                    std::unique_ptr<AbstractExecutor> root = std::make_unique<DeleteExecutor>(
+                        sm_manager_,
+                        x->tab_name_,
+                        std::move(child_scan), // 将子算子传递进去
+                        context
+                    );
 
                     return std::make_shared<PortalStmt>(PORTAL_DML_WITHOUT_SELECT, std::vector<TabCol>(), std::move(root), plan);
                 }

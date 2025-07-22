@@ -1,6 +1,6 @@
-#line 2 "/home/birliigant/db-4/db2025/src/parser/lex.yy.cpp"
+#line 2 "/home/birliigant/db2025/src/parser/lex.yy.cpp"
 
-#line 4 "/home/birliigant/db-4/db2025/src/parser/lex.yy.cpp"
+#line 4 "/home/birliigant/db2025/src/parser/lex.yy.cpp"
 
 #define  YY_INT_ALIGNED short int
 
@@ -674,9 +674,9 @@ char *yytext;
         } \
     }
 
-#line 678 "/home/birliigant/db-4/db2025/src/parser/lex.yy.cpp"
+#line 678 "/home/birliigant/db2025/src/parser/lex.yy.cpp"
 
-#line 680 "/home/birliigant/db-4/db2025/src/parser/lex.yy.cpp"
+#line 680 "/home/birliigant/db2025/src/parser/lex.yy.cpp"
 
 #define INITIAL 0
 #define STATE_COMMENT 1
@@ -914,7 +914,7 @@ YY_DECL
 
 #line 48 "lex.l"
     /* block comment */
-#line 918 "/home/birliigant/db-4/db2025/src/parser/lex.yy.cpp"
+#line 918 "/home/birliigant/db2025/src/parser/lex.yy.cpp"
 
 	while ( /*CONSTCOND*/1 )		/* loops until end-of-file is reached */
 		{
@@ -1320,7 +1320,7 @@ YY_RULE_SETUP
 #line 138 "lex.l"
 ECHO;
 	YY_BREAK
-#line 1324 "/home/birliigant/db-4/db2025/src/parser/lex.yy.cpp"
+#line 1324 "/home/birliigant/db2025/src/parser/lex.yy.cpp"
 
 	case YY_END_OF_BUFFER:
 		{
