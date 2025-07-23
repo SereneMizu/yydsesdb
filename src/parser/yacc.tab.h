@@ -107,9 +107,10 @@ extern int yydebug;
     IDENTIFIER = 308,              /* IDENTIFIER  */
     VALUE_STRING = 309,            /* VALUE_STRING  */
     UNQUOTED_STRING_LITERAL = 310, /* UNQUOTED_STRING_LITERAL  */
-    VALUE_INT = 311,               /* VALUE_INT  */
-    VALUE_FLOAT = 312,             /* VALUE_FLOAT  */
-    VALUE_BOOL = 313               /* VALUE_BOOL  */
+    QUALIFIED_IDENTIFIER = 311,    /* QUALIFIED_IDENTIFIER  */
+    VALUE_INT = 312,               /* VALUE_INT  */
+    VALUE_FLOAT = 313,             /* VALUE_FLOAT  */
+    VALUE_BOOL = 314               /* VALUE_BOOL  */
   };
   typedef enum yytokentype yytoken_kind_t;
 #endif

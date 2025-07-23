@@ -32,7 +32,7 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGI
 %token LOAD
 
 // type-specific tokens
-%token <sv_str> IDENTIFIER VALUE_STRING UNQUOTED_STRING_LITERAL
+%token <sv_str> IDENTIFIER VALUE_STRING UNQUOTED_STRING_LITERAL QUALIFIED_IDENTIFIER
 %token <sv_int> VALUE_INT
 %token <sv_float> VALUE_FLOAT
 %token <sv_bool> VALUE_BOOL
@@ -92,14 +92,14 @@ start:
     ;
 
 file_path_literal:
-        VALUE_STRING
-        {
-            $$ = $1;
-        }
+    VALUE_STRING
+    {
+        $$ = $1;
+    }
     |   UNQUOTED_STRING_LITERAL
-        {
-            $$ = $1;
-        }
+    {
+        $$ = $1;
+    }
     ;
 
 limit_clause_opt:
@@ -384,9 +384,17 @@ whereClause:
     ;
 
 col:
-        tbName '.' colName
+        /* tbName '.' colName
     {
         $$ = std::make_shared<Col>($1, $3);
+    } */
+    QUALIFIED_IDENTIFIER
+    {
+        std::string qualified_name = $1;
+        size_t dot_pos = qualified_name.find('.');
+        std::string table_name = qualified_name.substr(0, dot_pos);
+        std::string column_name = qualified_name.substr(dot_pos + 1);
+        $$ = std::make_shared<Col>(table_name, column_name);
     }
     |   colName
     {
