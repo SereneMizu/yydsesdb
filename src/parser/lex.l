@@ -132,6 +132,10 @@ path_chars [a-zA-Z0-9_./-]+
     yylval->sv_str = std::string(yytext + 1, strlen(yytext) - 2);
     return VALUE_STRING;
 }
+{identifier}\.{identifier} {
+    yylval->sv_str = std::string(yytext);
+    return QUALIFIED_IDENTIFIER;
+}
 {path_chars} {
     yylval->sv_str = yytext;
     return UNQUOTED_STRING_LITERAL;

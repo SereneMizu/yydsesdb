@@ -24,24 +24,21 @@ static const bool binary_search = false;
 inline int ix_compare(const char *a, const char *b, ColType type, int col_len) {
     switch (type) {
         case TYPE_INT: {
-            int ia = *(int *)a;
-            int ib = *(int *)b;
-            return (ia < ib) ? -1 : ((ia > ib) ? 1 : 0);
-        }
-        case TYPE_FLOAT: {
-            float fa = *(float *)a;
-            float fb = *(float *)b;
-            return (fa < fb) ? -1 : ((fa > fb) ? 1 : 0);
-        }
-        case TYPE_STRING: {
-            if(memcmp(a, b, col_len)<0){
-                return -1;
-            }
-            else if(memcmp(a, b, col_len)>0){
-                return 1;
-            }
+            int int1 = *reinterpret_cast<const int*>(a);
+            int int2 = *reinterpret_cast<const int*>(b);
+            if (int1 < int2) return -1;
+            if (int1 > int2) return 1;
             return 0;
         }
+        case TYPE_FLOAT: {
+            float float1 = *reinterpret_cast<const float*>(a);
+            float float2 = *reinterpret_cast<const float*>(b);
+            if (float1 < float2) return -1;
+            if (float1 > float2) return 1;
+            return 0;
+        }
+        case TYPE_STRING:
+            return memcmp(a, b, col_len);
 
         default:
             throw InternalError("Unexpected data type");

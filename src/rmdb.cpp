@@ -302,6 +302,7 @@ void *client_handler(void *sock_fd) {
     // Clear
     std::cout << "Terminating current client_connection..." << std::endl;
     close(fd);           // close a file descriptor.
+    delete[] data_send;
     pthread_exit(NULL);  // terminate calling thread!
 }
 

@@ -259,6 +259,7 @@ struct Condition {
 struct SetClause {
     TabCol lhs;
     Value rhs;
+    bool isColomn;
 };
 
 struct AggColumn {

@@ -1022,6 +1022,29 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query) {
         if (estimate_cardinality(left_plan.get(), sm_manager_) > estimate_cardinality(right_plan.get(), sm_manager_)) {
             std::swap(left_plan, right_plan);
         }
+
+        // ======================= 【在这里加入关键的修复代码】 =======================
+        // 检查并修正连接条件的方向，使其与物理计划的左右顺序一致
+        if (!current_join_conds.empty()) {
+            auto left_tables = get_tables_from_plan(left_plan.get());
+            // 检查第一个条件的左操作数是否真的属于左边的计划
+            bool lhs_on_left = std::find(left_tables.begin(), left_tables.end(), current_join_conds[0].lhs_col.tab_name) != left_tables.end();
+            
+            if (!lhs_on_left) {
+                // 如果不属于，说明物理计划被交换了，而条件没有，所以需要翻转所有条件
+                std::map<CompOp, CompOp> swap_op = {
+                    {OP_EQ, OP_EQ}, {OP_NE, OP_NE},
+                    {OP_LT, OP_GT}, {OP_GT, OP_LT},
+                    {OP_LE, OP_GE}, {OP_GE, OP_LE}
+                };
+                for (auto& cond : current_join_conds) {
+                    std::swap(cond.lhs_col, cond.rhs_col);
+                    cond.op = swap_op.at(cond.op);
+                }
+            }
+        }
+        // ====================================================================
+
         
         // 步骤2c: 创建新的JoinPlan
         // auto new_join_plan = std::make_shared<JoinPlan>(T_NestLoop, left_plan, right_plan, current_join_conds);
