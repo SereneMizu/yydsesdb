@@ -25,6 +25,101 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "record_printer.h"
 
+
+/**
+ * @brief 从CSV文件加载数据到指定表
+ * @param file_path 数据文件路径
+ * @param table_name 目标表名
+ * @param context 事务上下文
+ *
+ * @note 此函数是load指令的核心实现，进行了大幅更新
+ */
+void Planner::load_data_from_file(const std::string& file_path, const std::string& table_name, Context* context) {
+    // 1. 获取表元数据
+    if (!sm_manager_->db_.is_table(table_name)) {
+        throw TableNotFoundError(table_name);
+    }
+    TabMeta& table_meta = sm_manager_->db_.get_table(table_name);
+    auto& cols_meta = table_meta.cols;
+
+    // 2. 获取表的记录文件句柄 (RmFileHandle)
+    if (sm_manager_->fhs_.find(table_name) == sm_manager_->fhs_.end()) {
+         throw FileNotFoundError(table_name);
+    }
+    RmFileHandle* rfh = sm_manager_->fhs_.at(table_name).get();
+    int record_size = rfh->get_file_hdr().record_size;
+
+    // 3. 打开CSV文件
+    std::ifstream data_file(file_path);
+    if (!data_file.is_open()) {
+        throw std::runtime_error("Cannot open data file: " + file_path);
+    }
+
+    std::string line;
+    if (!std::getline(data_file, line)) {
+        // 如果文件为空或只有一行，直接返回
+        return; 
+    }
+
+    // 4. 分配一个用于序列化的临时缓冲区
+    char* buffer = new char[record_size];
+    int line_count = 0;
+
+    while (std::getline(data_file, line)) {
+        std::stringstream ss(line);
+        std::string field;
+        
+        int current_offset = 0;
+        for (const auto& col_meta : cols_meta) {
+            if (!std::getline(ss, field, ',')) {
+                delete[] buffer;
+                throw std::runtime_error("CSV file format error at line " + std::to_string(line_count + 1));
+            }
+            
+            // 5. 序列化
+            try {
+                switch (col_meta.type) {
+                    case TYPE_INT: {
+                        int int_val = std::stoi(field);
+                        memcpy(buffer + current_offset, &int_val, sizeof(int));
+                        break;
+                    }
+                    case TYPE_FLOAT: {
+                        float float_val = std::stof(field);
+                        memcpy(buffer + current_offset, &float_val, sizeof(float));
+                        break;
+                    }
+                    case TYPE_STRING: {
+                        int len_to_copy = std::min((int)field.length(), col_meta.len);
+                        memcpy(buffer + current_offset, field.c_str(), len_to_copy);
+                        if (len_to_copy < col_meta.len) {
+                            memset(buffer + current_offset + len_to_copy, 0, col_meta.len - len_to_copy);
+                        }
+                        break;
+                    }
+                    default: break;
+                }
+            } catch (const std::exception& e) {
+                 delete[] buffer;
+                 throw std::runtime_error("CSV data type conversion error for value '" + field + "' at line " + std::to_string(line_count + 1));
+            }
+            current_offset += col_meta.len;
+        }
+        
+        // 6. 调用底层的插入接口
+        rfh->insert_record(buffer, context);
+        line_count++;
+    }
+
+    // 7. 释放临时缓冲区
+    delete[] buffer;
+    
+    // 写入成功信息到客户端
+    std::string success_msg = "Loaded " + std::to_string(line_count) + " records into " + table_name + ".\n";
+    memcpy(context->data_send_, success_msg.c_str(), success_msg.length());
+    *context->offset_ = success_msg.length();
+}
+
 namespace {
 // 将列节点转换为"表名.列名"字符串
 std::string ast_col_to_string(const ast::Col* col) {
@@ -812,6 +907,10 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
         std::shared_ptr<Plan> projection = generate_select_plan(std::move(query), context);
         plannerRoot = std::make_shared<DMLPlan>(T_select, projection, std::string(), std::vector<Value>(),
                                                 std::vector<Condition>(), std::vector<SetClause>());
+    } else if (auto x = std::dynamic_pointer_cast<ast::LoadStmt>(query->parse)) {
+        // 在计划阶段直接执行数据加载
+        load_data_from_file(x->file_path, x->table_name, context);
+        plannerRoot = std::make_shared<LoadPlan>(T_Load);
     } else {
         throw InternalError("Unexpected AST root");
     }

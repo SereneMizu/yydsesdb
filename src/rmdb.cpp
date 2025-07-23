@@ -16,6 +16,7 @@ See the Mulan PSL v2 for more details. */
 #include <unistd.h>
 #include <sstream>
 #include <algorithm>
+#include <atomic>
 
 #include <atomic>
 
@@ -31,6 +32,8 @@ See the Mulan PSL v2 for more details. */
 #define SOCK_PORT 8765
 #define MAX_CONN_LIMIT 8
 
+// 用于控制是否输出到文件的全局原子标志
+std::atomic<bool> g_enable_output{true};
 static bool should_exit = false;
 
 // 构建全局所需的管理器对象
@@ -131,6 +134,16 @@ void *client_handler(void *sock_fd) {
             break;
         }
 
+        if(i_recvBytes > 0 && data_recv[i_recvBytes-1] == '\n') data_recv[i_recvBytes-1] = '\0';
+        if(i_recvBytes > 1 && data_recv[i_recvBytes-2] == '\r') data_recv[i_recvBytes-2] = '\0';
+
+        if (strcmp(data_recv, "set output_file off") == 0) {
+            g_enable_output = false;
+            std::cout << "Disabled writing to output.txt" << std::endl;
+            const char* msg = "Output to file is off.\n";
+            if (write(fd, msg, strlen(msg)) == -1) break;
+            continue;
+        }
 
         if (strcmp(data_recv, "exit") == 0) {
             std::cout << "Client exit." << std::endl;
@@ -175,10 +188,12 @@ void *client_handler(void *sock_fd) {
                                 offset = result_str.length();
 
                                 // 文件
-                                std::fstream outfile;
-                                outfile.open("output.txt", std::ios::out | std::ios::app); // 以追加模式打开
-                                outfile << result_str;
-                                outfile.close();
+                                if (g_enable_output) {
+                                    std::fstream outfile;
+                                    outfile.open("output.txt", std::ios::out | std::ios::app); // 以追加模式打开
+                                    outfile << result_str;
+                                    outfile.close();
+                                }
                             }
                         } catch (const RMDBError &e) {
                             std::string error_msg = e.what();
@@ -223,10 +238,12 @@ void *client_handler(void *sock_fd) {
                         txn_manager->abort(context->txn_, log_manager.get());
                         std::cout << e.GetInfo() << std::endl;
 
-                        std::fstream outfile;
-                        outfile.open("output.txt", std::ios::out | std::ios::app);
-                        outfile << str;
-                        outfile.close();
+                        if (g_enable_output) {
+                            std::fstream outfile;
+                            outfile.open("output.txt", std::ios::out | std::ios::app);
+                            outfile << str;
+                            outfile.close();
+                        }
                     } catch (RMDBError &e) {
                         printf("开始 RMDBError\n");
 
@@ -239,10 +256,12 @@ void *client_handler(void *sock_fd) {
                         offset = e.get_msg_len() + 1;
 
                         // 将报错信息写入output.txt
-                        std::fstream outfile;
-                        outfile.open("output.txt", std::ios::out | std::ios::app);
-                        outfile << "failure\n";
-                        outfile.close();
+                        if (g_enable_output) {
+                            std::fstream outfile;
+                            outfile.open("output.txt", std::ios::out | std::ios::app);
+                            outfile << "failure\n";
+                            outfile.close();
+                        }
                     }
                 }
             }
@@ -256,10 +275,12 @@ void *client_handler(void *sock_fd) {
             data_send[error_msg.length() + 1] = '\0';
             offset = error_msg.length() + 1;
 
-            std::fstream outfile;
-            outfile.open("output.txt", std::ios::out | std::ios::app);
-            outfile << "failure\n";
-            outfile.close();
+            if (g_enable_output) {
+                std::fstream outfile;
+                outfile.open("output.txt", std::ios::out | std::ios::app);
+                outfile << "failure\n";
+                outfile.close();
+            }
         }
 
         if (finish_analyze == false) {

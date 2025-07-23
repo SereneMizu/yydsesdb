@@ -413,6 +413,15 @@ struct SetStmt : public TreeNode {
     }
 };
 
+// 用于 load 命令
+struct LoadStmt : public TreeNode {
+    std::string file_path;
+    std::string table_name;
+
+    LoadStmt(std::string file_path_, std::string table_name_)
+        : file_path(std::move(file_path_)), table_name(std::move(table_name_)) {}
+};
+
 // Semantic value
 struct SemValue {
     int sv_int;
