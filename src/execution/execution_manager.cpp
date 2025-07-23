@@ -182,6 +182,7 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     size_t num_rec = 0;
     // 执行query_plan
     for (executorTreeRoot->beginTuple(); !executorTreeRoot->is_end(); executorTreeRoot->nextTuple()) {
+        num_rec++;
         auto Tuple = executorTreeRoot->Next();
         if (Tuple == nullptr) {
             break;
@@ -204,8 +205,6 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
         rec_printer.print_record(columns, context);
         // Print footer into buffer
         rec_printer.print_separator(context);
-        // Print record count into buffer
-        RecordPrinter::print_record_count(num_rec, context);
         if (g_enable_output) {
             // print record into file
             outfile << "|";
@@ -213,10 +212,11 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
                 outfile << " " << columns[i] << " |";
             }
             outfile << "\n";
-            num_rec++;
-            outfile.close();
         }        
-    }
+    }        
+    outfile.close();
+    // Print record count into buffer
+    RecordPrinter::print_record_count(num_rec, context);
 }
 
 // 执行DML语句
