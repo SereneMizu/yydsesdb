@@ -103,11 +103,13 @@ extern int yydebug;
     HAVING = 304,                  /* HAVING  */
     LIMIT = 305,                   /* LIMIT  */
     EXPLAIN = 306,                 /* EXPLAIN  */
-    IDENTIFIER = 307,              /* IDENTIFIER  */
-    VALUE_STRING = 308,            /* VALUE_STRING  */
-    VALUE_INT = 309,               /* VALUE_INT  */
-    VALUE_FLOAT = 310,             /* VALUE_FLOAT  */
-    VALUE_BOOL = 311               /* VALUE_BOOL  */
+    LOAD = 307,                    /* LOAD  */
+    IDENTIFIER = 308,              /* IDENTIFIER  */
+    VALUE_STRING = 309,            /* VALUE_STRING  */
+    UNQUOTED_STRING_LITERAL = 310, /* UNQUOTED_STRING_LITERAL  */
+    VALUE_INT = 311,               /* VALUE_INT  */
+    VALUE_FLOAT = 312,             /* VALUE_FLOAT  */
+    VALUE_BOOL = 313               /* VALUE_BOOL  */
   };
   typedef enum yytokentype yytoken_kind_t;
 #endif

@@ -40,6 +40,7 @@ value_int {sign}?{digit}+
 value_float {sign}?{digit}+\.({digit}+)?
 value_string '[^']*'
 single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
+path_chars [a-zA-Z0-9_./-]+
 
 %x STATE_COMMENT
 
@@ -97,6 +98,7 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "GROUP" {return GROUP;}
 "HAVING" {return HAVING;}
 "LIMIT" { return LIMIT;}
+"LOAD" { return LOAD;}
 "ENABLE_NESTLOOP" { return ENABLE_NESTLOOP; }
 "ENABLE_SORTMERGE" { return ENABLE_SORTMERGE; }
 "TRUE" { 
@@ -129,6 +131,10 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 {value_string} {
     yylval->sv_str = std::string(yytext + 1, strlen(yytext) - 2);
     return VALUE_STRING;
+}
+{path_chars} {
+    yylval->sv_str = yytext;
+    return UNQUOTED_STRING_LITERAL;
 }
     /* EOF */
 <<EOF>> { return T_EOF; }

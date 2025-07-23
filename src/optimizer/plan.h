@@ -48,6 +48,7 @@ typedef enum PlanTag {
     T_Aggregation,
     T_Limit,
     T_HashJoin,
+    T_Load,
 } PlanTag;
 
 // 查询执行计划
@@ -59,6 +60,13 @@ class Plan {
     virtual std::shared_ptr<Plan> get_subplan() const {
         return nullptr; 
     }
+};
+
+class LoadPlan : public Plan {
+    public:
+        LoadPlan(PlanTag tag) {
+            Plan::tag = tag;
+        }
 };
 
 class ScanPlan : public Plan {
@@ -82,7 +90,7 @@ class ScanPlan : public Plan {
     size_t len_;
     std::vector<Condition> fed_conds_;
     std::vector<std::string> index_col_names_;
-    
+
     // 【新增】存储本次查询实际需要读取的列。
     std::vector<TabCol> required_cols_; 
 };

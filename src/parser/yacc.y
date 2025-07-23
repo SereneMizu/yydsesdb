@@ -29,9 +29,10 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGI
 %token LEQ NEQ GEQ T_EOF
 %token AVG SUM COUNT MAX MIN AS GROUP HAVING LIMIT
 %token EXPLAIN
+%token LOAD
 
 // type-specific tokens
-%token <sv_str> IDENTIFIER VALUE_STRING
+%token <sv_str> IDENTIFIER VALUE_STRING UNQUOTED_STRING_LITERAL
 %token <sv_int> VALUE_INT
 %token <sv_float> VALUE_FLOAT
 %token <sv_bool> VALUE_BOOL
@@ -65,6 +66,7 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGI
 %type <sv_tab_ref> table_ref
 %type <sv_tab_refs> from_clause
 
+%type <sv_str> file_path_literal
 %%
 start:
         stmt ';'
@@ -87,6 +89,17 @@ start:
         parse_tree = nullptr;
         YYACCEPT;
     }
+    ;
+
+file_path_literal:
+        VALUE_STRING
+        {
+            $$ = $1;
+        }
+    |   UNQUOTED_STRING_LITERAL
+        {
+            $$ = $1;
+        }
     ;
 
 limit_clause_opt:
@@ -262,6 +275,11 @@ dml:
         auto select_ast = std::make_shared<SelectStmt>($3, $5, current_jointree, $6, $7); 
         select_ast->is_explain_ = true;
         $$ = select_ast;
+    }
+    | LOAD file_path_literal INTO tbName
+    {
+        // 创建一个新的 AST 节点，例如 LoadStmt
+        $$ = std::make_shared<ast::LoadStmt>($2, $4);
     }
     ;
 
