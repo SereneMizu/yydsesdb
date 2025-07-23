@@ -295,7 +295,6 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
        
     }
     ihs_.emplace(ix_manager_->get_index_name(tab_name, ColomnMetas), std::move(indexHandler));
-    flush_meta();
 }
 
 /**
@@ -332,7 +331,6 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<ColMet
         col_names.emplace_back(colomnMeta.name);
     }
     drop_index(tab_name, col_names, context);
-    flush_meta();
 }
 void SmManager::show_index(const std::string &tab_name, Context *context) {
     std::fstream outfile;
