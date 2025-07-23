@@ -209,7 +209,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(index_write_record->GetTableName(), indexItem.cols)).get();
             switch (index_write_record->GetWriteType()) {
                 case WType::INSERT_TUPLE: {
-                    ih->delete_entry(index_write_record->GetKey(), nullptr);
+                    ih->delete_entry(index_write_record->GetKey(), txn);
                     break;
                 }
                 case WType::DELETE_TUPLE: {
@@ -217,6 +217,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                     break;
                 }
                 case WType::UPDATE_TUPLE: {
+                    // update被拆成了insert和delete
                     break;
                 }
             }
