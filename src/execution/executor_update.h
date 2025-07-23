@@ -66,7 +66,8 @@ class UpdateExecutor : public AbstractExecutor {
                     } else if (col_meta->type == TYPE_INT) {
                         value.type = TYPE_INT;
                         value.set_int(setItem.rhs.int_val);
-                    } else if (col_meta->type == TYPE_STRING) {
+                    }
+                    else if(col_meta->type == TYPE_STRING){
                         value.type = TYPE_STRING;
                         value.set_str(setItem.rhs.str_val);
                     }
@@ -75,53 +76,56 @@ class UpdateExecutor : public AbstractExecutor {
                 memcpy(newItem.get() + col_meta->offset, value.raw->data, col_meta->len);
             }
 
-            // 更新索引：先检查唯一性约束，然后删除旧索引，插入新索引
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(
                     sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-
-                // 构建新记录的索引键
-                char *new_key = new char[indexItem.col_tot_len];
-                size_t offset = 0;
+                int length = indexItem.col_tot_len;
+                char key[length];
+                char *p = key;
                 for (int i = 0; i < indexItem.col_num; i++) {
-                    memcpy(new_key + offset, newItem.get() + indexItem.cols[i].offset, indexItem.cols[i].len);
-                    offset += indexItem.cols[i].len;
+                    const char *move = newItem.get() + indexItem.cols[i].offset;
+                    memcpy(p, move, indexItem.cols[i].len);
+                    p += indexItem.cols[i].len;
                 }
 
-                // 检查唯一性约束
                 std::vector<Rid> exists;
-                if (indexHandler->get_value(new_key, &exists, context_->txn_)) {
+                if (indexHandler->get_value(key, &exists, context_->txn_)) {
                     for (auto &rid : exists) {
                         if (!(rid == it)) {
-                            delete[] new_key;
                             throw RMDBError("index already exists");
                         }
                     }
                 }
-
-                // 构建旧记录的索引键
-                char *old_key = new char[indexItem.col_tot_len];
-                offset = 0;
+            }
+            for (auto &indexItem : tab_.indexes) {
+                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                int length = indexItem.col_tot_len;
+                char key[length];
+                char *p = key;
                 for (int i = 0; i < indexItem.col_num; i++) {
-                    memcpy(old_key + offset, record->data + indexItem.cols[i].offset, indexItem.cols[i].len);
-                    offset += indexItem.cols[i].len;
+                    const char *move = record->data + indexItem.cols[i].offset;
+                    memcpy(p, move, indexItem.cols[i].len);
+                    p += indexItem.cols[i].len;
                 }
-
-                // 删除旧索引项
-                indexHandler->delete_entry(old_key, context_->txn_);
-                // 插入新索引项
-                indexHandler->insert_entry(new_key, it, context_->txn_);
-
-                // update操作的索引不需要记录到事务中进行回滚
-
-                delete[] old_key;
-                delete[] new_key;
+                indexHandler->delete_entry(key, context_->txn_);
+            }
+            for (auto &indexItem : tab_.indexes) {
+                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                int length = indexItem.col_tot_len;
+                char key[length];
+                char *p = key;
+                for (int i = 0; i < indexItem.col_num; i++) {
+                    const char *move = newItem.get() + indexItem.cols[i].offset;
+                    memcpy(p, move, indexItem.cols[i].len);
+                    p += indexItem.cols[i].len;
+                }
+                indexHandler->insert_entry(key, it, context_->txn_);
             }
             fh_->update_record(it, newItem.get(), context_);
             RmRecord newRecord(record->size);
             memcpy(newRecord.data, newItem.get(), record->size);
             context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
-            UpdateLogRecord *updateLog = new UpdateLogRecord(context_->txn_->get_transaction_id(), updateRecord, newRecord, it, tab_name_);
+            UpdateLogRecord* updateLog = new UpdateLogRecord(context_->txn_->get_transaction_id(), updateRecord, newRecord, it, tab_name_);
             updateLog->prev_lsn_ = context_->txn_->get_prev_lsn();
             context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(updateLog));
         }
