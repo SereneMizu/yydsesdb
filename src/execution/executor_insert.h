@@ -44,7 +44,6 @@ class InsertExecutor : public AbstractExecutor {
             auto &col = tab_.cols[i];
             auto &val = values_[i];
             if (col.type == TYPE_FLOAT && val.type == TYPE_INT) {
-            if (col.type == TYPE_FLOAT && val.type == TYPE_INT) {
                 val.type = TYPE_FLOAT;
                 val.set_float(val.int_val);
             } else if (col.type != val.type) {
