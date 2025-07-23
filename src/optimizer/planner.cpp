@@ -474,7 +474,7 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
             }
             curPosition++;
         }
-        if (curPosition < middleColomnNames.size() && isNotEqual[curPosition + curPosition].matched) {
+        if (curPosition < middleColomnNames.size() && isNotEqual[curPosition].matched) {
             isBetween = true;
             curPosition++;
         }
