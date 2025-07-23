@@ -209,7 +209,10 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
                 .lhs = {.tab_name = "", .col_name = clause->col_name},
                 .rhs = convert_sv_value(clause->val)};
             auto lhsColomn = tableMata.get_col(clauseIt.lhs.col_name);
-            if (lhsColomn->type != clauseIt.rhs.type) {
+            if (lhsColomn->type== TYPE_FLOAT && clauseIt.rhs.type == TYPE_INT) {
+                clauseIt.rhs.type = TYPE_FLOAT;
+                clauseIt.rhs.set_float(clauseIt.rhs.int_val);
+            }else if (lhsColomn->type != clauseIt.rhs.type) {
                 throw IncompatibleTypeError(coltype2str(lhsColomn->type), coltype2str(clauseIt.rhs.type));
             }
             clauseIt.rhs.init_raw(lhsColomn->len);
@@ -331,6 +334,10 @@ void Analyze::check_clause(const std::vector<std::string> &tab_names, std::vecto
         ColType lhs_type = lhs_col->type;
         ColType rhs_type;
         if (cond.is_rhs_val && cond.values.empty()) {
+            if (lhs_type == TYPE_FLOAT && cond.rhs_val.type == TYPE_INT) {
+                cond.rhs_val.type = TYPE_FLOAT;
+                cond.rhs_val.set_float(cond.rhs_val.int_val);
+            }
             cond.rhs_val.init_raw(lhs_col->len);
             rhs_type = cond.rhs_val.type;
         } else if(cond.query == nullptr && cond.values.empty()){//否则就来表里找有没有这个字段,前提不是子查询
