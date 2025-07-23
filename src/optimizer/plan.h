@@ -47,6 +47,7 @@ typedef enum PlanTag {
     T_Projection,
     T_Aggregation,
     T_Limit,
+    T_Load,
 } PlanTag;
 
 // 查询执行计划
@@ -58,6 +59,13 @@ class Plan {
     virtual std::shared_ptr<Plan> get_subplan() const {
         return nullptr; 
     }
+};
+
+class LoadPlan : public Plan {
+    public:
+        LoadPlan(PlanTag tag) {
+            Plan::tag = tag;
+        }
 };
 
 class ScanPlan : public Plan {

@@ -45,6 +45,7 @@ class Planner {
     void get_plan_real_tables(const ExplainPlanNode* plan, std::vector<std::string>& real_names);
     void build_alias_map(const ast::SelectStmt& ast, std::map<std::string, std::string>& alias_to_table);
 
+    void load_data_from_file(const std::string& file_path, const std::string& table_name, Context* context);
    public:
     Planner(SmManager *sm_manager)
         : sm_manager_(sm_manager) {
