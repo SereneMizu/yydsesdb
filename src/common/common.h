@@ -38,6 +38,10 @@ struct TabCol {
     friend bool operator<(const TabCol &x, const TabCol &y) {
         return std::make_pair(x.tab_name, x.col_name) < std::make_pair(y.tab_name, y.col_name);
     }
+
+    friend bool operator==(const TabCol &x, const TabCol &y) {
+        return x.tab_name == y.tab_name && x.col_name == y.col_name;
+    }
 };
 
 struct Value {
@@ -205,6 +209,18 @@ struct Value {
     }
 };
 
+// 【新增】
+namespace std {
+
+// 为 Value 类型特化 std::hash，使其调用 Value 类自带的 hash() 方法
+template <>
+struct hash<Value> {
+    size_t operator()(const Value &val) const {
+        return val.hash();
+    }
+};
+
+} // namespace std
 
 struct AggrValue : public Value {
   int count_val = 0;

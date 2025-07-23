@@ -27,6 +27,7 @@ See the Mulan PSL v2 for more details. */
 #include "execution/executor_semi_join.h"
 #include "execution/executor_seq_scan.h"
 #include "execution/executor_update.h"
+#include "execution/executor_hash_join.h" 
 #include "optimizer/plan.h"
 
 typedef enum portalTag {
@@ -171,11 +172,19 @@ class Portal {
             if (x->tag == T_SeqScan) 
             {
                 std::cout << "结束 ScanPlan T_SeqScan" << std::endl;
-                return std::make_unique<SeqScanExecutor>(sm_manager_, x->tab_name_, x->conds_, context);
+                // return std::make_unique<SeqScanExecutor>(sm_manager_, x->tab_name_, x->conds_, context);
+
+                auto seq_scan_executor = std::make_unique<SeqScanExecutor>(sm_manager_, x->tab_name_, x->conds_, context);
+                seq_scan_executor->init_projection(x->required_cols_);
+                return seq_scan_executor;
             } 
             else {
                 std::cout << "结束 ScanPlan 其他" << std::endl;
-                return std::make_unique<IndexScanExecutor>(sm_manager_, x->tab_name_, x->conds_, x->index_col_names_, context);
+                // return std::make_unique<IndexScanExecutor>(sm_manager_, x->tab_name_, x->conds_, x->index_col_names_, context);
+
+                auto index_scan_executor = std::make_unique<IndexScanExecutor>(sm_manager_, x->tab_name_, x->conds_, x->index_col_names_, context); // 使用您原有的构造函数
+                index_scan_executor->init_projection(x->required_cols_); // 调用 setter
+                return index_scan_executor;
             }
         } else if (auto x = std::dynamic_pointer_cast<JoinPlan>(plan)) 
         {
@@ -183,19 +192,44 @@ class Portal {
             std::unique_ptr<AbstractExecutor> left = convert_plan_executor(x->left_, context);
             std::unique_ptr<AbstractExecutor> right = convert_plan_executor(x->right_, context);
             std::unique_ptr<AbstractExecutor> join;
-            if (x->type == SEMI_JOIN) {
-                join = std::make_unique<SemiJoinExecutor>(
+            
+            // 根据 JoinPlan 的 tag 来决定实例化哪个 Join Executor
+            if (x->tag == T_HashJoin) {
+                std::cout << "创建 HashJoinExecutor" << std::endl;
+                return std::make_unique<HashJoinExecutor>(
                     std::move(left),
-                    std::move(right), std::move(x->conds_));
-            } else {
-                join = std::make_unique<NestedLoopJoinExecutor>(
+                    std::move(right), 
+                    x->conds_, 
+                    context
+                );
+            } 
+            // 您的 SemiJoin 检查是基于 type 而不是 tag，可以保持
+            else if (x->type == SEMI_JOIN) { 
+                return std::make_unique<SemiJoinExecutor>(
                     std::move(left),
-                    std::move(right), std::move(x->conds_));
+                    std::move(right), 
+                    std::move(x->conds_)
+                );
             }
-            // join = std::make_unique<SemiJoinExecutor>(
-            //     std::move(left),
-            //     std::move(right), std::move(x->conds_));
-            return join;
+            else { // 默认情况下，或者当 tag 是 T_NestLoop 时
+                std::cout << "创建 NestedLoopJoinExecutor" << std::endl;
+                return std::make_unique<NestedLoopJoinExecutor>(
+                    std::move(left),
+                    std::move(right), 
+                    std::move(x->conds_)
+                );
+            }
+
+            // if (x->type == SEMI_JOIN) {
+            //     join = std::make_unique<SemiJoinExecutor>(
+            //         std::move(left),
+            //         std::move(right), std::move(x->conds_));
+            // } else {
+            //     join = std::make_unique<NestedLoopJoinExecutor>(
+            //         std::move(left),
+            //         std::move(right), std::move(x->conds_));
+            // }
+            // return join;
         } 
         else if (auto x = std::dynamic_pointer_cast<SortPlan>(plan)) 
         {    

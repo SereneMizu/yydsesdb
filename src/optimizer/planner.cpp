@@ -26,7 +26,6 @@ See the Mulan PSL v2 for more details. */
 #include "record_printer.h"
 
 namespace {
-// 【修改1】get_tables_from_plan 返回 std::vector 并手动去重
 std::vector<std::string> get_tables_from_plan(Plan* plan) {
     if (!plan) return {};
     if (auto scan_plan = dynamic_cast<ScanPlan*>(plan)) {
@@ -47,7 +46,6 @@ std::vector<std::string> get_tables_from_plan(Plan* plan) {
     return {};
 }
 
-// 【修改2】find_and_extract_join_conds 中使用 std::find 来搜索 vector
 std::vector<Condition> find_and_extract_join_conds(Plan* p1, Plan* p2, std::vector<Condition>& available_conds) {
     auto p1_tables = get_tables_from_plan(p1);
     auto p2_tables = get_tables_from_plan(p2);
@@ -75,7 +73,6 @@ std::vector<Condition> find_and_extract_join_conds(Plan* p1, Plan* p2, std::vect
     return found_conds;
 }
 
-// 【修改3】estimate_cardinality 调用 SmManager 的函数
 long long estimate_cardinality(Plan* plan, SmManager* sm_manager) {
     if (!plan) return 0;
 
@@ -146,6 +143,76 @@ std::string ast_condition_to_string_ctx(const ast::BinaryExpr* cond, const std::
         case ast::SV_OP_LE: op = "<="; break; case ast::SV_OP_GE: op = ">="; break;
     }
     return ast_col_to_string_ctx(cond->lhs.get(), default_alias) + op + ast_expr_to_string_ctx(cond->rhs.get(), default_alias);
+}
+
+// 辅助函数：递归地、自上而下地计算每个节点需要输出的列
+void push_down_projection(Plan* plan, std::vector<TabCol>& required_by_parent) {
+    if (!plan) return;
+
+    // 【核心修正】使用 vector 实现 order-preserving unique
+    std::vector<TabCol> unique_reqs;
+    for (const auto& col : required_by_parent) {
+        bool found = false;
+        for (const auto& unique_col : unique_reqs) {
+            // 这里依赖于您为 TabCol 实现的 operator==
+            if (unique_col == col) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            unique_reqs.push_back(col);
+        }
+    }
+    required_by_parent = unique_reqs;
+
+    if (auto p = dynamic_cast<ProjectionPlan*>(plan)) {
+        std::vector<TabCol> required_for_child;
+        for (const auto& tab_col : p->sel_cols_) {
+            if (tab_col.col_name != "*") {
+                required_for_child.push_back(tab_col);
+            }
+        }
+        push_down_projection(p->get_subplan().get(), required_for_child);
+    } 
+    else if (auto p = dynamic_cast<JoinPlan*>(plan)) {
+        // Join 节点的需求 = 父节点的需求 + 自身连接条件的需求
+        std::vector<TabCol> required = required_by_parent;
+        for (const auto& cond : p->conds_) {
+            required.push_back(cond.lhs_col);
+            if (!cond.is_rhs_val) {
+                required.push_back(cond.rhs_col);
+            }
+        }
+
+        // 将需求分配给左、右子节点
+        auto left_tables = get_tables_from_plan(p->left_.get());
+        std::vector<TabCol> reqs_for_left, reqs_for_right;
+
+        for (const auto& col : required) {
+            bool found_in_left = false;
+            for(const auto& table_name : left_tables) {
+                if(col.tab_name == table_name) {
+                    reqs_for_left.push_back(col);
+                    found_in_left = true;
+                    break;
+                }
+            }
+            if(!found_in_left) {
+                reqs_for_right.push_back(col);
+            }
+        }
+        push_down_projection(p->left_.get(), reqs_for_left);
+        push_down_projection(p->right_.get(), reqs_for_right);
+    } 
+    else if (auto p = dynamic_cast<ScanPlan*>(plan)) {
+        // 到达叶子节点 ScanPlan，存储最终的列需求
+        p->required_cols_ = required_by_parent;
+    }
+    // 其他算子简单地将需求透传给子节点
+    else if (plan->get_subplan()) {
+        push_down_projection(plan->get_subplan().get(), required_by_parent);
+    }
 }
 }
 
@@ -357,6 +424,16 @@ std::unique_ptr<ExplainPlanNode> Planner::CreateExplainPlan(const ast::SelectStm
     get_plan_real_tables(p1.get(), initial_tables);
     get_plan_real_tables(p2.get(), initial_tables);
     auto initial_conds = find_and_remove_join_conds(p1_aliases, p2_aliases, available_joins);
+    
+    // 调试
+    // 模拟 planner 的决策
+    // std::string join_type_str = "NestedLoop";
+    // bool is_equi_join = !initial_conds.empty() && initial_conds[0].find('=') != std::string::npos;
+    // if(is_equi_join) {
+    //     join_type_str = "Hash";
+    // }
+    // auto current_join_tree = std::make_unique<ExplainJoinNode>(join_type_str, initial_tables, initial_conds);
+    
     auto current_join_tree = std::make_unique<ExplainJoinNode>(initial_tables, initial_conds);
     current_join_tree->children.push_back(std::move(p1));
     current_join_tree->children.push_back(std::move(p2));
@@ -395,6 +472,15 @@ std::unique_ptr<ExplainPlanNode> Planner::CreateExplainPlan(const ast::SelectStm
         
 
         auto new_conds = find_and_remove_join_conds(tree_aliases, next_aliases, available_joins);
+        
+        // 调试
+        // 同样模拟 planner 的决策
+        // std::string join_type_str = "NestedLoop";
+        // bool is_equi_join = !new_conds.empty() && new_conds[0].find('=') != std::string::npos;
+        // if(is_equi_join) {
+        //     join_type_str = "Hash";
+        // }
+        // auto new_root = std::make_unique<ExplainJoinNode>(join_type_str, new_tables, new_conds);
         
         auto new_root = std::make_unique<ExplainJoinNode>(new_tables, new_conds);
         new_root->children.push_back(std::move(current_join_tree));
@@ -772,9 +858,18 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query) {
     if (plans.size() <= 1) {
         return plans.empty() ? nullptr : plans[0];
     }
-    
+
     // 剩下的 query->conds 都是连接条件
+    // std::vector<Condition> join_conds = std::move(query->conds);
+
+    // 将 WHERE 子句中的条件 和 JOIN ON 子句中的条件合并
     std::vector<Condition> join_conds = std::move(query->conds);
+    for (const auto& join_expr : query->jointree) {
+        std::vector<Condition> on_conds;
+        // get_clause 是您已有的函数，用于将AST条件转换为Condition结构体
+        get_clause(join_expr->conds, on_conds);
+        join_conds.insert(join_conds.end(), on_conds.begin(), on_conds.end());
+    }
 
     // 步骤2：贪心循环，每次找代价最低的连接，直到只剩一个计划
     while (plans.size() > 1) {
@@ -832,8 +927,27 @@ std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query) {
         }
         
         // 步骤2c: 创建新的JoinPlan
-        auto new_join_plan = std::make_shared<JoinPlan>(T_NestLoop, left_plan, right_plan, current_join_conds);
+        // auto new_join_plan = std::make_shared<JoinPlan>(T_NestLoop, left_plan, right_plan, current_join_conds);
         
+        // 步骤2c: 根据条件智能选择 Join 算法的 PlanTag
+        PlanTag join_plan_tag = T_NestLoop; // 默认使用 NestedLoopJoin
+
+        // 检查是否是等值连接。我们假设第一个连接条件决定了连接类型。
+        // TPC-C中的连接基本都是单条件的等值连接。
+        bool is_equi_join = !current_join_conds.empty() && current_join_conds[0].op == OP_EQ;
+
+        if (is_equi_join) {
+            // 如果是等值连接，就选择 T_HashJoin
+            join_plan_tag = T_HashJoin;
+        }
+        
+        // 创建新的JoinPlan，并传入我们刚刚选择的 PlanTag
+        auto new_join_plan = std::make_shared<JoinPlan>(
+            join_plan_tag, // <--- 使用我们选择的Tag
+            left_plan,
+            right_plan,
+            current_join_conds
+        );
         // 步骤2d: 更新待连接计划列表
         plans.erase(plans.begin() + best_j); // 先删除索引大的
         plans.erase(plans.begin() + best_i); // 再删除索引小的
@@ -873,11 +987,39 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
         throw RMDBError("query error");
     }
 
+    // ======================= 【修改点 1：提前保存条件】 =======================
+    // 在 query 对象被修改之前，完整地拷贝一份所有参与运算的列。
+    std::vector<TabCol> all_involved_cols;
+    // 1. SELECT 列表中的列
+    for(const auto& tc : query->cols) {
+        if (tc.col_name != "*") all_involved_cols.push_back(tc);
+    }
+    // 2. WHERE 和 JOIN ON 条件中的列
+    for(const auto& cond : query->conds) {
+        all_involved_cols.push_back(cond.lhs_col);
+        if(!cond.is_rhs_val) all_involved_cols.push_back(cond.rhs_col);
+    }
+    for (const auto& join_expr : query->jointree) {
+        std::vector<Condition> on_conds;
+        get_clause(join_expr->conds, on_conds);
+        for(const auto& cond : on_conds) {
+            all_involved_cols.push_back(cond.lhs_col);
+            if(!cond.is_rhs_val) all_involved_cols.push_back(cond.rhs_col);
+        }
+    }
+    // 注意：这里还可以添加 GROUP BY 和 ORDER BY 中的列
+    // ====================================================================
+
+
+    // 【新增】在函数开头，记录下原始查询是否为 SELECT *
+    bool is_select_all = query->cols.empty();
+
     // 逻辑优化
     query = logical_optimization(std::move(query), context);
 
     // 物理优化
-    auto sel_cols = query->cols;
+    auto sel_cols = query->cols; // sel_cols 在后面被移动，这里提前保存一份用于 ProjectionPlan
+    // auto sel_cols_copy = query->cols;
     std::shared_ptr<Plan> plannerRoot = physical_optimization(query, context);
     
     //聚合
@@ -894,6 +1036,20 @@ std::shared_ptr<Plan> Planner::generate_select_plan(std::shared_ptr<Query> query
 
     plannerRoot = std::make_shared<ProjectionPlan>(T_Projection, std::move(plannerRoot),
                                                     std::move(sel_cols),query->is_agg || query->is_group);
+    
+    // ======================= 【核心修改点】 =======================
+    std::vector<TabCol> root_requirements;
+    
+    if (!is_select_all) {
+        if (auto proj_plan = std::dynamic_pointer_cast<ProjectionPlan>(plannerRoot)) {
+             for(const auto& tc : proj_plan->sel_cols_) {
+                if (tc.col_name != "*") root_requirements.push_back(tc);
+            }
+        }
+    }
+    push_down_projection(plannerRoot.get(), all_involved_cols);
+    // =======================================================================
+
     if (query->limit_clause) {
         plannerRoot = std::make_shared<LimitPlan>(T_Limit, std::move(plannerRoot), query->limit_clause->limit_count);
     } 

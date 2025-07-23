@@ -77,14 +77,28 @@ public:
 
 class ExplainJoinNode : public ExplainPlanNode {
 public:
+    // 调试: 用于存储连接算法的字符串，如 "Hash" 或 "NestedLoop"
+    // std::string join_type_str;
     std::vector<std::string> table_names;
     std::vector<std::string> conditions;
+
+    // 调试: 构造函数增加 join_type_str 参数
+    // ExplainJoinNode(const std::string& type, const std::vector<std::string>& tables, const std::vector<std::string>& conds)
+    //     : ExplainPlanNode(Type::Join), join_type_str(type), table_names(tables), conditions(conds) {
+    //     std::sort(table_names.begin(), table_names.end());
+    //     std::sort(conditions.begin(), conditions.end());
+    // }
+
     ExplainJoinNode(const std::vector<std::string>& tables, const std::vector<std::string>& conds)
         : ExplainPlanNode(Type::Join), table_names(tables), conditions(conds) {
         std::sort(table_names.begin(), table_names.end());
         std::sort(conditions.begin(), conditions.end());
     }
+    
     std::string ToString() const override {
+        // 调试: 在输出中加入连接算法类型
+        // std::string out = join_type_str + "Join(tables=[";
+
         std::string out = "Join(tables=[";
         for (size_t i = 0; i < table_names.size(); ++i) { out += table_names[i] + (i == table_names.size() - 1 ? "" : ","); }
         out += "],condition=[";

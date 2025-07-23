@@ -30,11 +30,19 @@ class IndexScanExecutor : public AbstractExecutor {
     IndexMeta index_meta_;
 
     Rid rid_;
-    std::unique_ptr<RecScan> scan_;
+    // std::unique_ptr<RecScan> scan_;
+    std::unique_ptr<IxScan> scan_{nullptr}; // 【修改】类型应为 IxScan
 
     SmManager *sm_manager_;
     Iid left;
     Iid right;
+
+
+    // 列裁剪所需的状态变量
+    bool is_projection_inited_ = false;
+    bool is_all_cols_required_ = true;
+    std::vector<ColMeta> required_cols_meta_;
+    size_t slim_tuple_len_;
 
    public:
     IndexScanExecutor(SmManager *sm_manager, std::string tab_name, std::vector<Condition> conds, std::vector<std::string> index_col_names,
@@ -44,12 +52,13 @@ class IndexScanExecutor : public AbstractExecutor {
         tab_name_ = std::move(tab_name);
         tab_ = sm_manager_->db_.get_table(tab_name_);
         conds_ = std::move(conds);
-        // index_no_ = index_no;
         index_col_names_ = index_col_names;
         index_meta_ = *(tab_.get_index_meta(index_col_names_));
         fh_ = sm_manager_->fhs_.at(tab_name_).get();
         cols_ = tab_.cols;
-        len_ = cols_.back().offset + cols_.back().len;
+        // len_ = cols_.back().offset + cols_.back().len;
+        len_ = 0;
+        for(const auto& col : cols_) { len_ += col.len; }
         std::map<CompOp, CompOp> swap_op = {
             {OP_EQ, OP_EQ},
             {OP_NE, OP_NE},
@@ -70,6 +79,166 @@ class IndexScanExecutor : public AbstractExecutor {
         }
         fed_conds_ = conds_;
     }
+
+    /**
+     * @brief 【新增】用于配置投影下推的 Setter 方法
+     */
+    void init_projection(const std::vector<TabCol>& required_cols) {
+        // 【修正 Bug #2】使用更可靠的方式判断是否需要所有列
+        if (required_cols.size() == tab_.cols.size()) {
+            is_all_cols_required_ = true;
+            required_cols_meta_ = tab_.cols;
+        } else {
+            is_all_cols_required_ = false;
+            slim_tuple_len_ = 0;
+            required_cols_meta_.clear(); // 清空旧数据
+            
+            // ======================= 【这是本次最关键的修复】 =======================
+            int current_offset = 0; // 新的偏移量从0开始计算
+            for (const auto& req_col : required_cols) {
+                auto col_meta_it = tab_.get_col(req_col.col_name);
+                ColMeta new_meta = *col_meta_it; // 复制一份元数据
+                
+                new_meta.offset = current_offset; // 【关键】设置新的、相对于“瘦”元组的正确偏移量
+                
+                required_cols_meta_.push_back(new_meta);
+                slim_tuple_len_ += new_meta.len;
+                current_offset += new_meta.len;
+            }
+            // ====================================================================
+        }
+        is_projection_inited_ = true;
+    }
+
+    void beginTuple() override {
+        RmRecord lowKey(index_meta_.col_tot_len), highKey(index_meta_.col_tot_len);
+
+        size_t offset = 0;
+        for (const auto &col : index_meta_.cols) {
+            Value high = create_bound_value(col.type, true, col.len);
+            Value low = create_bound_value(col.type, false, col.len);
+            for (auto cond : fed_conds_) {
+                if (cond.lhs_col.col_name == col.name && cond.is_rhs_val) {
+                    TabCol rightCol;
+                    rightCol.col_name = cond.lhs_col.col_name;
+                    rightCol.tab_name = tab_name_;
+                    auto rightColMeta = get_col(cols_, rightCol);
+                    if (cond.op == OP_EQ) {
+                        if (ix_compare(cond.rhs_val.raw->data, low.raw->data, rightColMeta->type, col.len) == 1) low = cond.rhs_val;
+                        if (ix_compare(cond.rhs_val.raw->data, high.raw->data, rightColMeta->type, col.len) == -1) high = cond.rhs_val;
+                    } else if (cond.op == OP_GT || cond.op == OP_GE) {
+                        if (ix_compare(cond.rhs_val.raw->data, low.raw->data, rightColMeta->type, col.len) == 1) low = cond.rhs_val;
+                    } else if (cond.op == OP_LT || cond.op == OP_LE) {
+                        if (ix_compare(cond.rhs_val.raw->data, high.raw->data, rightColMeta->type, col.len) == -1) high = cond.rhs_val;
+                    }
+                }
+            }
+            memcpy(highKey.data + offset, high.raw->data, col.len);
+            memcpy(lowKey.data + offset, low.raw->data, col.len);
+            offset += col.len;
+        }
+        auto ih_ = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index_col_names_)).get();
+        left = ih_->lower_bound(lowKey.data);
+        right = ih_->upper_bound(highKey.data);
+        scan_ = std::make_unique<IxScan>(ih_, left, right, sm_manager_->get_bpm());
+        // if (scan_->is_end()) {
+        //     return;
+        // }
+        // while (!scan_->is_end()) {
+        //     bool judge = true;
+        //     rid_ = scan_->rid();
+        //     auto RecordPtr = fh_->get_record(rid_, context_);
+        //     for (auto &it : fed_conds_) {
+        //         if (!mainJudge(it, RecordPtr.get())) {
+        //             judge = false;
+        //             break;
+        //         }
+        //     }
+        //     if (judge) {
+        //         break;
+        //     }
+        //     scan_->next();
+        //     if (scan_->is_end()) {
+        //         break;
+        //     }
+        // }
+    }
+
+    /**
+     * @brief 【核心修改】Next() 方法现在驱动整个迭代、过滤和裁剪过程
+     */
+    std::unique_ptr<RmRecord> Next() override {
+        assert(is_projection_inited_ && "FATAL: IndexScanExecutor::init_projection() was not called");
+
+        // 循环直到从索引中找到一个满足所有条件的记录，或者扫描结束
+        while (!scan_->is_end()) {
+            // 1. 从索引扫描器获取 rid
+            rid_ = scan_->rid();
+            // 2. 从数据文件获取完整的原始记录
+            auto full_record = fh_->get_record(rid_, context_);
+            // 3. 立刻将索引扫描器向前推进
+            scan_->next();
+
+            // 4. 在完整的原始记录上进行所有条件的判断
+            bool conditions_met = true;
+            for (auto &it : conds_) {
+                if (!mainJudge(it, full_record.get())) {
+                    conditions_met = false;
+                    break;
+                }
+            }
+            
+            if (conditions_met) {
+                if (is_all_cols_required_) {
+                    int full_size = 0;
+                    for(const auto& col : cols_) full_size += col.len;
+                    auto record_copy = std::make_unique<RmRecord>(full_size);
+                    memcpy(record_copy->data, full_record->data, full_size);
+                    return record_copy;
+                }
+                auto slim_record = std::make_unique<RmRecord>(slim_tuple_len_);
+                char* dest_ptr = slim_record->data;
+                for (const auto& slim_meta : required_cols_meta_) {
+                    auto full_meta_it = tab_.get_col(slim_meta.name);
+                    
+                    memcpy(dest_ptr, full_record->data + full_meta_it->offset, slim_meta.len);
+                    dest_ptr += slim_meta.len;
+                }
+                return slim_record;
+            }
+        }
+        return nullptr; // 索引扫描结束
+    }
+
+    // void nextTuple() override {
+    //     if (scan_->is_end()) {
+    //         return;
+    //     }
+    //     scan_->next();
+    //     while (!scan_->is_end()) {
+    //         bool judge = true;
+    //         rid_ = scan_->rid();
+    //         auto RecordPtr = fh_->get_record(rid_, context_);
+    //         for (auto &it : fed_conds_) {
+    //             if (!mainJudge(it, RecordPtr.get())) {
+    //                 judge = false;
+    //                 break;
+    //             }
+    //         }
+    //         if (judge) {
+    //             break;
+    //         }
+    //         scan_->next();
+    //         if (scan_->is_end()) {
+    //             break;
+    //         }
+    //     }
+    // }
+
+    // std::unique_ptr<RmRecord> Next() override {
+    //     return fh_->get_record(rid_, context_);
+    // }
+    
     Value create_bound_value(ColType type, bool is_upper, size_t len) {
         Value val;
         switch (type) {
@@ -151,100 +320,13 @@ class IndexScanExecutor : public AbstractExecutor {
         }
         return result;
     }
-    void beginTuple() override {
-        RmRecord lowKey(index_meta_.col_tot_len), highKey(index_meta_.col_tot_len);
 
-        size_t offset = 0;
-        for (const auto &col : index_meta_.cols) {
-            Value high = create_bound_value(col.type, true, col.len);
-            Value low = create_bound_value(col.type, false, col.len);
-            for (auto cond : fed_conds_) {
-                if (cond.lhs_col.col_name == col.name && cond.is_rhs_val) {
-                    TabCol rightCol;
-                    rightCol.col_name = cond.lhs_col.col_name;
-                    rightCol.tab_name = tab_name_;
-                    auto rightColMeta = get_col(cols_, rightCol);
-                    if (cond.op == OP_EQ) {
-                        if (ix_compare(cond.rhs_val.raw->data, low.raw->data, rightColMeta->type, col.len) == 1) low = cond.rhs_val;
-                        if (ix_compare(cond.rhs_val.raw->data, high.raw->data, rightColMeta->type, col.len) == -1) high = cond.rhs_val;
-                    } else if (cond.op == OP_GT || cond.op == OP_GE) {
-                        if (ix_compare(cond.rhs_val.raw->data, low.raw->data, rightColMeta->type, col.len) == 1) low = cond.rhs_val;
-                    } else if (cond.op == OP_LT || cond.op == OP_LE) {
-                        if (ix_compare(cond.rhs_val.raw->data, high.raw->data, rightColMeta->type, col.len) == -1) high = cond.rhs_val;
-                    }
-                }
-            }
-            memcpy(highKey.data + offset, high.raw->data, col.len);
-            memcpy(lowKey.data + offset, low.raw->data, col.len);
-            offset += col.len;
-        }
-        auto ih_ = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index_col_names_)).get();
-        left = ih_->lower_bound(lowKey.data);
-        right = ih_->upper_bound(highKey.data);
-        scan_ = std::make_unique<IxScan>(ih_, left, right, sm_manager_->get_bpm());
-        if (scan_->is_end()) {
-            return;
-        }
-        while (!scan_->is_end()) {
-            bool judge = true;
-            rid_ = scan_->rid();
-            auto RecordPtr = fh_->get_record(rid_, context_);
-            for (auto &it : fed_conds_) {
-                if (!mainJudge(it, RecordPtr.get())) {
-                    judge = false;
-                    break;
-                }
-            }
-            if (judge) {
-                break;
-            }
-            scan_->next();
-            if (scan_->is_end()) {
-                break;
-            }
-        }
-        return;
-    }
-
-    void nextTuple() override {
-        if (scan_->is_end()) {
-            return;
-        }
-        scan_->next();
-        while (!scan_->is_end()) {
-            bool judge = true;
-            rid_ = scan_->rid();
-            auto RecordPtr = fh_->get_record(rid_, context_);
-            for (auto &it : fed_conds_) {
-                if (!mainJudge(it, RecordPtr.get())) {
-                    judge = false;
-                    break;
-                }
-            }
-            if (judge) {
-                break;
-            }
-            scan_->next();
-            if (scan_->is_end()) {
-                break;
-            }
-        }
-    }
-
-    std::unique_ptr<RmRecord> Next() override {
-        return fh_->get_record(rid_, context_);
-    }
-
-    Rid &rid() override {
-        return rid_;
-    }
-    bool is_end() const override {
-        return scan_->is_end();
-    };
-    const std::vector<ColMeta> &cols() const {
-        return cols_;
-    };
-    size_t tupleLen() const {
-        return len_;
-    };
+    // 其他接口函数
+    void nextTuple() override { }
+    Rid &rid() override { return rid_; }
+    bool is_end() const override { return scan_->is_end(); };
+    // const std::vector<ColMeta> &cols() const { return cols_; };
+    // 【修改】cols() 函数现在应该返回裁剪后的 schema
+    const std::vector<ColMeta>& cols() const override { return is_projection_inited_ ? required_cols_meta_ : cols_; }
+    size_t tupleLen() const { return len_; };
 };

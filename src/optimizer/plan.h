@@ -47,6 +47,7 @@ typedef enum PlanTag {
     T_Projection,
     T_Aggregation,
     T_Limit,
+    T_HashJoin,
 } PlanTag;
 
 // 查询执行计划
@@ -81,6 +82,9 @@ class ScanPlan : public Plan {
     size_t len_;
     std::vector<Condition> fed_conds_;
     std::vector<std::string> index_col_names_;
+    
+    // 【新增】存储本次查询实际需要读取的列。
+    std::vector<TabCol> required_cols_; 
 };
 
 class JoinPlan : public Plan {
