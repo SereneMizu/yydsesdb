@@ -207,7 +207,8 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
         for (auto &clause : x->set_clauses) {
             SetClause clauseIt{
                 .lhs = {.tab_name = "", .col_name = clause->col_name},
-                .rhs = convert_sv_value(clause->val)};
+                .rhs = convert_sv_value(clause->val),
+                .isColomn = clause->isColomn};
             auto lhsColomn = tableMata.get_col(clauseIt.lhs.col_name);
             if (lhsColomn->type== TYPE_FLOAT && clauseIt.rhs.type == TYPE_INT) {
                 clauseIt.rhs.type = TYPE_FLOAT;
