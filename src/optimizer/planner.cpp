@@ -483,10 +483,10 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
             index_col_names = std::move(middleColomnNames);
             left_conds.clear();
             if (isBetween) {
-                for (unsigned long i = 0; i < curPosition; i++) {
+                for (unsigned long i = 0; i < curPosition - 1; i++) {
                     left_conds.push_back(curr_conds[isEqual[i].condId]);
                 }
-                for (auto it : curr_conds) {
+                for (auto &it : curr_conds) {
                     if (it.lhs_col.col_name == index_col_names[max - 1]) {
                         left_conds.push_back(it);
                     }
