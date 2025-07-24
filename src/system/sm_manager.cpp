@@ -318,6 +318,7 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<std::s
 
     db_.get_table(tab_name).indexes.erase(db_.get_table(tab_name).get_index_meta(col_names));
     ihs_.erase(ix_manager_->get_index_name(tab_name, col_names));
+    flush_meta();
 }
 
 /**
@@ -332,7 +333,6 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<ColMet
         col_names.emplace_back(colomnMeta.name);
     }
     drop_index(tab_name, col_names, context);
-    flush_meta();
 }
 void SmManager::show_index(const std::string &tab_name, Context *context) {
     std::fstream outfile;

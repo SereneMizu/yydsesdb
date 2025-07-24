@@ -27,7 +27,7 @@ void RecoveryManager::analyze() {
             break;
         }
         size_t bOffest = 0;
-        auto processLogRecord = [&](LogRecord* newLog, LogType logType) {
+        auto processLogRecord = [&](LogRecord *newLog, LogType logType) {
             newLog->deserialize(initBuffer + bOffest);
             lsnLen[newLog->lsn_] = newLog->log_tot_len_;
             lsnOffest[newLog->lsn_] = dOffest;
@@ -36,10 +36,10 @@ void RecoveryManager::analyze() {
             lsn = newLog->lsn_;
         };
         while (bOffest + OFFSET_LOG_TOT_LEN + sizeof(int) < bytesRead) {
-            size_t logSize = *reinterpret_cast<uint32_t*>(initBuffer + bOffest + OFFSET_LOG_TOT_LEN);
+            size_t logSize = *reinterpret_cast<uint32_t *>(initBuffer + bOffest + OFFSET_LOG_TOT_LEN);
             if (bOffest + logSize > bytesRead) break;
-            LogType logType = *reinterpret_cast<LogType*>(initBuffer + bOffest + OFFSET_LOG_TYPE);
-            LogRecord* newLog = nullptr;
+            LogType logType = *reinterpret_cast<LogType *>(initBuffer + bOffest + OFFSET_LOG_TYPE);
+            LogRecord *newLog = nullptr;
             switch (logType) {
                 case LogType::begin: {
                     newLog = new BeginLogRecord();
@@ -84,7 +84,6 @@ void RecoveryManager::analyze() {
                 default:
                     break;
             }
-            
         }
         if (bytesRead < LOG_BUFFER_SIZE) break;
     }
@@ -99,7 +98,7 @@ void RecoveryManager::redo() {
         auto initbuffer = new char[len];
         memset(initbuffer, 0, len);
         disk_manager_->read_log(initbuffer, len, lsnOffest[it]);
-        auto type = *(LogType*)initbuffer;
+        auto type = *(LogType *)initbuffer;
         switch (type) {
             case LogType::INSERT: {
                 auto newLog = new InsertLogRecord();
@@ -109,7 +108,19 @@ void RecoveryManager::redo() {
                     auto handler = sm_manager_->fhs_[tabName].get();
                     auto &table = sm_manager_->db_.get_table(tabName);
                     Rid rid = handler->insert_record(newLog->insert_value_.data, nullptr);
+                    for (size_t i = 0; i < table.indexes.size(); ++i) {
+                        auto &index = table.indexes[i];
+                        auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
+                        char *key = new char[index.col_tot_len];
+                        size_t offset = 0;
+                        for (size_t i = 0; i < index.col_num; ++i) {
+                            memcpy(key + offset, newLog->insert_value_.data + index.cols[i].offset, index.cols[i].len);
+                            offset += index.cols[i].len;
+                        }
+                        ih->insert_entry(key, rid, nullptr);
+                    }
                 }
+
                 clean(initbuffer, newLog);
                 break;
             }
@@ -123,6 +134,18 @@ void RecoveryManager::redo() {
                     auto pageHandler = handler->fetch_page_handle(newLog->rid_.page_no);
                     if (pageHandler.page->get_page_lsn() < newLog->lsn_) {
                         auto record = handler->get_record(newLog->rid_, nullptr);
+                        for (auto &indexItem : table.indexes) {
+                            auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, indexItem.cols));
+                            int length = indexItem.col_tot_len;
+                            char key[length];
+                            char *p = key;
+                            for (int i = 0; i < indexItem.col_num; i++) {
+                                const char *move = record->data + indexItem.cols[i].offset;
+                                memcpy(p, move, indexItem.cols[i].len);
+                                p += indexItem.cols[i].len;
+                            }
+                            indexHandler->delete_entry(key, nullptr);
+                        }
                         handler->delete_record(newLog->rid_, nullptr);
                     }
                     buffer_pool_manager_->unpin_page(pageHandler.page->get_page_id(), true);
@@ -140,6 +163,30 @@ void RecoveryManager::redo() {
                     auto pageHandler = handler->fetch_page_handle(newLog->rid_.page_no);
                     if (pageHandler.page->get_page_lsn() < newLog->lsn_) {
                         auto oldRecord = handler->get_record(newLog->rid_, nullptr);
+                        for (auto &indexItem : table.indexes) {
+                            auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, indexItem.cols));
+                            int length = indexItem.col_tot_len;
+                            char key[length];
+                            char *p = key;
+                            for (int i = 0; i < indexItem.col_num; i++) {
+                                const char *move = oldRecord->data + indexItem.cols[i].offset;
+                                memcpy(p, move, indexItem.cols[i].len);
+                                p += indexItem.cols[i].len;
+                            }
+                            indexHandler->delete_entry(key, nullptr);
+                        }
+                        for (auto &indexItem : table.indexes) {
+                            auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, indexItem.cols));
+                            int length = indexItem.col_tot_len;
+                            char key[length];
+                            char *p = key;
+                            for (int i = 0; i < indexItem.col_num; i++) {
+                                const char *move = newLog->new_value_.data + indexItem.cols[i].offset;
+                                memcpy(p, move, indexItem.cols[i].len);
+                                p += indexItem.cols[i].len;
+                            }
+                            indexHandler->insert_entry(key, newLog->rid_, nullptr);
+                        }
                         handler->update_record(newLog->rid_, newLog->new_value_.data, nullptr);
                     }
                     buffer_pool_manager_->unpin_page(pageHandler.page->get_page_id(), true);
@@ -164,7 +211,7 @@ void RecoveryManager::undo() {
             auto initbuffer = new char[len];
             memset(initbuffer, 0, len);
             disk_manager_->read_log(initbuffer, len, lsnOffest[it]);
-            auto type = *(LogType*)initbuffer;
+            auto type = *(LogType *)initbuffer;
             switch (type) {
                 case LogType::begin: {
                     auto newLog = new BeginLogRecord();
@@ -180,6 +227,18 @@ void RecoveryManager::undo() {
                     auto handler = sm_manager_->fhs_[tabName].get();
                     auto &table = sm_manager_->db_.get_table(tabName);
                     auto rec = handler->get_record(newLog->rid_, nullptr);
+                    for (auto &indexItem : table.indexes) {
+                        auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, indexItem.cols));
+                        int length = indexItem.col_tot_len;
+                        char key[length];
+                        char *p = key;
+                        for (int i = 0; i < indexItem.col_num; i++) {
+                            const char *move = rec->data + indexItem.cols[i].offset;
+                            memcpy(p, move, indexItem.cols[i].len);
+                            p += indexItem.cols[i].len;
+                        }
+                        indexHandler->delete_entry(key, nullptr);
+                    }
                     handler->delete_record(newLog->rid_, nullptr);
                     it = newLog->prev_lsn_;
                     clean(initbuffer, newLog);
@@ -191,6 +250,17 @@ void RecoveryManager::undo() {
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
                     auto &table = sm_manager_->db_.get_table(tabName);
+                    for (size_t i = 0; i < table.indexes.size(); ++i) {
+                        auto &index = table.indexes[i];
+                        auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
+                        char *key = new char[index.col_tot_len];
+                        size_t offset = 0;
+                        for (size_t i = 0; i < index.col_num; ++i) {
+                            memcpy(key + offset, newLog->delete_value_.data + index.cols[i].offset, index.cols[i].len);
+                            offset += index.cols[i].len;
+                        }
+                        ih->insert_entry(key, newLog->rid_, nullptr);
+                    }
                     handler->insert_record(newLog->delete_value_.data, nullptr);
                     it = newLog->prev_lsn_;
                     clean(initbuffer, newLog);
@@ -203,6 +273,30 @@ void RecoveryManager::undo() {
                     auto handler = sm_manager_->fhs_[tabName].get();
                     auto &table = sm_manager_->db_.get_table(tabName);
                     auto oldRecord = handler->get_record(newLog->rid_, nullptr);
+                    for (auto &indexItem : table.indexes) {
+                        auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, indexItem.cols));
+                        int length = indexItem.col_tot_len;
+                        char key[length];
+                        char *p = key;
+                        for (int i = 0; i < indexItem.col_num; i++) {
+                            const char *move = newLog->new_value_.data + indexItem.cols[i].offset;
+                            memcpy(p, move, indexItem.cols[i].len);
+                            p += indexItem.cols[i].len;
+                        }
+                        indexHandler->delete_entry(key, nullptr);
+                    }
+                    for (auto &indexItem : table.indexes) {
+                        auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, indexItem.cols));
+                        int length = indexItem.col_tot_len;
+                        char key[length];
+                        char *p = key;
+                        for (int i = 0; i < indexItem.col_num; i++) {
+                            const char *move = newLog->old_value_.data + indexItem.cols[i].offset;
+                            memcpy(p, move, indexItem.cols[i].len);
+                            p += indexItem.cols[i].len;
+                        }
+                        indexHandler->insert_entry(key, newLog->rid_, nullptr);
+                    }
                     handler->update_record(newLog->rid_, newLog->old_value_.data, nullptr);
                     it = newLog->prev_lsn_;
                     clean(initbuffer, newLog);
@@ -212,12 +306,12 @@ void RecoveryManager::undo() {
         }
     }
 }
-void RecoveryManager::clean(char* buffer, LogRecord* log_record) {
+void RecoveryManager::clean(char *buffer, LogRecord *log_record) {
     delete[] buffer;
     delete log_record;
 }
 template <typename LogRecordType>
-std::unique_ptr<LogRecordType> deserialize_log(const char* log_data) {
+std::unique_ptr<LogRecordType> deserialize_log(const char *log_data) {
     auto log_record = std::make_unique<LogRecordType>();
     log_record->deserialize(log_data);
     return log_record;

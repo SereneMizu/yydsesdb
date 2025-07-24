@@ -380,8 +380,8 @@ int main(int argc, char **argv) {
         recovery->analyze();
         recovery->redo();
         recovery->undo();
-        sm_manager->newIndex();
-        sm_manager->createStaticPoint();
+        // sm_manager->newIndex();
+        // sm_manager->createStaticPoint();
 
         // 开启服务端，开始接受客户端连接
         start_server();
