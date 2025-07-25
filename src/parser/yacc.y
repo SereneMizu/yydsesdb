@@ -25,6 +25,7 @@ using namespace ast;
 // keywords
 %token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC ORDER BY 
 WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE
+DATETIME
 // non-keywords
 %token LEQ NEQ GEQ T_EOF
 %token AVG SUM COUNT MAX MIN AS GROUP HAVING LIMIT
@@ -325,6 +326,17 @@ type:
     {
         $$ = std::make_shared<TypeLen>(SV_TYPE_FLOAT, sizeof(float));
     }
+    // --- FIX START ---
+    // 添加下面的 DATETIME 处理分支
+    |   DATETIME
+        {
+            // 当解析器遇到 DATETIME 关键字时，
+            // 创建一个 TypeLen 节点。
+            // 类型是我们新定义的 SV_TYPE_DATETIME。
+            // 长度我们暂时固定为一个足够大的值，比如 30，用于存储 "YYYY-MM-DD HH:MM:SS.ffffff" 格式的字符串。
+            $$ = std::make_shared<TypeLen>(SV_TYPE_DATETIME, 30);
+        }
+    // --- FIX END ---
     ;
 
 valueList:

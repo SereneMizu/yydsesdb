@@ -80,7 +80,14 @@ class Planner {
 
     ColType interp_sv_type(ast::SvType sv_type) {
         std::map<ast::SvType, ColType> m = {
-            {ast::SV_TYPE_INT, TYPE_INT}, {ast::SV_TYPE_FLOAT, TYPE_FLOAT}, {ast::SV_TYPE_STRING, TYPE_STRING}};
+            {ast::SV_TYPE_INT, TYPE_INT}, 
+            {ast::SV_TYPE_FLOAT, TYPE_FLOAT}, 
+            {ast::SV_TYPE_STRING, TYPE_STRING},
+            // --- 开始修复 ---
+            // 为我们新的 DATETIME 类型添加映射，将其指向内部的 STRING 类型
+            {ast::SV_TYPE_DATETIME, TYPE_STRING}
+            // --- 修复结束 ---
+            };
         return m.at(sv_type);
     }
     void get_clause(const std::vector<std::shared_ptr<ast::BinaryExpr>> &sv_conds, std::vector<Condition> &conds);

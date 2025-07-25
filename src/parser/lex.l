@@ -78,6 +78,7 @@ path_chars [a-zA-Z0-9_./-]+
 "INT" { return INT; }
 "CHAR" { return CHAR; }
 "FLOAT" { return FLOAT; }
+"DATETIME" { return DATETIME; } // <--- 在这里或关键字区域添加这一行
 "INDEX" { return INDEX; }
 "AND" { return AND; }
 "SEMI" { return SEMI; }

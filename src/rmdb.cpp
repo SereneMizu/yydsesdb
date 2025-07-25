@@ -192,10 +192,6 @@ void *client_handler(void *sock_fd) {
                                     outfile << result_str;
                                     outfile.close();
                                 }
-                                // std::fstream outfile;
-                                // outfile.open("output.txt", std::ios::out | std::ios::app); // 以追加模式打开
-                                // outfile << result_str;
-                                // outfile.close();
                             }
                         } catch (const RMDBError &e) {
                             std::string error_msg = e.what();
@@ -246,10 +242,6 @@ void *client_handler(void *sock_fd) {
                             outfile << str;
                             outfile.close();
                         }
-                        // std::fstream outfile;
-                        // outfile.open("output.txt", std::ios::out | std::ios::app);
-                        // outfile << str;
-                        // outfile.close();
                     } catch (RMDBError &e) {
                         printf("开始 RMDBError\n");
 
@@ -268,10 +260,6 @@ void *client_handler(void *sock_fd) {
                             outfile << "failure\n";
                             outfile.close();
                         }
-                        // std::fstream outfile;
-                        // outfile.open("output.txt", std::ios::out | std::ios::app);
-                        // outfile << "failure\n";
-                        // outfile.close();
                     }
                 }
             }
@@ -292,10 +280,6 @@ void *client_handler(void *sock_fd) {
                 outfile << "failure\n";
                 outfile.close();
             }
-            // std::fstream outfile;
-            // outfile.open("output.txt", std::ios::out | std::ios::app);
-            // outfile << "failure\n";
-            // outfile.close();
         }
 
         if (finish_analyze == false) {

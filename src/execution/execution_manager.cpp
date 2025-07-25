@@ -177,11 +177,6 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
         }
         outfile << "\n";
     }
-    // outfile << "|";
-    // for (int i = 0; i < captions.size(); ++i) {
-    //     outfile << " " << captions[i] << " |";
-    // }
-    // outfile << "\n";
 
     // Print records
     size_t num_rec = 0;
@@ -216,11 +211,6 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
             }
             outfile << "\n";
         }        
-        // outfile << "|";
-        // for (int i = 0; i < columns.size(); ++i) {
-        //     outfile << " " << columns[i] << " |";
-        // }
-        // outfile << "\n";
         num_rec++;
     }
     outfile.close();
