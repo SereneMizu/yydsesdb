@@ -34,7 +34,7 @@ class RecoveryManager {
         sm_manager_ = sm_manager;
     }
     void clean(char* buffer, LogRecord* log_record);
-    void analyze();
+    int analyze();
     void redo();
     void undo();
     void deleteIndex(const std::string& tabName, TabMeta& table, const char* record_data);

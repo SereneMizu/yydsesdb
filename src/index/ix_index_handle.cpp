@@ -242,6 +242,7 @@ std::pair<IxNodeHandle *, bool> IxIndexHandle::find_leaf_page(const char *key, O
     auto CurrentNodeHandler = fetch_node(CurrentPageNumber);
     while (!CurrentNodeHandler->is_leaf_page()) {
         auto nextNodeNumber = CurrentNodeHandler->internal_lookup(key);
+        assert(nextNodeNumber != CurrentNodeHandler->get_page_no());
         auto NextNodeHandler = fetch_node(nextNodeNumber);
         buffer_pool_manager_->unpin_page(CurrentNodeHandler->get_page_id(), false);
         delete CurrentNodeHandler;
@@ -379,6 +380,9 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
     // 提示：记得unpin page；若当前叶子节点是最右叶子节点，则需要更新file_hdr_.last_leaf；记得处理并发的上锁
 
     auto leafNode = find_leaf_page(key, Operation::INSERT, transaction).first;
+    if (!leafNode) {
+        throw RMDBError();
+    }
     bool judge = leafNode->get_size() != leafNode->insert(key, value);
     maintain_parent(leafNode);
     bool isFulled = leafNode->get_size() == leafNode->get_max_size();

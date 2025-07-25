@@ -402,6 +402,9 @@ class LogManager {
     lsn_t add_log_to_buffer(LogRecord* log_record);
     void flush_log_to_disk();
 
+    void set(int it){
+        global_lsn_ = it;
+    }
     LogBuffer* get_log_buffer() {
         return &log_buffer_;
     }
