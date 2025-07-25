@@ -99,6 +99,7 @@ void SmManager::open_db(const std::string &db_name) {
         fhs_.emplace(tab_name, rm_manager_->open_file(tab_name));
         auto indexes_copy = table_entry.second.indexes;
         for (auto &index : indexes_copy) {
+            disk_manager_->set_fd2pageno(disk_manager_->open_file(ix_manager_->get_index_name(index.tab_name, index.cols)), IX_INIT_NUM_PAGES - 1);
             ihs_.emplace(ix_manager_->get_index_name(index.tab_name, index.cols),
                          ix_manager_->open_index(index.tab_name, index.cols));
         }

@@ -376,7 +376,7 @@ int main(int argc, char **argv) {
         }
         // Open database
         sm_manager->open_db(db_name);
-        sm_manager->newIndex();
+        // sm_manager->newIndex();
         // recovery database
         int newLsn = recovery->analyze();
         log_manager->set(newLsn);
