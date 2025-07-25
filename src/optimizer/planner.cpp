@@ -66,11 +66,29 @@ void Planner::load_data_from_file(const std::string& file_path, const std::strin
     char* buffer = new char[record_size];
     int line_count = 0;
 
+    // ======================修改======================
+    // 新增代码：批处理逻辑
+    const int BATCH_SIZE = 5000; // 定义一个合理的批处理大小，可以根据性能调整
+    int batch_count = 0;
+    // 假设 context->txn_manager_ 和 context->log_manager_ 可以访问到
+    // 如果不能，您需要将它们添加到Planner的成员变量中并在构造时初始化
+    TransactionManager* txn_manager = context->txn_mgr_; 
+    LogManager* log_manager = context->log_mgr_;
+
+    // 开始第一个事务
+    context->txn_ = txn_manager->begin(nullptr, log_manager);
+    // ================================================
+
     while (std::getline(data_file, line)) {
         std::stringstream ss(line);
         std::string field;
         
         int current_offset = 0;
+
+        // ======================修改======================
+        bool parse_error = false; // 用于标记解析或转换错误
+        // ================================================
+
         for (const auto& col_meta : cols_meta) {
             if (!std::getline(ss, field, ',')) {
                 delete[] buffer;
@@ -100,16 +118,47 @@ void Planner::load_data_from_file(const std::string& file_path, const std::strin
                     }
                     default: break;
                 }
+        // ======================修改======================
             } catch (const std::exception& e) {
-                 delete[] buffer;
-                 throw std::runtime_error("CSV data type conversion error for value '" + field + "' at line " + std::to_string(line_count + 1));
+                parse_error = true;
+                break;
+                // delete[] buffer;
+                // throw std::runtime_error("CSV data type conversion error for value '" + field + "' at line " + std::to_string(line_count + 1));
             }
             current_offset += col_meta.len;
         }
+        if (parse_error) {
+            delete[] buffer;
+            txn_manager->abort(context->txn_, log_manager); // 出错，终止当前事务
+            throw std::runtime_error("CSV file format or data type error at line " + std::to_string(line_count + 2)); // +2因为标题行和从0计数
+        }
+        // ================================================
         
         // 6. 调用底层的插入接口
         rfh->insert_record(buffer, context);
         line_count++;
+
+        // ======================修改======================
+        batch_count++;
+        // 新增代码：批处理提交检查
+        if (batch_count >= BATCH_SIZE) {
+            // 提交当前事务
+            txn_manager->commit(context->txn_, log_manager);
+            // 重置批处理计数器
+            batch_count = 0;
+            // 开启一个新的事务用于下一个批次
+            context->txn_ = txn_manager->begin(nullptr, log_manager);
+        }
+        // 新增代码：提交最后一个批次
+        // 循环结束后，提交剩余的记录（如果存在）
+        if (batch_count > 0) {
+            txn_manager->commit(context->txn_, log_manager);
+        } else {
+            // 如果最后一个批次刚好是满的，那么上面的循环已经commit了，
+            // 但一个新的空事务已经开启，我们需要终止这个空事务。
+            txn_manager->abort(context->txn_, log_manager);
+        }
+        // ================================================
     }
 
     // 7. 释放临时缓冲区

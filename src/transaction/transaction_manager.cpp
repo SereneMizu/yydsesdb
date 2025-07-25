@@ -97,16 +97,29 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // 如果需要支持MVCC请在上述过程中添加代码
 
     auto write_set = txn->get_write_set();
+
+    // ======================修改======================
+    // 1. 在栈上创建 Context 对象，而不是使用 new。
+    //    这可以自动管理内存，防止泄漏。
+    Context context(this, lock_manager_, log_manager, txn);
+    // ================================================
+
+
     while (!write_set->empty()) {
         // 回滚
         WriteRecord* write_record = write_set->back();
         char* write_record_data = write_record->GetRecord().data;
-        Context* context = new Context(lock_manager_, log_manager, txn);
+        // Context* context = new Context(lock_manager_, log_manager, txn);
+
         RmFileHandle* fh = sm_manager_->fhs_.at(write_record->GetTableName()).get();
         switch (write_record->GetWriteType()) {
             case WType::INSERT_TUPLE: {
                 // 回滚插入
-                fh->delete_record(write_record->GetRid(), context);
+                // fh->delete_record(write_record->GetRid(), context);
+                // ======================修改======================
+                fh->delete_record(write_record->GetRid(), &context);
+                // ================================================
+                
                 // 下面是索引
                 TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
                 for (auto index_it : tab.indexes) {
@@ -121,7 +134,11 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             }
             case WType::DELETE_TUPLE: {
                 // 回滚删除
-                Rid rid = fh->insert_record(write_record_data, context);
+                // Rid rid = fh->insert_record(write_record_data, context);
+                // ======================修改======================
+                Rid rid = fh->insert_record(write_record_data, &context);
+                // ================================================
+
                 // 下面是索引
                 TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
                 for (auto index_it : tab.indexes) {
@@ -137,7 +154,11 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             case WType::UPDATE_TUPLE: {
                 // 回滚更新
                 // char* current_record_data = fh->get_record(write_record->GetRid(), context).get()->data;
-                fh->update_record(write_record->GetRid(), write_record_data, context);
+
+                // fh->update_record(write_record->GetRid(), write_record_data, context);
+                // ======================修改======================
+                fh->update_record(write_record->GetRid(), write_record_data, &context);
+                // ================================================
 
                 // // 下面是索引
                 // TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
