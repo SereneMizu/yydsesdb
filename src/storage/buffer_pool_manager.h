@@ -16,12 +16,18 @@ See the Mulan PSL v2 for more details. */
 #include <list>
 #include <unordered_map>
 #include <vector>
+#include <pthread.h>
 
 #include "disk_manager.h"
 #include "errors.h"
 #include "page.h"
 #include "replacer/lru_replacer.h"
 #include "replacer/replacer.h"
+
+// ======================修改======================
+// 在此声明全局日志锁，以便其他文件可以访问它
+extern pthread_mutex_t *log_mutex;
+// ===============================================
 
 class BufferPoolManager {
    private:

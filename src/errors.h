@@ -169,3 +169,9 @@ class WhereAggError : public  RMDBError {
 public:
   WhereAggError(): RMDBError("Aggregate function in where clause") {}
 };
+
+// Buffer Pool errors
+class OutOfBufferError : public RMDBError {
+public:
+    OutOfBufferError() : RMDBError("Out of buffer pool memory") {}
+};

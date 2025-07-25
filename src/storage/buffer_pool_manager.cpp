@@ -9,6 +9,12 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #include "buffer_pool_manager.h"
+#include <iostream>
+
+// ======================修改======================
+// 添加全局锁
+pthread_mutex_t *log_mutex;
+// ===============================================
 
 /**
  * @description: 从free_list或replacer中得到可淘汰帧页的 *frame_id
@@ -78,6 +84,13 @@ Page *BufferPoolManager::fetch_page(PageId page_id) {
         Page *page = &pages_[frame_id];
         page->pin_count_++;
         replacer_->pin(frame_id);
+        // ======================修改======================        
+        // 调试日志 (PIN) 
+        pthread_mutex_lock(log_mutex);
+        std::cout << "[PIN existing] fd: " << page_id.fd << ", PageID: " << page_id.page_no
+                  << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
+        pthread_mutex_unlock(log_mutex);
+        // ===============================================
         return page;
     }
     // 没找到
@@ -91,6 +104,15 @@ Page *BufferPoolManager::fetch_page(PageId page_id) {
 
     victim_page->pin_count_++;
     replacer_->pin(frame_id);
+
+    // ======================修改======================
+    // 调试日志 (PIN) 
+    pthread_mutex_lock(log_mutex);
+    std::cout << "[PIN fetched] fd: " << page_id.fd << ", PageID: " << page_id.page_no
+              << ", FrameID: " << frame_id << ", New PinCount: " << victim_page->pin_count_ << std::endl;
+    pthread_mutex_unlock(log_mutex);
+    // ===============================================
+
     return victim_page;
 }
 
@@ -123,6 +145,15 @@ bool BufferPoolManager::unpin_page(PageId page_id, bool is_dirty) {
         return false;
     }
     page->pin_count_--;
+
+    // ======================修改======================
+    // 调试日志 (UNPIN) 
+    pthread_mutex_lock(log_mutex);
+    std::cout << "[UNPIN] fd: " << page_id.fd << ", PageID: " << page_id.page_no
+              << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
+    pthread_mutex_unlock(log_mutex);
+    // ===============================================
+
     if (page->pin_count_ == 0) {
         replacer_->unpin(frame_id);
     }
@@ -180,6 +211,15 @@ Page *BufferPoolManager::new_page(PageId *page_id) {
     page->pin_count_ = 1;
 
     replacer_->pin(frame_id);
+    
+    // ======================修改======================
+    // 调试日志 (PIN)
+    pthread_mutex_lock(log_mutex);
+    std::cout << "[PIN new] fd: " << page_id->fd << ", PageID: " << page_id->page_no
+              << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
+    pthread_mutex_unlock(log_mutex);
+    // ===============================================
+
     return page;
 }
 
