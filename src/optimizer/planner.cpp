@@ -142,6 +142,9 @@ void Planner::load_data_from_file(const std::string& file_path, const std::strin
         batch_count++;
         // 新增代码：批处理提交检查
         if (batch_count >= BATCH_SIZE) {
+            // 添加这行日志
+            std::cout << "Committing batch for table " << table_name 
+                      << ", total records so far: " << line_count << std::endl;
             // 提交当前事务
             txn_manager->commit(context->txn_, log_manager);
             // 重置批处理计数器

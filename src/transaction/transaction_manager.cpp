@@ -69,7 +69,17 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         //         fh_->update_record(write_record->GetRid(), write_record->GetRecord().data, context);
         //         break;
         // }
+
+        // ======================修改======================
+        // 1. 先从集合中获取指向 WriteRecord 对象的指针
+        WriteRecord* write_record = write_set->front();
+
+        // 2. 将指针从集合中移除
         write_set->pop_front();
+
+        // 3. 释放指针所指向的 WriteRecord 对象本身占用的内存
+        delete write_record;
+        // ===============================================
     }
 
     auto lock_set = txn->get_lock_set();
@@ -96,14 +106,17 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // 5. 更新事务状态
     // 如果需要支持MVCC请在上述过程中添加代码
 
-    auto write_set = txn->get_write_set();
-
     // ======================修改======================
+    if (txn == nullptr || txn->get_state() != TransactionState::GROWING) {
+        return; // 防御性编程
+    }
+
     // 1. 在栈上创建 Context 对象，而不是使用 new。
     //    这可以自动管理内存，防止泄漏。
     Context context(this, lock_manager_, log_manager, txn);
-    // ================================================
+    // ===============================================
 
+    auto write_set = txn->get_write_set();
 
     while (!write_set->empty()) {
         // 回滚
@@ -119,7 +132,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                 // ======================修改======================
                 fh->delete_record(write_record->GetRid(), &context);
                 // ================================================
-                
+
                 // 下面是索引
                 TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
                 for (auto index_it : tab.indexes) {
@@ -181,6 +194,11 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             }
         }
         write_set->pop_back();
+
+        // ======================修改======================
+        // 同样在此处释放 WriteRecord 对象
+        delete write_record;
+        // ===============================================
     }
 
     auto lock_set = txn->get_lock_set();
