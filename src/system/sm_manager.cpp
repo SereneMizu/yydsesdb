@@ -278,19 +278,9 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
         }
         std::vector<Rid> r;
         if(context){
-            if(indexHandler->get_value(key.get(),&r,nullptr)){
-                ix_manager_->close_index(indexHandler.get());
-                ix_manager_->destroy_index(tab_name,col_names);
-                throw RMDBError("create error");
-            }
             indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
         }
         else{
-            if(indexHandler->get_value(key.get(),&r,nullptr)){
-                ix_manager_->close_index(indexHandler.get());
-                ix_manager_->destroy_index(tab_name,col_names);
-                throw RMDBError("create error");
-            }
             indexHandler->insert_entry(key.get(), indexScan.rid(), nullptr);
         }
        
@@ -315,7 +305,7 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<std::s
 
     ix_manager_->close_index(indexId);
 
-    ix_manager_->destroy_index(tab_name, col_names);
+    ix_manager_->destroy_index(indexId,tab_name, col_names);
 
     db_.get_table(tab_name).indexes.erase(db_.get_table(tab_name).get_index_meta(col_names));
     ihs_.erase(ix_manager_->get_index_name(tab_name, col_names));

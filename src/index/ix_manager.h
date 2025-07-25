@@ -144,6 +144,11 @@ class IxManager {
         std::string ix_name = get_index_name(filename, index_cols);
         disk_manager_->destroy_file(ix_name);
     }
+    void destroy_index(const IxIndexHandle *ih, const std::string &filename, const std::vector<std::string> &index_cols) {
+        std::string ix_name = get_index_name(filename, index_cols);
+        buffer_pool_manager_->delete_pages(ih->fd_);
+        disk_manager_->destroy_file(ix_name);
+    }
 
     // 注意这里打开文件，创建并返回了index file handle的指针
     std::unique_ptr<IxIndexHandle> open_index(const std::string &filename, const std::vector<ColMeta> &index_cols) {

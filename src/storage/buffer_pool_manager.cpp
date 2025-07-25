@@ -216,6 +216,32 @@ bool BufferPoolManager::delete_page(PageId page_id) {
     free_list_.push_back(frame_id);
     return true;
 }
+void BufferPoolManager::delete_pages(int fd) {
+    std::scoped_lock lock{latch_};
+
+    std::vector<PageId> to_be_deleted;
+
+    for (auto &[page_id, frame] : page_table_) {
+        if (page_id.fd == fd) {
+            to_be_deleted.push_back(page_id);
+        }
+    }
+
+    for (auto page_id : to_be_deleted) {
+        auto frame = page_table_[page_id];
+
+        replacer_->unpin(frame);
+
+        Page *page = &(pages_[frame]);
+        page->reset_memory();
+        page->is_dirty_ = false;
+        page->pin_count_ = 0;
+
+        page_table_.erase(page_id);
+
+        free_list_.emplace_back(frame);
+    }
+}
 
 /**
  * @description: 将buffer_pool中的所有页写回到磁盘
