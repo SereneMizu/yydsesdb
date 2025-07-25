@@ -229,6 +229,7 @@ class IxIndexHandle {
    public:
 
     IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd);
+    ~IxIndexHandle();
 
     // for search
 
