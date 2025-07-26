@@ -12,6 +12,7 @@ See the Mulan PSL v2 for more details. */
 
 #include "ix_defs.h"
 #include "transaction/transaction.h"
+#include "storage/buffer_pool_manager.h"
 
 enum class Operation {
     FIND = 0,
@@ -71,6 +72,11 @@ class IxNodeHandle {
     char *keys;                 // page->data的第二部分，指针指向首地址，长度为file_hdr->keys_size，每个key的长度为file_hdr->col_len
     Rid *rids;                  // page->data的第三部分，指针指向首地址
 
+    // ======================修改======================
+    // 2. 添加bpm指针和is_dirty标志，用于自动unpin
+    BufferPoolManager* buffer_pool_manager_;
+    bool is_dirty_;
+    // ===============================================
    public:
     IxNodeHandle() = default;
 
@@ -80,6 +86,28 @@ class IxNodeHandle {
         keys = page->get_data() + sizeof(IxPageHdr);
         rids = reinterpret_cast<Rid *>(keys + file_hdr->keys_size_);
     }
+
+    // ======================修改======================
+    // 修改构造函数
+    // IxNodeHandle(const IxFileHdr *file_hdr, Page *page, BufferPoolManager *bpm)
+    //     : file_hdr(file_hdr), page(page), buffer_pool_manager_(bpm), is_dirty_(false) {
+    //     if (page != nullptr) {
+    //         page_hdr = reinterpret_cast<IxPageHdr *>(page->get_data());
+    //         keys = page->get_data() + sizeof(IxPageHdr);
+    //         rids = reinterpret_cast<Rid *>(keys + file_hdr->keys_size_);
+    //     }
+    // }
+    // 添加析构函数，实现自动unpin
+    ~IxNodeHandle() {
+        if (page != nullptr && buffer_pool_manager_ != nullptr) {
+            buffer_pool_manager_->unpin_page(page->get_page_id(), is_dirty_);
+        }
+    }
+
+    // 添加一个方法来标记页面为脏页
+    void set_dirty() { is_dirty_ = true; }
+    // ===============================================
+
     // 当前键值对数量
     int get_size() {
         return page_hdr->num_key;
@@ -279,14 +307,23 @@ class IxIndexHandle {
 
     IxNodeHandle *create_node();
 
+    // ======================修改======================
+    // 不再返回裸指针，而是返回智能指针
+    // std::unique_ptr<IxNodeHandle> fetch_node(int page_no) const;
+    // std::unique_ptr<IxNodeHandle> create_node();
+    // ===============================================
+
     // for maintain data structure
     void maintain_parent(IxNodeHandle *node);
 
     void erase_leaf(IxNodeHandle *leaf);
 
-    void release_node_handle(IxNodeHandle &node);
-
+    // void release_node_handle(IxNodeHandle &node);
+    // ======================修改======================
+    void release_node_handle(IxNodeHandle* node, bool is_dirty) const;;
+    
     void maintain_child(IxNodeHandle *node, int child_idx);
+    // ===============================================
 
     // for index test
     Rid get_rid(const Iid &iid) const;
