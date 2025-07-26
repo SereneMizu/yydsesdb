@@ -17,6 +17,9 @@ See the Mulan PSL v2 for more details. */
 #include <fstream>
 #include <sstream>
 
+#include <chrono>   // 1. 添加计时需要的头文件
+#include <iostream> // 2. 添加cout需要的头文件
+
 #include "execution/executor_delete.h"
 #include "execution/executor_index_scan.h"
 #include "execution/executor_insert.h"
@@ -36,6 +39,18 @@ See the Mulan PSL v2 for more details. */
  * @note 此函数是load指令的核心实现，进行了大幅更新
  */
 void Planner::load_data_from_file(const std::string& file_path, const std::string& table_name, Context* context) {
+    
+    // ======================修改======================
+    // 调试：开始计时
+    auto start_time = std::chrono::high_resolution_clock::now();
+    std::cout << "[TIMER] Starting to load data into table: " << table_name << std::endl;
+    // ===============================================
+
+    // ======================修改======================
+    // 在函数开始时，设置一个特殊的加载模式标志
+    context->is_load_data = true;
+    // ===============================================
+    
     // 1. 获取表元数据
     if (!sm_manager_->db_.is_table(table_name)) {
         throw TableNotFoundError(table_name);
@@ -78,6 +93,11 @@ void Planner::load_data_from_file(const std::string& file_path, const std::strin
     // 开始第一个事务
     context->txn_ = txn_manager->begin(nullptr, log_manager);
     // ================================================
+
+    // ======================修改======================
+    // 给这个新事务打上“批量加载”的标签
+    context->txn_->set_bulk_load_mode(true);
+    // ===============================================
 
     while (std::getline(data_file, line)) {
         std::stringstream ss(line);
@@ -151,6 +171,11 @@ void Planner::load_data_from_file(const std::string& file_path, const std::strin
             batch_count = 0;
             // 开启一个新的事务用于下一个批次
             context->txn_ = txn_manager->begin(nullptr, log_manager);
+
+            // ======================修改======================
+            // 别忘了给每一个新开启的事务也打上标签！
+            context->txn_->set_bulk_load_mode(true);
+            // ===============================================
         }
         // 新增代码：提交最后一个批次
         // 循环结束后，提交剩余的记录（如果存在）
@@ -166,11 +191,25 @@ void Planner::load_data_from_file(const std::string& file_path, const std::strin
 
     // 7. 释放临时缓冲区
     delete[] buffer;
+
+    // ======================修改======================
+    // 调试：结束计时并打印结果
+    auto end_time = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - start_time);
+    std::cout << "[TIMER] Finished loading table: " << table_name << ". "
+              << "Loaded " << line_count << " records in "
+              << duration.count() << " ms." << std::endl;
+    // ===============================================
     
     // 写入成功信息到客户端
     std::string success_msg = "Loaded " + std::to_string(line_count) + " records into " + table_name + ".\n";
     memcpy(context->data_send_, success_msg.c_str(), success_msg.length());
     *context->offset_ = success_msg.length();
+
+    // ======================修改======================
+    // 在函数结束时，恢复正常模式
+    context->is_load_data = false;
+    // ===============================================
 }
 
 namespace {

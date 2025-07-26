@@ -123,6 +123,11 @@ class Transaction {
         return undo_logs_.size();
       }
 
+      // ======================修改======================
+      // 添加 setter 和 getter 方法
+      void set_bulk_load_mode(bool mode) { is_bulk_load_ = mode; }
+      bool is_bulk_load() const { return is_bulk_load_; }
+      // ===============================================
 
    private:
     bool txn_mode_;                   // 用于标识当前事务为显式事务还是单条SQL语句的隐式事务
@@ -137,6 +142,11 @@ class Transaction {
     std::shared_ptr<std::unordered_set<LockDataId>> lock_set_;  // 事务申请的所有锁
     std::shared_ptr<std::deque<Page*>> index_latch_page_set_;          // 维护事务执行过程中加锁的索引页面
     std::shared_ptr<std::deque<Page*>> index_deleted_page_set_;    // 维护事务执行过程中删除的索引页面
+
+    // ======================修改======================
+    // 添加一个标志来识别是否为批量加载事务
+    bool is_bulk_load_ = false;
+    // ===============================================
 
   std::atomic<timestamp_t> read_ts_{0};
   /** 提交时间戳 */

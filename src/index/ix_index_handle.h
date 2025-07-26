@@ -13,6 +13,10 @@ See the Mulan PSL v2 for more details. */
 #include "ix_defs.h"
 #include "transaction/transaction.h"
 #include "storage/buffer_pool_manager.h"
+#include <vector>
+#include <mutex>
+#include <memory>
+#include <shared_mutex>
 
 enum class Operation {
     FIND = 0,
@@ -59,6 +63,8 @@ inline int ix_compare(const char *a, const char *b, const std::vector<ColType> &
     }
     return 0;
 }
+
+class IxIndexHandle; // 前向声明
 
 /* 管理B+树中的每个节点 */
 class IxNodeHandle {
@@ -251,12 +257,21 @@ class IxIndexHandle {
     BufferPoolManager *buffer_pool_manager_;
     int fd_;                 // 存储B+树的文件
     
-    std::mutex root_latch_;  // 根节点操作锁
+    // std::mutex root_latch_;  // 根节点操作锁
+    // ======================修改======================
+    // 根节点操作锁
+    std::shared_mutex root_latch_; 
+    // ===============================================
+
     IxFileHdr *file_hdr_;    // 存了root_page，但其初始化为2（第0页存FILE_HDR_PAGE，第1页存LEAF_HEADER_PAGE）
 
    public:
 
     IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd);
+
+    // ======================修改======================
+    ~IxIndexHandle() { delete file_hdr_; }
+    // ===============================================
 
     // for search
 
@@ -327,5 +342,6 @@ class IxIndexHandle {
 
     // for index test
     Rid get_rid(const Iid &iid) const;
+
     int count_leaf_pages()const;
 };

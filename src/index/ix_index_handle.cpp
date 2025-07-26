@@ -234,7 +234,13 @@ IxIndexHandle::IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffe
     
     // 初始化时，如果页数为0，说明是新文件，需要创建一个空的根节点
     if (file_hdr_->num_pages_ == 0) {
-        std::lock_guard<std::mutex> guard(root_latch_);
+        // ======================修改======================
+        // 将 lock_guard (独占锁) 用于写操作
+        std::lock_guard<std::shared_mutex> guard(root_latch_);
+        // ===============================================
+
+        // std::lock_guard<std::mutex> guard(root_latch_);
+
         IxNodeHandle* root_node = create_node();
         file_hdr_->root_page_ = root_node->get_page_no();
         file_hdr_->first_leaf_ = root_node->get_page_no();
@@ -318,7 +324,12 @@ std::pair<IxNodeHandle *, bool> IxIndexHandle::find_leaf_page(const char *key, O
 
 // ======================修改======================
 bool IxIndexHandle::get_value(const char *key, std::vector<Rid> *result, Transaction *transaction) {
-    std::lock_guard<std::mutex> guard(root_latch_);
+    // ======================修改======================
+    // 将 shared_lock (共享锁) 用于读操作
+    std::shared_lock<std::shared_mutex> guard(root_latch_);
+    // ===============================================
+
+    // std::lock_guard<std::mutex> guard(root_latch_);
 
     auto [leaf_node, root_is_latched] = find_leaf_page(key, Operation::FIND, transaction);
     if (leaf_node == nullptr) {
@@ -516,7 +527,12 @@ void IxIndexHandle::insert_into_parent(IxNodeHandle *old_node, const char *key, 
 
 // ======================修改======================
 page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transaction *transaction) {
-    std::lock_guard<std::mutex> guard(root_latch_);
+    // ======================修改======================
+    // 将 lock_guard (独占锁) 用于写操作
+    std::lock_guard<std::shared_mutex> guard(root_latch_);
+    // ===============================================
+
+    // std::lock_guard<std::mutex> guard(root_latch_);
 
     if (is_empty()) {
         IxNodeHandle* root_node = create_node();
@@ -579,7 +595,12 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
 // 注意：delete_entry 及其辅助函数（coalesce, redistribute, adjust_root）的并发改造非常复杂。
 // 在比赛的压力下，最稳妥的策略是同样使用全局锁。
 bool IxIndexHandle::delete_entry(const char *key, Transaction *transaction) {
-    std::lock_guard<std::mutex> guard(root_latch_);
+    // ======================修改======================
+    // 将 lock_guard (独占锁) 用于写操作
+    std::lock_guard<std::shared_mutex> guard(root_latch_);
+    // ===============================================
+
+    // std::lock_guard<std::mutex> guard(root_latch_);
 
     auto [leaf_node, root_is_latched] = find_leaf_page(key, Operation::DELETE, transaction);
     if (leaf_node == nullptr) {
@@ -927,6 +948,9 @@ Rid IxIndexHandle::get_rid(const Iid &iid) const {
 
 // ======================修改======================
 Iid IxIndexHandle::lower_bound(const char *key) {
+    // 将 shared_lock (共享锁) 用于读操作
+    std::shared_lock<std::shared_mutex> guard(root_latch_);
+
     auto [page, root_is_latched] = find_leaf_page(key, Operation::FIND, nullptr);
     if (!page) {
         return Iid{-1, -1};
@@ -967,6 +991,9 @@ Iid IxIndexHandle::lower_bound(const char *key) {
 
 // ======================修改======================
 Iid IxIndexHandle::upper_bound(const char *key) {
+    // 将 shared_lock (共享锁) 用于读操作
+    std::shared_lock<std::shared_mutex> guard(root_latch_);
+
      auto [page, root_is_latched] = find_leaf_page(key, Operation::FIND, nullptr);
     if (!page) {
         return Iid{-1, -1};

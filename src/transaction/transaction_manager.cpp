@@ -52,6 +52,13 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // 4. 把事务日志刷入磁盘中
     // 5. 更新事务状态
     // 如果需要支持MVCC请在上述过程中添加代码
+
+    // ======================修改======================
+    if (txn == nullptr || txn->get_state() != TransactionState::GROWING) {
+        return;
+    }
+    // ===============================================
+
     auto write_set = txn->get_write_set();
     while (!(write_set->empty())) {
         // XXX: 这部分需要吗？不需要
@@ -88,7 +95,14 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     }
     lock_set->clear();
 
-    log_manager->flush_log_to_disk();
+    // ======================修改======================
+    // 检查事务自身的标志位，而不是依赖外部参数
+    if (!txn->is_bulk_load()) {
+        log_manager->flush_log_to_disk();
+    }
+    // ===============================================
+
+    // log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::COMMITTED);
 }
 
