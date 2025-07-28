@@ -82,6 +82,10 @@ class BufferPoolManager {
 
     void flush_all_pages(int fd);
 
+    // ======================修改======================
+    // --- 【新增一个专门用于检查点的全局刷盘函数】 ---
+    void flush_all_dirty_pages_global();
+    // ===============================================
    private:
     bool find_victim_page(frame_id_t* frame_id);
 

@@ -48,6 +48,7 @@ typedef enum PlanTag {
     T_Aggregation,
     T_Limit,
     T_Load,
+    T_CreateStaticCheckpoint
 } PlanTag;
 
 // 查询执行计划

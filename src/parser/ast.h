@@ -153,6 +153,13 @@ struct DropIndex : public TreeNode {
     }
 };
 
+// ======================修改======================
+struct StaticCheckpointStmt : public TreeNode {
+    // 这个节点很简单，不需要任何成员变量
+    StaticCheckpointStmt() = default;
+};
+// ===============================================
+
 struct Expr : public TreeNode {
     bool is_agg = false;
 };

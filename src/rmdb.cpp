@@ -17,6 +17,7 @@ See the Mulan PSL v2 for more details. */
 #include <sstream>
 #include <algorithm>
 #include <atomic>
+#include <strings.h>
 
 #include "analyze/analyze.h"
 #include "errors.h"
@@ -144,15 +145,22 @@ void *client_handler(void *sock_fd) {
             continue;
         }
 
+        printf("data: %s\n", data_recv);
+        
+        if (strcasecmp(data_recv, "crash") == 0) {
+            std::cout << "Server crash" << std::endl;
+            // ======================修改======================
+            std::cout << "Simulating a server crash..." << std::endl;
+            // std::abort() 会立即异常终止程序，
+            std::abort();
+            // ===============================================
+            // exit(1);
+        }
+
         if (strcmp(data_recv, "exit") == 0) {
             std::cout << "Client exit." << std::endl;
             break;
         }
-        if (strcmp(data_recv, "crash") == 0) {
-            std::cout << "Server crash" << std::endl;
-            exit(1);
-        }
-
         std::cout << "Read from client " << fd << ": " << data_recv << std::endl;
 
         memset(data_send, '\0', BUFFER_LENGTH);
@@ -418,6 +426,13 @@ int main(int argc, char **argv) {
         }
         // Open database
         sm_manager->open_db(db_name);
+
+        // ======================修改======================
+        // 3. 执行恢复流程，并将log_manager和txn_manager的指针作为参数传入
+        recovery->Recover(log_manager.get(), txn_manager.get());
+        // ------------------
+        // ===============================================
+
         // recovery database
         recovery->analyze();
         recovery->redo();

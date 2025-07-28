@@ -15,6 +15,9 @@ See the Mulan PSL v2 for more details. */
 #include "log_manager.h"
 #include "storage/disk_manager.h"
 #include "system/sm_manager.h"
+#include "storage/page.h"
+
+class TransactionManager;
 
 class RedoLogsInPage {
 public:
@@ -31,6 +34,11 @@ public:
         sm_manager_ = sm_manager;
     }
 
+    // ======================修改======================
+    // --- 新增的恢复入口函数 ---
+    void Recover(LogManager* log_manager, TransactionManager* txn_manager); 
+    // ===============================================
+
     void analyze();
     void redo();
     void undo();
@@ -39,4 +47,14 @@ private:
     DiskManager* disk_manager_;                                     // 用来读写文件
     BufferPoolManager* buffer_pool_manager_;                        // 对页面进行读写
     SmManager* sm_manager_;                                         // 访问数据库元数据
+
+    // ======================修改======================
+    // 为了方便，我们在类的私有成员中添加ATT和DPT
+    // 请在 log_recovery.h 的 RecoveryManager 私有成员中添加：
+    std::unordered_map<txn_id_t, lsn_t> active_txn_table_;
+    std::unordered_map<PageId, lsn_t, PageIdHash> dirty_page_table_;
+    
+    // 用于UNDO阶段，可以根据LSN快速定位到日志在文件中的起始位置
+    std::unordered_map<lsn_t, int> lsn_to_offset_; 
+    // ===============================================
 };

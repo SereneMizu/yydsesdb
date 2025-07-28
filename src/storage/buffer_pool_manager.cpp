@@ -428,7 +428,6 @@ bool BufferPoolManager::delete_page(PageId page_id) {
  * @param {int} fd 文件句柄
  */
 void BufferPoolManager::flush_all_pages(int fd) {
-
     // ======================修改======================
     latch_.lock();
 
@@ -471,4 +470,40 @@ void BufferPoolManager::flush_all_pages(int fd) {
     //         page->is_dirty_ = false;
     //     }
     // }
+}
+
+// --- 【新增函数的实现】 ---
+/**
+ * @description: 将缓冲池中的所有文件的所有脏页写回到磁盘，专门用于检查点
+ */
+void BufferPoolManager::flush_all_dirty_pages_global() {
+    latch_.lock();
+
+    // 创建一个临时列表来存储需要刷盘的页面信息
+    std::vector<std::pair<PageId, char*>> pages_to_flush;
+
+    for (auto &item : page_table_) {
+        PageId page_id = item.first;
+        frame_id_t frame_id = item.second;
+        Page *page = &pages_[frame_id];
+        
+        // 只刷写脏页，不再关心 fd
+        if (page->is_dirty()) {
+            // 复制数据，并准备刷盘
+            char* data_copy = new char[PAGE_SIZE];
+            memcpy(data_copy, page->get_data(), PAGE_SIZE);
+            pages_to_flush.push_back({page_id, data_copy});
+
+            // 将页面标记为非脏页
+            page->is_dirty_ = false;
+        }
+    }
+    
+    latch_.unlock();
+
+    // 在锁外，执行所有耗时的磁盘写入
+    for (auto& pair : pages_to_flush) {
+        disk_manager_->write_page(pair.first.fd, pair.first.page_no, pair.second, PAGE_SIZE);
+        delete[] pair.second; // 释放临时分配的内存
+    }
 }

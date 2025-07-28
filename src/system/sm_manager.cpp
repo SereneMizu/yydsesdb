@@ -18,6 +18,7 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "record/rm.h"
 #include "record_printer.h"
+#include "transaction/transaction_manager.h"
 
 /**
  * @description: 判断是否为一个文件夹
@@ -353,3 +354,48 @@ int SmManager::get_table_cardinality(const std::string& tab_name) {
     
     return total_records;
 }
+
+// ======================修改======================
+void SmManager::create_static_checkpoint(Context* context) {
+    std::cout << "Starting static checkpoint..." << std::endl;
+
+    // 1. 暂停系统 (需要一个全局锁，例如在TransactionManager中)
+    context->txn_mgr_->begin_checkpoint(); // 假设有这样一个方法来加锁并等待
+
+    try {
+        // 2. 刷写日志缓冲区
+        context->log_mgr_->flush_log_to_disk();
+
+        // 3. 写入<BEGIN_CHECKPOINT>日志记录
+        //    (需要一个新的LogRecord类型，或复用现有类型)
+        BeginCheckpointLogRecord begin_log;
+        lsn_t begin_lsn = context->log_mgr_->add_log_to_buffer(&begin_log);
+        context->log_mgr_->flush_log_to_disk();
+
+        // 4. 刷写所有脏页
+        buffer_pool_manager_->flush_all_dirty_pages_global();
+
+        // 5. 写入<END_CHECKPOINT>日志记录并记录其位置
+        EndCheckpointLogRecord end_log;
+        lsn_t end_lsn = context->log_mgr_->add_log_to_buffer(&end_log);
+        context->log_mgr_->flush_log_to_disk();
+
+        // 将结束检查点的LSN写入一个固定的元数据文件
+        std::ofstream checkpoint_meta_file("checkpoint.meta", std::ios::trunc);
+        if(checkpoint_meta_file.is_open()) {
+            checkpoint_meta_file << end_lsn;
+            checkpoint_meta_file.close();
+        }
+
+    } catch (...) {
+        // 确保即使发生错误也能释放锁
+        context->txn_mgr_->end_checkpoint(); // 假设有这样一个方法来解锁
+        throw; // 重新抛出异常
+    }
+
+    // 6. 恢复系统
+    context->txn_mgr_->end_checkpoint();
+
+    std::cout << "Static checkpoint completed successfully." << std::endl;
+}
+// ===============================================

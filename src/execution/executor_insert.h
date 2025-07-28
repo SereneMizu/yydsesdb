@@ -70,8 +70,35 @@ class InsertExecutor : public AbstractExecutor {
         }
         // Insert into record file
         rid_ = fh_->insert_record(rec.data, context_);
+        
+        // ======================修改======================
+        // --- WAL 修改开始 ---
+        // 1. 创建Insert日志记录
+        InsertLogRecord log_record(context_->txn_->get_transaction_id(), rec, rid_, tab_name_);
+        log_record.prev_lsn_ = context_->txn_->get_prev_lsn();
+
+        // 2. 将日志写入日志管理器
+        lsn_t current_lsn = context_->log_mgr_->add_log_to_buffer(&log_record);
+
+        // 3. 更新事务的LSN链
+        context_->txn_->set_prev_lsn(current_lsn);
+
+        // 4. 正确构造PageId
+        PageId page_id = { .fd = fh_->GetFd(), .page_no = rid_.page_no };
+        
+        // 5. 使用完整的PageId来获取页面并更新其LSN
+        Page* page = sm_manager_->get_bpm()->fetch_page(page_id);
+        page->set_page_lsn(current_lsn);
+        std::cout << "[DEBUG] Page " << page_id.page_no << " LSN set to " << current_lsn << std::endl;
+        sm_manager_->get_bpm()->unpin_page(page_id, true /* is_dirty */);
+        // --- 废弃旧的事务机制 ---
+        // context_->txn_->append_write_record(new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_));
+        // --- WAL 修改结束 ---
+        // ===============================================
+
         // 事务
-        context_->txn_->append_write_record(new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_));
+        // context_->txn_->append_write_record(new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_));
+        
         // Insert into index
         for (size_t i = 0; i < tab_.indexes.size(); ++i) {
             auto &index = tab_.indexes[i];

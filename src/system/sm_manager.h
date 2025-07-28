@@ -46,6 +46,10 @@ class SmManager {
 
     ~SmManager() {}
 
+    // ======================修改======================
+    void create_static_checkpoint(Context* context);
+    // ===============================================
+
     int get_table_cardinality(const std::string& tab_name);
 
     BufferPoolManager* get_bpm() { return buffer_pool_manager_; }

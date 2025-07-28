@@ -57,6 +57,15 @@ public:
     
     ~TransactionManager() = default;
 
+    // ======================修改======================
+    // --- 新增方法 ---
+    void SetNextTxnId(txn_id_t next_txn_id) { next_txn_id_.store(next_txn_id); }
+    
+    // --- 【新增】检查点控制方法 ---
+    void begin_checkpoint();
+    void end_checkpoint();
+    // ===============================================
+
     Transaction* begin(Transaction* txn, LogManager* log_manager);
 
     void commit(Transaction* txn, LogManager* log_manager);
@@ -149,4 +158,10 @@ private:
 
     std::atomic<timestamp_t> last_commit_ts_{0};    // 最后提交的时间戳,仅用于MVCC
     Watermark running_txns_{0};             // 存储所有正在运行事务的读取时间戳，以便于垃圾回收，仅用于MVCC
+
+    // ======================修改======================
+    // --- 【新增】用于检查点的锁和活跃事务计数器 ---
+    std::mutex checkpoint_latch_;
+    std::atomic_int active_txn_count_{0}; // 用于追踪活跃事务数量
+    // ===============================================
 };

@@ -25,7 +25,7 @@ using namespace ast;
 // keywords
 %token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC ORDER BY 
 WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE
-DATETIME
+DATETIME STATIC_CHECKPOINT_KEYWORD
 // non-keywords
 %token LEQ NEQ GEQ T_EOF
 %token AVG SUM COUNT MAX MIN AS GROUP HAVING LIMIT
@@ -243,6 +243,10 @@ ddl:
     |   DROP INDEX tbName '(' colNameList ')'
     {
         $$ = std::make_shared<DropIndex>($3, $5);
+    }
+    |   CREATE STATIC_CHECKPOINT_KEYWORD
+    {
+        $$ = std::make_shared<StaticCheckpointStmt>();
     }
     ;
 

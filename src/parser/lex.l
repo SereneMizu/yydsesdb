@@ -63,6 +63,7 @@ path_chars [a-zA-Z0-9_./-]+
 "ROLLBACK" { return TXN_ROLLBACK; }
 "TABLES" { return TABLES; }
 "CREATE" { return CREATE; }
+"static_checkpoint" { return STATIC_CHECKPOINT_KEYWORD; }
 "TABLE" { return TABLE; }
 "DROP" { return DROP; }
 "DESC" { return DESC; }

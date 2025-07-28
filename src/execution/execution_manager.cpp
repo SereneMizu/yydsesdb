@@ -82,6 +82,14 @@ void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context)
             sm_manager_->show_index(x->tab_name_, context);
             break;
         }
+        // ======================修改======================
+        case T_CreateStaticCheckpoint:
+        {
+            // 调用系统管理器来执行创建检查点的核心逻辑
+            sm_manager_->create_static_checkpoint(context);
+            break;
+        }
+        // ===============================================
         default:
             throw InternalError("Unexpected field type");
             break;
