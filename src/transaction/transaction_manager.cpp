@@ -157,6 +157,12 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // 确保在函数末尾，事务状态改变后执行
     active_txn_count_--;
     // ===============================================
+
+    // ======================修改======================
+    // --- 【新增】从事务表中移除并释放事务对象内存 ---
+    txn_map.erase(txn->get_transaction_id());
+    delete txn;
+    // ===============================================
 }
 
 /**
@@ -356,6 +362,12 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // --- 【新增】活跃事务计数器减一 ---
     // 确保在函数末尾，事务状态改变后执行
     active_txn_count_--;
+    // ===============================================
+    
+    // ======================修改======================
+    // --- 【新增】从事务表中移除并释放事务对象内存 ---
+    txn_map.erase(txn->get_transaction_id());
+    delete txn;
     // ===============================================
 }
 
