@@ -66,7 +66,11 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
     // --- WAL 新增代码结束 ---
     // ===============================================
 
-    txn_map[txn->get_transaction_id()] = txn;
+    // 使用 latch_ 保护对 txn_map 的写入
+    {
+        std::lock_guard<std::mutex> lock(latch_);
+        txn_map[txn->get_transaction_id()] = txn;
+    }
     return txn;
 }
 
@@ -83,6 +87,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // 4. 把事务日志刷入磁盘中
     // 5. 更新事务状态
     // 如果需要支持MVCC请在上述过程中添加代码
+    std::unique_lock<std::mutex> lock(latch_); // <--- 添加此行
 
     // ======================修改======================
     if (txn == nullptr || txn->get_state() != TransactionState::GROWING) {
@@ -178,6 +183,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // 4. 把事务日志刷入磁盘中
     // 5. 更新事务状态
     // 如果需要支持MVCC请在上述过程中添加代码
+    std::unique_lock<std::mutex> lock(latch_); // <--- 添加此行
 
     // ======================修改======================
     if (txn == nullptr || txn->get_state() != TransactionState::GROWING) {
@@ -363,7 +369,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // 确保在函数末尾，事务状态改变后执行
     active_txn_count_--;
     // ===============================================
-    
+
     // ======================修改======================
     // --- 【新增】从事务表中移除并释放事务对象内存 ---
     txn_map.erase(txn->get_transaction_id());
