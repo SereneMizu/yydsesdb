@@ -52,7 +52,20 @@ void DiskManager::read_page(int fd, page_id_t page_no, char *offset, int num_byt
     // 1.lseek()定位到文件头，通过(fd,page_no)可以定位指定页面及其在磁盘文件中的偏移量
     // 2.调用read()函数
     // 注意read返回值与num_bytes不等时，throw InternalError("DiskManager::read_page Error");
-    lseek(fd, PAGE_SIZE * page_no, SEEK_SET);
+    
+    // ======================修改======================
+    off_t file_offset = lseek(fd, 0, SEEK_END); // 获取文件总大小
+    off_t requested_offset = (off_t)page_no * PAGE_SIZE;
+
+    if (requested_offset >= file_offset) {
+        // 请求的位置超出了文件边界，这是个严重错误！
+        // 可以选择填充缓冲区为0，或者最好是抛出一个异常
+        throw std::runtime_error("Attempted to read beyond the end of the file for page " + std::to_string(page_no));
+    }
+    lseek(fd, requested_offset, SEEK_SET);
+    // ===============================================
+    
+    // lseek(fd, PAGE_SIZE * page_no, SEEK_SET);
     ssize_t sz = read(fd, offset, num_bytes);
     if (sz != num_bytes) {
         throw InternalError("DiskManager::read_page Error");

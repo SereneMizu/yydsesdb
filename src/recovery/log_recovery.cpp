@@ -48,11 +48,23 @@ void RecoveryManager::Recover(LogManager* log_manager, TransactionManager* txn_m
         while (true) {
             current_offset = log_file.tellg();
             log_file.read(header_buffer, LOG_HEADER_SIZE);
-            if (log_file.gcount() < LOG_HEADER_SIZE) break; // 真正到达文件末尾
+
+            // **新增检查1**: 确保真的读到了一个完整的头
+            if (log_file.gcount() < LOG_HEADER_SIZE) {
+                std::cerr << "Recovery: Reached end of log file or log is truncated at header. Stopping scan." << std::endl;
+                break; // 文件结尾或不完整的头，安全退出循环
+            }
 
             LogRecord header_record;
             header_record.deserialize(header_buffer);
             uint32_t record_len = header_record.log_tot_len_;
+
+            // **新增检查2**: 确保从头里读出的长度是合理的
+            if (record_len <= 0 || record_len > PAGE_SIZE) {
+                std::cerr << "Recovery: Detected corrupted log record with invalid length: " << record_len 
+                        << ". Stopping scan." << std::endl;
+                break; // 损坏的记录，安全退出循环
+            }
 
             if (record_len <= 0 || record_len > PAGE_SIZE) break; // 记录损坏，停止
 
