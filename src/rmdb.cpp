@@ -48,11 +48,12 @@ auto planner = std::make_unique<Planner>(sm_manager.get());
 auto optimizer = std::make_unique<Optimizer>(sm_manager.get(), planner.get());
 auto ql_manager = std::make_unique<QlManager>(sm_manager.get(), txn_manager.get(), nullptr);
 auto log_manager = std::make_unique<LogManager>(disk_manager.get());
-auto recovery = std::make_unique<RecoveryManager>(disk_manager.get(), buffer_pool_manager.get(), sm_manager.get());
 auto portal = std::make_unique<Portal>(sm_manager.get());
 auto analyze = std::make_unique<Analyze>(sm_manager.get());
+auto recovery = std::make_unique<RecoveryManager>(disk_manager.get(), buffer_pool_manager.get(), sm_manager.get());
 pthread_mutex_t *buffer_mutex;
 pthread_mutex_t *sockfd_mutex;
+// pthread_mutex_t *log_mutex;      // <--- 添加这行声明
 
 void print_explain_plan(const ExplainPlanNode* node, int indent, std::stringstream& ss) {
     if (!node) return;
@@ -86,6 +87,9 @@ void print_explain_plan(const ExplainPlanNode* node, int indent, std::stringstre
 static jmp_buf jmpbuf;
 void sigint_handler(int signo) {
     should_exit = true;
+    if (log_manager) { // 使用全局指针前先检查是否为空
+        log_manager->flush_log_to_disk();
+    }
     log_manager->flush_log_to_disk();
     std::cout << "The Server receive Crtl+C, will been closed\n";
     longjmp(jmpbuf, 1);
@@ -325,11 +329,6 @@ void start_server() {
     buffer_mutex = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
     sockfd_mutex = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
 
-    // ======================修改======================
-    log_mutex = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
-    pthread_mutex_init(log_mutex, nullptr);
-    // ===============================================
-
     pthread_mutex_init(buffer_mutex, nullptr);
     pthread_mutex_init(sockfd_mutex, nullptr);
 
@@ -405,6 +404,11 @@ int main(int argc, char **argv) {
         exit(1);
     }
 
+    // ======================修改======================
+    log_mutex = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
+    pthread_mutex_init(log_mutex, nullptr);
+    // ===============================================
+
     signal(SIGINT, sigint_handler);
     try {
         std::cout << "\n"
@@ -434,9 +438,9 @@ int main(int argc, char **argv) {
         // ===============================================
 
         // recovery database
-        recovery->analyze();
-        recovery->redo();
-        recovery->undo();
+        // recovery->analyze();
+        // recovery->redo();
+        // recovery->undo();
 
         // 开启服务端，开始接受客户端连接
         start_server();

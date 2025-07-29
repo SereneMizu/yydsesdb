@@ -364,6 +364,8 @@ void SmManager::create_static_checkpoint(Context* context) {
 
     try {
         // 2. 刷写日志缓冲区
+        // --- 调试打印 ---
+        std::cout << "  [Checkpoint] Step 2: Flushing log buffer." << std::endl;
         context->log_mgr_->flush_log_to_disk();
 
         // 3. 写入<BEGIN_CHECKPOINT>日志记录
@@ -371,20 +373,28 @@ void SmManager::create_static_checkpoint(Context* context) {
         BeginCheckpointLogRecord begin_log;
         lsn_t begin_lsn = context->log_mgr_->add_log_to_buffer(&begin_log);
         context->log_mgr_->flush_log_to_disk();
-
+        // --- 调试打印 ---
+        std::cout << "  [Checkpoint] Step 3: <BEGIN_CHECKPOINT> log record written at LSN " << begin_lsn << "." << std::endl;
+        
         // 4. 刷写所有脏页
+        // --- 调试打印 ---
+        std::cout << "  [Checkpoint] Step 4: Flushing all dirty pages from buffer pool..." << std::endl;
         buffer_pool_manager_->flush_all_dirty_pages_global();
 
         // 5. 写入<END_CHECKPOINT>日志记录并记录其位置
         EndCheckpointLogRecord end_log;
         lsn_t end_lsn = context->log_mgr_->add_log_to_buffer(&end_log);
         context->log_mgr_->flush_log_to_disk();
+        // --- 调试打印 ---
+        std::cout << "  [Checkpoint] Step 5a: <END_CHECKPOINT> log record written at LSN " << end_lsn << "." << std::endl;
 
         // 将结束检查点的LSN写入一个固定的元数据文件
         std::ofstream checkpoint_meta_file("checkpoint.meta", std::ios::trunc);
         if(checkpoint_meta_file.is_open()) {
             checkpoint_meta_file << end_lsn;
             checkpoint_meta_file.close();
+            // --- 调试打印 ---
+            std::cout << "  [Checkpoint] Step 5b: Updated 'checkpoint.meta' file with LSN " << end_lsn << "." << std::endl;
         }
 
     } catch (...) {
@@ -396,6 +406,8 @@ void SmManager::create_static_checkpoint(Context* context) {
     // 6. 恢复系统
     context->txn_mgr_->end_checkpoint();
 
-    std::cout << "Static checkpoint completed successfully." << std::endl;
+    // --- 调试打印 ---
+    std::cout << "  [Checkpoint] Step 6: Checkpoint lock released. System resumed." << std::endl;
+    std::cout << "======== [Checkpoint] Static Checkpoint Completed Successfully. ========" << std::endl;
 }
 // ===============================================

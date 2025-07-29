@@ -89,6 +89,18 @@ Page *BufferPoolManager::fetch_page(PageId page_id) {
     //  4.     固定目标页，更新pin_count_
     //  5.     返回目标页
 
+    // --- 【添加内部调试打印】 ---
+    std::cout << "  [BPM::fetch_page] Entered for page " << page_id.page_no << std::endl;
+    if (disk_manager_ == nullptr) {
+        std::cout << "  [BPM::fetch_page] FATAL: disk_manager_ is NULL!" << std::endl;
+    }
+    if (replacer_ == nullptr) {
+        std::cout << "  [BPM::fetch_page] FATAL: replacer_ is NULL!" << std::endl;
+    }
+    if (pages_ == nullptr) {
+        std::cout << "  [BPM::fetch_page] FATAL: pages_ array is NULL!" << std::endl;
+    }
+
     // ======================修改======================
     latch_.lock(); // 1. 手动加锁，不再使用 lock_guard
     // ===============================================

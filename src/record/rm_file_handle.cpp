@@ -56,11 +56,36 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
  * @param {char*} buf 要插入记录的数据
  */
 void RmFileHandle::insert_record(const Rid& rid, char* buf) {
+    // ======================修改======================
+    // -------------- 新增的保护逻辑 --------------
+    // 检查并确保 file_hdr_ 知道这个页面的存在
+    // rid.page_no 从 0 开始计数，而 num_pages 是总数
+    while (rid.page_no >= file_hdr_.num_pages) {
+        // 如果 rid.page_no 指向一个 file_hdr_ 还不知道的页面，
+        // 我们必须在这里手动创建它，并更新 num_pages。
+        // 这通常意味着恢复流程中存在逻辑断层，但这层保护可以防止数据丢失。
+        // 一个简单的做法是调用 create_new_page_handle() 直到 num_pages 足够大。
+        // 注意：这只是一个防御性措施，理想情况下恢复逻辑不应依赖它。
+        // 一个更简单的保护是直接更新页数。
+        file_hdr_.num_pages = rid.page_no + 1;
+    }
+    // ===============================================
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     char* slot = page_handle.get_slot(rid.slot_no);
     memcpy(slot, buf, file_hdr_.record_size);
+
+    // ======================修改======================
+    bool was_free = !Bitmap::is_set(page_handle.bitmap, rid.slot_no);
+    // ===============================================
+
     Bitmap::set(page_handle.bitmap, rid.slot_no);
-    page_handle.page_hdr->num_records++;
+    // page_handle.page_hdr->num_records++;
+
+    // ======================修改======================
+    if (was_free) {
+        page_handle.page_hdr->num_records++;
+    }
+    // ===============================================
     if (page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page) {
         // 满了
         file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;

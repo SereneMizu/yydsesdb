@@ -39,7 +39,11 @@ public:
     void Recover(LogManager* log_manager, TransactionManager* txn_manager); 
     // ===============================================
 
-    void analyze();
+    // void analyze();
+    // ======================修改======================
+    // 在这里修改函数声明，为其添加一个默认参数
+    void analyze(lsn_t last_checkpoint_lsn = -1);
+    // ===============================================
     void redo();
     void undo();
 private:
