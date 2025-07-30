@@ -10,6 +10,8 @@ See the Mulan PSL v2 for more details. */
 
 #include "sm_manager.h"
 
+#include <execution/executor_insert.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -138,20 +140,46 @@ void SmManager::close_db() {
  * @param {Context*} context
  */
 void SmManager::show_tables(Context *context) {
-    std::fstream outfile;
-    outfile.open("output.txt", std::ios::out | std::ios::app);
-    outfile << "| Tables |\n";
-    RecordPrinter printer(1);
-    printer.print_separator(context);
-    printer.print_record({"Tables"}, context);
-    printer.print_separator(context);
-    for (auto &entry : db_.tabs_) {
-        auto &tab = entry.second;
-        printer.print_record({tab.name}, context);
-        outfile << "| " << tab.name << " |\n";
+    // std::fstream outfile;
+    // outfile.open("output.txt", std::ios::out | std::ios::app);
+    // outfile << "| Tables |\n";
+    // RecordPrinter printer(1);
+    // printer.print_separator(context);
+    // printer.print_record({"Tables"}, context);
+    // printer.print_separator(context);
+    // for (auto &entry : db_.tabs_) {
+    //     auto &tab = entry.second;
+    //     printer.print_record({tab.name}, context);
+    //     outfile << "| " << tab.name << " |\n";
+    // }
+    // printer.print_separator(context);
+    // outfile.close();
+    if (write_position_output) {
+        std::fstream outfile;
+        outfile.open("output.txt", std::ios::out | std::ios::app);
+        outfile << "| Tables |\n";
+        RecordPrinter printer(1);
+        printer.print_separator(context);
+        printer.print_record({"Tables"}, context);
+        printer.print_separator(context);
+        for (auto &entry : db_.tabs_) {
+            auto &tab = entry.second;
+            printer.print_record({tab.name}, context);
+            outfile << "| " << tab.name << " |\n";
+        }
+        printer.print_separator(context);
+        outfile.close();
+    } else {
+        RecordPrinter printer(1);
+        printer.print_separator(context);
+        printer.print_record({"Tables"}, context);
+        printer.print_separator(context);
+        for (auto &entry : db_.tabs_) {
+            auto &tab = entry.second;
+            printer.print_record({tab.name}, context);
+        }
+        printer.print_separator(context);
     }
-    printer.print_separator(context);
-    outfile.close();
 }
 
 /**
@@ -309,47 +337,175 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<ColMet
     drop_index(tab_name, col_names, context);
 }
 void SmManager::show_index(const std::string &tab_name, Context *context) {
-    std::fstream outfile;
-    outfile.open("output.txt", std::ios::out | std::ios::app);
-    RecordPrinter printer(3);
-    for (auto &entry : db_.get_table(tab_name).indexes) {
-        printer.print_separator(context);
-        auto middle = "| " + tab_name + " | unique | (";
-        std::string cmd = "(";
-        for (auto i = 0; i < entry.cols.size() - 1; i++) {
-            middle += entry.cols[i].name + ",";
-            cmd += entry.cols[i].name + ",";
+    if (write_position_output) {
+        std::fstream outfile;
+        outfile.open("output.txt", std::ios::out | std::ios::app);
+        RecordPrinter printer(3);
+        for (auto &entry : db_.get_table(tab_name).indexes) {
+            printer.print_separator(context);
+            auto middle = "| " + tab_name + " | unique | (";
+            std::string cmd = "(";
+            for (auto i = 0; i < entry.cols.size() - 1; i++) {
+                middle += entry.cols[i].name + ",";
+                cmd += entry.cols[i].name + ",";
+            }
+            middle += entry.cols[entry.cols.size() - 1].name + ") |\n";
+            cmd += entry.cols[entry.cols.size() - 1].name + ")";
+            printer.print_record({tab_name, "unique", cmd}, context);
+            outfile << middle;
         }
-        middle += entry.cols[entry.cols.size() - 1].name + ") |\n";
-        cmd += entry.cols[entry.cols.size() - 1].name + ")";
-        printer.print_record({tab_name, "unique", cmd}, context);
-        outfile << middle;
+        printer.print_separator(context);
+        outfile.close();
+    } else {
+        RecordPrinter printer(3);
+        for (auto &index : db_.get_table(tab_name).indexes) {
+            std::stringstream ss;
+            ss << "(";
+            auto item = index.cols.begin();
+            ss << (*item).name;
+            item++;
+            for (; item != index.cols.end(); ++item) {
+                ss << "," << (*item).name;
+            }
+            ss << ")";
+            printer.print_record({tab_name, "unique", ss.str()}, context);
+        }
     }
-    printer.print_separator(context);
-    outfile.close();
 }
 
-int SmManager::get_table_cardinality(const std::string& tab_name) {
+int SmManager::get_table_cardinality(const std::string &tab_name) {
     if (db_.tabs_.find(tab_name) == db_.tabs_.end()) {
         throw TableNotFoundError(tab_name);
     }
-    
+
     auto it = fhs_.find(tab_name);
     if (it == fhs_.end()) {
         throw InternalError("File handle for table " + tab_name + " not found in cache.");
     }
-    RmFileHandle* file_handle = it->second.get();
-    
+    RmFileHandle *file_handle = it->second.get();
+
     RmFileHdr file_hdr = file_handle->get_file_hdr();
 
     int total_records = 0;
     for (int page_no = RM_FIRST_RECORD_PAGE; page_no < file_hdr.num_pages; ++page_no) {
         RmPageHandle page_handle = file_handle->fetch_page_handle(page_no);
-        
+
         total_records += page_handle.page_hdr->num_records;
 
         buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
     }
-    
+
     return total_records;
+}
+void SmManager::load_data(const std::string &tab_name, const std::string &path) {
+    is_load = true;
+    TabMeta tab_ = db_.get_table(tab_name);
+
+    int fd = open(path.c_str(), O_RDONLY);
+    if (fd == -1) {
+        std::cout << "Failed to open file." << std::endl;
+        return;
+    }
+
+    size_t size = lseek(fd, 0, SEEK_END);
+    lseek(fd, 0, SEEK_SET);
+
+    char *data = static_cast<char *>(mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0));
+    if (data == MAP_FAILED) {
+        std::cout << "Failed to map file." << std::endl;
+        close(fd);
+        return;
+    }
+
+    close(fd);
+
+    const char *line_start = data;
+    const char *line_end = nullptr;
+
+    line_end = std::strchr(line_start, '\n');
+    if (line_end) line_start = line_end + 1;
+
+    auto fh_ = fhs_.at(tab_name).get();
+    auto ixm = db_.tabs_[tab_name].indexes;
+    std::vector<IxIndexHandle *> ix;
+    for (auto &index : ixm) {
+        ix.emplace_back(ihs_.at(get_ix_manager()->get_index_name(tab_name, index.cols)).get());
+    }
+    while (line_start < data + size) {
+        line_end = std::strchr(line_start, '\n');
+        if (!line_end) line_end = data + size;
+
+        const char *col_start = line_start;
+        size_t col_index = 0;
+        RmRecord rec(fh_->get_file_hdr().record_size);
+
+        for (const char *p = line_start; p <= line_end; ++p) {
+            if (*p == ',' || p == line_end) {
+                if (col_index >= tab_.cols.size()) {
+                    munmap(data, size);
+                    throw std::runtime_error("Column count in file exceeds table definition");
+                }
+
+                const ColMeta &col_meta = tab_.cols[col_index];
+                Value val;
+
+                switch (col_meta.type) {
+                    case TYPE_INT:
+                        val.set_int(std::strtol(col_start, nullptr, 10));
+                        break;
+                    case TYPE_FLOAT:
+                        val.set_float(std::strtof(col_start, nullptr));
+                        break;
+                    case TYPE_STRING:
+                        val.set_str(std::string(col_start, p - col_start));
+                        break;
+                    default:
+                        munmap(data, size);
+                        throw std::runtime_error("Unsupported column type");
+                }
+
+                if (col_meta.type != val.type) {
+                    munmap(data, size);
+                    throw RMDBError("类型不一致");
+                }
+                val.init_raw(col_meta.len);
+                memcpy(rec.data + col_meta.offset, val.raw->data, col_meta.len);
+
+                col_start = p + 1;
+                col_index++;
+            }
+        }
+
+        if (col_index != tab_.cols.size()) {
+            munmap(data, size);
+            throw RMDBError("Column count in file does not match table definition");
+        }
+
+        Rid rid = fh_->insert_record(rec.data, nullptr);
+        int i = 0;
+        for (auto &index : ixm) {
+            char node_key[index.col_tot_len];
+            int offset = 0;
+            for (size_t i = 0; i < index.col_num; ++i) {
+                memcpy(node_key + offset, rec.data + index.cols[i].offset, index.cols[i].len);
+                offset += index.cols[i].len;
+            }
+            ix[i]->insert_entry(node_key, rid, nullptr);
+            i++;
+        }
+        line_start = line_end + 1;
+    }
+    munmap(data, size);
+    is_load = false;
+}
+
+/**
+ * @description: 设置是否输出 output
+ */
+void SmManager::set_output_file(bool open_type) {
+    if (open_type) {
+        write_position_output = true;
+    } else {
+        write_position_output = false;
+    }
 }

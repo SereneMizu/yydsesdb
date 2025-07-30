@@ -35,8 +35,8 @@
    especially those whose name start with YY_ or yy_.  They are
    private implementation details that can be changed or removed.  */
 
-#ifndef YY_YY_HOME_BIRLIIGANT_DB_4_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED
-# define YY_YY_HOME_BIRLIIGANT_DB_4_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED
+#ifndef YY_YY_HOME_ZKWYN_DB_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED
+# define YY_YY_HOME_ZKWYN_DB_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED
 /* Debug traces.  */
 #ifndef YYDEBUG
 # define YYDEBUG 0
@@ -89,25 +89,28 @@ extern int yydebug;
     ORDER_BY = 290,                /* ORDER_BY  */
     ENABLE_NESTLOOP = 291,         /* ENABLE_NESTLOOP  */
     ENABLE_SORTMERGE = 292,        /* ENABLE_SORTMERGE  */
-    LEQ = 293,                     /* LEQ  */
-    NEQ = 294,                     /* NEQ  */
-    GEQ = 295,                     /* GEQ  */
-    T_EOF = 296,                   /* T_EOF  */
-    AVG = 297,                     /* AVG  */
-    SUM = 298,                     /* SUM  */
-    COUNT = 299,                   /* COUNT  */
-    MAX = 300,                     /* MAX  */
-    MIN = 301,                     /* MIN  */
-    AS = 302,                      /* AS  */
-    GROUP = 303,                   /* GROUP  */
-    HAVING = 304,                  /* HAVING  */
-    LIMIT = 305,                   /* LIMIT  */
-    EXPLAIN = 306,                 /* EXPLAIN  */
-    IDENTIFIER = 307,              /* IDENTIFIER  */
-    VALUE_STRING = 308,            /* VALUE_STRING  */
-    VALUE_INT = 309,               /* VALUE_INT  */
-    VALUE_FLOAT = 310,             /* VALUE_FLOAT  */
-    VALUE_BOOL = 311               /* VALUE_BOOL  */
+    LOAD = 293,                    /* LOAD  */
+    output_file = 294,             /* output_file  */
+    LEQ = 295,                     /* LEQ  */
+    NEQ = 296,                     /* NEQ  */
+    GEQ = 297,                     /* GEQ  */
+    T_EOF = 298,                   /* T_EOF  */
+    AVG = 299,                     /* AVG  */
+    SUM = 300,                     /* SUM  */
+    COUNT = 301,                   /* COUNT  */
+    MAX = 302,                     /* MAX  */
+    MIN = 303,                     /* MIN  */
+    AS = 304,                      /* AS  */
+    GROUP = 305,                   /* GROUP  */
+    HAVING = 306,                  /* HAVING  */
+    LIMIT = 307,                   /* LIMIT  */
+    EXPLAIN = 308,                 /* EXPLAIN  */
+    IDENTIFIER = 309,              /* IDENTIFIER  */
+    VALUE_STRING = 310,            /* VALUE_STRING  */
+    VALUE_INT = 311,               /* VALUE_INT  */
+    PATH_VALUE = 312,              /* PATH_VALUE  */
+    VALUE_FLOAT = 313,             /* VALUE_FLOAT  */
+    VALUE_BOOL = 314               /* VALUE_BOOL  */
   };
   typedef enum yytokentype yytoken_kind_t;
 #endif
@@ -134,4 +137,4 @@ struct YYLTYPE
 int yyparse (void);
 
 
-#endif /* !YY_YY_HOME_BIRLIIGANT_DB_4_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED  */
+#endif /* !YY_YY_HOME_ZKWYN_DB_DB2025_SRC_PARSER_YACC_TAB_H_INCLUDED  */

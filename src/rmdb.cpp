@@ -14,19 +14,19 @@ See the Mulan PSL v2 for more details. */
 #include <setjmp.h>
 #include <signal.h>
 #include <unistd.h>
-#include <sstream>
-#include <algorithm>
 
+#include <algorithm>
 #include <atomic>
+#include <sstream>
 
 #include "analyze/analyze.h"
 #include "errors.h"
+#include "optimizer/explain_plan.h"
 #include "optimizer/optimizer.h"
 #include "optimizer/plan.h"
 #include "optimizer/planner.h"
 #include "portal.h"
 #include "recovery/log_recovery.h"
-#include "optimizer/explain_plan.h"
 
 #define SOCK_PORT 8765
 #define MAX_CONN_LIMIT 8
@@ -51,29 +51,31 @@ auto analyze = std::make_unique<Analyze>(sm_manager.get());
 pthread_mutex_t *buffer_mutex;
 pthread_mutex_t *sockfd_mutex;
 
-void print_explain_plan(const ExplainPlanNode* node, int indent, std::stringstream& ss) {
+void print_explain_plan(const ExplainPlanNode *node, int indent, std::stringstream &ss) {
     if (!node) return;
-    for (int i = 0; i < indent; ++i) { ss << "\t"; }
+    for (int i = 0; i < indent; ++i) {
+        ss << "\t";
+    }
     ss << node->ToString() << std::endl;
 
     if (!node->children.empty()) {
         // 只对非Join节点的子节点进行排序
         if (node->type == ExplainPlanNode::Type::Join) {
-            for (const auto& child : node->children) {
+            for (const auto &child : node->children) {
                 print_explain_plan(child.get(), indent + 1, ss);
             }
         } else {
-            std::vector<const ExplainPlanNode*> child_pointers;
-            for (const auto& child : node->children) {
+            std::vector<const ExplainPlanNode *> child_pointers;
+            for (const auto &child : node->children) {
                 child_pointers.push_back(child.get());
             }
-            
-            std::sort(child_pointers.begin(), child_pointers.end(), 
-                [](const ExplainPlanNode* a, const ExplainPlanNode* b) {
-                    return CompareExplainPlanNodes(a, b);
-                });
-            
-            for (const auto* child_ptr : child_pointers) {
+
+            std::sort(child_pointers.begin(), child_pointers.end(),
+                      [](const ExplainPlanNode *a, const ExplainPlanNode *b) {
+                          return CompareExplainPlanNodes(a, b);
+                      });
+
+            for (const auto *child_ptr : child_pointers) {
                 print_explain_plan(child_ptr, indent + 1, ss);
             }
         }
@@ -131,7 +133,6 @@ void *client_handler(void *sock_fd) {
             break;
         }
 
-
         if (strcmp(data_recv, "exit") == 0) {
             std::cout << "Client exit." << std::endl;
             break;
@@ -153,7 +154,7 @@ void *client_handler(void *sock_fd) {
         // 用于判断是否已经调用了yy_delete_buffer来删除buf
         bool finish_analyze = false;
         pthread_mutex_lock(buffer_mutex);
-        //main：创建词法缓冲区
+        // main：创建词法缓冲区
         YY_BUFFER_STATE buf = yy_scan_string(data_recv);
         if (yyparse() == 0) {
             if (ast::parse_tree != nullptr) {
@@ -169,14 +170,14 @@ void *client_handler(void *sock_fd) {
                                 std::stringstream ss;
                                 print_explain_plan(plan.get(), 0, ss);
                                 std::string result_str = ss.str();
-                                
+
                                 // 发送缓冲区
                                 memcpy(data_send, result_str.c_str(), result_str.length());
                                 offset = result_str.length();
 
                                 // 文件
                                 std::fstream outfile;
-                                outfile.open("output.txt", std::ios::out | std::ios::app); // 以追加模式打开
+                                outfile.open("output.txt", std::ios::out | std::ios::app);  // 以追加模式打开
                                 outfile << result_str;
                                 outfile.close();
                             }
@@ -192,21 +193,21 @@ void *client_handler(void *sock_fd) {
                     try {
                         printf("开始 try\n");
                         // analyze and rewrite
-                        //main：构造语义树
+                        // main：构造语义树
                         std::shared_ptr<Query> query = analyze->do_analyze(ast::parse_tree);
                         yy_delete_buffer(buf);
                         finish_analyze = true;
                         pthread_mutex_unlock(buffer_mutex);
                         // 优化器
                         printf("开始 优化\n");
-                        //main：优化器生成逻辑计划
+                        // main：优化器生成逻辑计划
                         std::shared_ptr<Plan> plan = optimizer->plan_query(query, context);
                         printf("结束 优化\n");
                         // portal
                         printf("开始 portal\n");
-                        //main：执行
+                        // main：执行
                         std::shared_ptr<PortalStmt> portalStmt = portal->start(plan, context);
-                        //main：获取结果
+                        // main：获取结果
                         std::cout << "开始 portal run" << std::endl;
                         portal->run(portalStmt, ql_manager.get(), &txn_id, context);
                         printf("开始 portal drop\n");
@@ -222,11 +223,13 @@ void *client_handler(void *sock_fd) {
                         // 回滚事务
                         txn_manager->abort(context->txn_, log_manager.get());
                         std::cout << e.GetInfo() << std::endl;
+                        if (write_position_output) {
+                            std::fstream outfile;
+                            outfile.open("output.txt", std::ios::out | std::ios::app);
+                            outfile << str;
+                            outfile.close();
+                        }
 
-                        std::fstream outfile;
-                        outfile.open("output.txt", std::ios::out | std::ios::app);
-                        outfile << str;
-                        outfile.close();
                     } catch (RMDBError &e) {
                         printf("开始 RMDBError\n");
 
@@ -239,27 +242,28 @@ void *client_handler(void *sock_fd) {
                         offset = e.get_msg_len() + 1;
 
                         // 将报错信息写入output.txt
-                        std::fstream outfile;
-                        outfile.open("output.txt", std::ios::out | std::ios::app);
-                        outfile << "failure\n";
-                        outfile.close();
+                        if (write_position_output) {
+                            std::fstream outfile;
+                            outfile.open("output.txt", std::ios::out | std::ios::app);
+                            outfile << "failure\n";
+                            outfile.close();
+                        }
                     }
                 }
             }
-        }
-        else
-        {
+        } else {
             // 解析失败，输出failure到output.txt文件中
             std::string error_msg = "Parser Error";
             memcpy(data_send, error_msg.c_str(), error_msg.length());
             data_send[error_msg.length()] = '\n';
             data_send[error_msg.length() + 1] = '\0';
             offset = error_msg.length() + 1;
-
-            std::fstream outfile;
-            outfile.open("output.txt", std::ios::out | std::ios::app);
-            outfile << "failure\n";
-            outfile.close();
+            if (write_position_output) {
+                std::fstream outfile;
+                outfile.open("output.txt", std::ios::out | std::ios::app);
+                outfile << "failure\n";
+                outfile.close();
+            }
         }
 
         if (finish_analyze == false) {
@@ -294,7 +298,7 @@ void start_server() {
 
     int sockfd_server;
     int fd_temp;
-    struct sockaddr_in s_addr_in {};
+    struct sockaddr_in s_addr_in{};
 
     // 初始化连接
     sockfd_server = socket(AF_INET, SOCK_STREAM, 0);  // ipv4,TCP
@@ -322,7 +326,7 @@ void start_server() {
     while (!should_exit) {
         std::cout << "Waiting for new connection..." << std::endl;
         pthread_t thread_id;
-        struct sockaddr_in s_addr_client {};
+        struct sockaddr_in s_addr_client{};
         int client_length = sizeof(s_addr_client);
 
         if (setjmp(jmpbuf)) {

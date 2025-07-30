@@ -40,6 +40,7 @@ value_int {sign}?{digit}+
 value_float {sign}?{digit}+\.({digit}+)?
 value_string '[^']*'
 single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
+path        ("./"|"../"|"/")({alpha}|{digit}|[_\-./])*
 
 %x STATE_COMMENT
 
@@ -97,6 +98,9 @@ single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
 "GROUP" {return GROUP;}
 "HAVING" {return HAVING;}
 "LIMIT" { return LIMIT;}
+"SET" {return SET;}
+"output_file" {return output_file;}
+"LOAD" { return LOAD; }
 "ENABLE_NESTLOOP" { return ENABLE_NESTLOOP; }
 "ENABLE_SORTMERGE" { return ENABLE_SORTMERGE; }
 "TRUE" { 
