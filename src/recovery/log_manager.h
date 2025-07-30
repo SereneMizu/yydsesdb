@@ -134,6 +134,11 @@ public:
         memcpy(table_name_, table_name.c_str(), table_name_size_);
         log_tot_len_ += sizeof(size_t) + table_name_size_;
     }
+    
+    // 析构函数释放动态分配的内存
+    ~InsertLogRecord() {
+        delete[] table_name_;
+    }
 
     // 把insert日志记录序列化到dest中
     void serialize(char* dest) const override {
@@ -224,4 +229,4 @@ private:
     LogBuffer log_buffer_;              // 日志缓冲区
     lsn_t persist_lsn_;                 // 记录已经持久化到磁盘中的最后一条日志的日志号
     DiskManager* disk_manager_;
-}; 
+};

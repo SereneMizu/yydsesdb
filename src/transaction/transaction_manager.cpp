@@ -69,7 +69,9 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         //         fh_->update_record(write_record->GetRid(), write_record->GetRecord().data, context);
         //         break;
         // }
+        WriteRecord* write_record = write_set->front();
         write_set->pop_front();
+        delete write_record;  // 释放WriteRecord对象内存
     }
 
     auto lock_set = txn->get_lock_set();
@@ -117,6 +119,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                     }
                     ih->delete_entry(key.data(), txn);
                 }
+                delete context;  // 释放Context对象内存
                 break;
             }
             case WType::DELETE_TUPLE: {
@@ -132,6 +135,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                     }
                     ih->insert_entry(key.data(), rid, txn);
                 }
+                delete context;  // 释放Context对象内存
                 break;
             }
             case WType::UPDATE_TUPLE: {
@@ -156,9 +160,11 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                 //     ih->delete_entry(new_key.data(), txn);
                 //     ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
                 // }
+                delete context;  // 释放Context对象内存
                 break;
             }
         }
+        delete write_record;  // 释放WriteRecord对象内存
         write_set->pop_back();
     }
 
