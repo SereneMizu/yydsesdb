@@ -55,10 +55,10 @@ class Optimizer {
             return std::make_shared<OtherPlan>(T_Transaction_rollback, std::string());
         } else if (auto x = std::dynamic_pointer_cast<ast::Load>(query->parse)) {
             // load;
-            return std::make_shared<OtherPlan>(T_LOADDATA, std::string());
+            return std::make_shared<OtherPlan>( T_LOADDATA, x->table(), x->file());
         } else if (auto x = std::dynamic_pointer_cast<ast::Output>(query->parse)) {
             // output;
-            return std::make_shared<OtherPlan>(T_WRITE_OUTPUT, std::string());
+            return std::make_shared<OtherPlan>(T_WRITE_OUTPUT, x->type_);
         } else if (auto x = std::dynamic_pointer_cast<ast::SetStmt>(query->parse)) {
             // Set Knob Plan
             return std::make_shared<SetKnobPlan>(x->set_knob_type_, x->bool_val_);

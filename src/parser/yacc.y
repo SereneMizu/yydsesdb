@@ -207,6 +207,7 @@ Output:
 Load:
         LOAD PATH_VALUE INTO tbName
     {
+        printf("Parser matched Load: path=%s, table=%s\n", $2.c_str(), $4.c_str());
         $$ = std::make_shared<Load>($2, $4);
     }
     ;

@@ -66,14 +66,6 @@ void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context) {
                 sm_manager_->drop_index(x->tab_name_, x->tab_col_names_, context);
                 break;
             }
-            case T_LOADDATA: {
-                sm_manager_->show_index(x->tab_name_, context);
-                break;
-            }
-            case T_WRITE_OUTPUT: {
-                sm_manager_->show_index(x->tab_name_, context);
-                break;
-            }
             case T_ShowIndex: {
                 sm_manager_->show_index(x->tab_name_, context);
                 break;
@@ -120,6 +112,16 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
             case T_Transaction_abort: {
                 context->txn_ = txn_mgr_->get_transaction(*txn_id);
                 txn_mgr_->abort(context->txn_, context->log_mgr_);
+                break;
+            }
+            case T_LOADDATA: {
+                context->txn_ = txn_mgr_->get_transaction(*txn_id);
+                sm_manager_->load_data(x->tab_name_, x->path_);
+                break;
+            }
+            case T_WRITE_OUTPUT: {
+                context->txn_ = txn_mgr_->get_transaction(*txn_id);
+                sm_manager_->set_output_file(x->write_type_);
                 break;
             }
             default:

@@ -1,4 +1,4 @@
-    /* keywords are case insensitive */
+/* keywords are case insensitive */
 %option caseless
     /* we don't need yywrap() function */
 %option noyywrap
@@ -118,8 +118,12 @@ path        ("./"|"../"|"/")({alpha}|{digit}|[_\-./])*
 "<>" { return NEQ; }
 {single_op} { return yytext[0]; }
     /* id */
+{path} {
+    yylval->sv_path = std::string(yytext);
+    return PATH_VALUE;
+}
 {identifier} {
-    yylval->sv_str = yytext;
+    yylval->sv_str = std::string(yytext);
     return IDENTIFIER;
 }
     /* literals */
