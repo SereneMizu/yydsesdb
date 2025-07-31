@@ -423,7 +423,8 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
     }
 
     if (!file.is_open()) {
-        throw RMDBError("Failed to open file: " + path);
+        std::cout<<"Failed to open file: " + path<<std::endl;
+        // throw RMDBError("Failed to open file: " + path);
     }
 
     std::string line;
