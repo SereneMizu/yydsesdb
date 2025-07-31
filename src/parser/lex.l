@@ -77,6 +77,7 @@ path        ("./"|"../"|"/")({alpha}|{digit}|[_\-./])*
 "SELECT" { return SELECT; }
 "INT" { return INT; }
 "CHAR" { return CHAR; }
+"DATETIME" { return DATETIME; }
 "FLOAT" { return FLOAT; }
 "INDEX" { return INDEX; }
 "AND" { return AND; }

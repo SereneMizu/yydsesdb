@@ -91,26 +91,27 @@ extern int yydebug;
     ENABLE_SORTMERGE = 292,        /* ENABLE_SORTMERGE  */
     LOAD = 293,                    /* LOAD  */
     output_file = 294,             /* output_file  */
-    LEQ = 295,                     /* LEQ  */
-    NEQ = 296,                     /* NEQ  */
-    GEQ = 297,                     /* GEQ  */
-    T_EOF = 298,                   /* T_EOF  */
-    AVG = 299,                     /* AVG  */
-    SUM = 300,                     /* SUM  */
-    COUNT = 301,                   /* COUNT  */
-    MAX = 302,                     /* MAX  */
-    MIN = 303,                     /* MIN  */
-    AS = 304,                      /* AS  */
-    GROUP = 305,                   /* GROUP  */
-    HAVING = 306,                  /* HAVING  */
-    LIMIT = 307,                   /* LIMIT  */
-    EXPLAIN = 308,                 /* EXPLAIN  */
-    IDENTIFIER = 309,              /* IDENTIFIER  */
-    VALUE_STRING = 310,            /* VALUE_STRING  */
-    VALUE_INT = 311,               /* VALUE_INT  */
-    PATH_VALUE = 312,              /* PATH_VALUE  */
-    VALUE_FLOAT = 313,             /* VALUE_FLOAT  */
-    VALUE_BOOL = 314               /* VALUE_BOOL  */
+    DATETIME = 295,                /* DATETIME  */
+    LEQ = 296,                     /* LEQ  */
+    NEQ = 297,                     /* NEQ  */
+    GEQ = 298,                     /* GEQ  */
+    T_EOF = 299,                   /* T_EOF  */
+    AVG = 300,                     /* AVG  */
+    SUM = 301,                     /* SUM  */
+    COUNT = 302,                   /* COUNT  */
+    MAX = 303,                     /* MAX  */
+    MIN = 304,                     /* MIN  */
+    AS = 305,                      /* AS  */
+    GROUP = 306,                   /* GROUP  */
+    HAVING = 307,                  /* HAVING  */
+    LIMIT = 308,                   /* LIMIT  */
+    EXPLAIN = 309,                 /* EXPLAIN  */
+    IDENTIFIER = 310,              /* IDENTIFIER  */
+    VALUE_STRING = 311,            /* VALUE_STRING  */
+    VALUE_INT = 312,               /* VALUE_INT  */
+    PATH_VALUE = 313,              /* PATH_VALUE  */
+    VALUE_FLOAT = 314,             /* VALUE_FLOAT  */
+    VALUE_BOOL = 315               /* VALUE_BOOL  */
   };
   typedef enum yytokentype yytoken_kind_t;
 #endif
