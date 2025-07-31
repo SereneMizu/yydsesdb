@@ -121,7 +121,9 @@ RmPageHandle RmFileHandle::fetch_page_handle(int page_no) const {
     }
     PageId page_id = {fd_, page_no};
     Page* page = buffer_pool_manager_->fetch_page(page_id);
-
+    if (page == nullptr) {
+        throw OutOfBufferError();
+    }
     return RmPageHandle(&file_hdr_, page);
 }
 
