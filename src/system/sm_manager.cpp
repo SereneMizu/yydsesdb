@@ -9,6 +9,8 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #include "sm_manager.h"
+#include <unistd.h>
+#include <climits>
 
 #include <execution/executor_insert.h>
 #include <sys/mman.h>
@@ -396,85 +398,89 @@ int SmManager::get_table_cardinality(const std::string &tab_name) {
 void SmManager::load_data(const std::string &tab_name, const std::string &path) {
     is_load = true;
     TabMeta tab_ = db_.get_table(tab_name);
-
-    int fd = open(path.c_str(), O_RDONLY);
-    if (fd == -1) {
-        std::cout << "Failed to open file." << std::endl;
-        throw RMDBError("出现问题");
-        return;
-    }
-
-    size_t size = lseek(fd, 0, SEEK_END);
-    lseek(fd, 0, SEEK_SET);
-
-    char *data = static_cast<char *>(mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0));
-    if (data == MAP_FAILED) {
-        std::cout << "Failed to map file." << std::endl;
-        close(fd);
-        return;
-    }
-
-    close(fd);
-
-    const char *line_start = data;
-    const char *line_end = nullptr;
-
-    line_end = std::strchr(line_start, '\n');
-    if (line_end) line_start = line_end + 1;
-
     auto fh_ = fhs_.at(tab_name).get();
     auto ixm = db_.tabs_[tab_name].indexes;
     std::vector<IxIndexHandle *> ix;
     for (auto &index : ixm) {
         ix.emplace_back(ihs_.at(get_ix_manager()->get_index_name(tab_name, index.cols)).get());
     }
-    while (line_start < data + size) {
-        line_end = std::strchr(line_start, '\n');
-        if (!line_end) line_end = data + size;
 
-        const char *col_start = line_start;
+    char cwd[PATH_MAX];
+    if (getcwd(cwd, sizeof(cwd)) == nullptr) {
+        throw UnixError();
+    }
+
+    // path is relative to the parent directory of the database directory
+    if (chdir("..") < 0) {
+        throw UnixError();
+    }
+
+    std::ifstream file(path);
+
+    // chdir back to the database directory
+    if (chdir(cwd) < 0) {
+        throw UnixError();
+    }
+
+    if (!file.is_open()) {
+        throw RMDBError("Failed to open file: " + path);
+    }
+
+    std::string line;
+    // Skip header
+    if (std::getline(file, line)) {
+        // Header skipped
+    }
+
+    while (std::getline(file, line)) {
+        std::stringstream ss(line);
+        std::string field;
         size_t col_index = 0;
         RmRecord rec(fh_->get_file_hdr().record_size);
 
-        for (const char *p = line_start; p <= line_end; ++p) {
-            if (*p == ',' || p == line_end) {
-                if (col_index >= tab_.cols.size()) {
-                    munmap(data, size);
-                    throw std::runtime_error("Column count in file exceeds table definition");
-                }
+        while (std::getline(ss, field, ',')) {
+            if (col_index >= tab_.cols.size()) {
+                throw std::runtime_error("Column count in file exceeds table definition");
+            }
 
-                const ColMeta &col_meta = tab_.cols[col_index];
-                Value val;
+            const ColMeta &col_meta = tab_.cols[col_index];
+            Value val;
 
+            try {
                 switch (col_meta.type) {
                     case TYPE_INT:
-                        val.set_int(std::strtol(col_start, nullptr, 10));
+                        val.set_int(std::stoi(field));
                         break;
                     case TYPE_FLOAT:
-                        val.set_float(std::strtof(col_start, nullptr));
+                        val.set_float(std::stof(field));
                         break;
                     case TYPE_STRING:
-                        val.set_str(std::string(col_start, p - col_start));
+                        if (field.length() > col_meta.len) {
+                            // Truncate the string if it's longer than the column length
+                            val.set_str(field.substr(0, col_meta.len));
+                        } else {
+                            val.set_str(field);
+                        }
                         break;
                     default:
-                        munmap(data, size);
                         throw std::runtime_error("Unsupported column type");
                 }
-
-                if (col_meta.type != val.type) {
-                    munmap(data, size);
-                    throw RMDBError("类型不一致");
-                }
-                val.init_raw(col_meta.len);
-                memcpy(rec.data + col_meta.offset, val.raw->data, col_meta.len);
-
-                col_start = p + 1;
-                col_index++;
+            } catch (const std::invalid_argument &e) {
+                throw RMDBError("Invalid data format for column " + col_meta.name + ": " + field);
+            } catch (const std::out_of_range &e) {
+                throw RMDBError("Data out of range for column " + col_meta.name + ": " + field);
             }
+
+            if (col_meta.type != val.type) {
+                throw RMDBError("Type mismatch for column " + col_meta.name);
+            }
+            val.init_raw(col_meta.len);
+            memcpy(rec.data + col_meta.offset, val.raw->data, col_meta.len);
+
+            col_index++;
         }
 
         if (col_index != tab_.cols.size()) {
-            munmap(data, size);
             throw RMDBError("Column count in file does not match table definition");
         }
 
@@ -483,16 +489,16 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         for (auto &index : ixm) {
             char node_key[index.col_tot_len];
             int offset = 0;
-            for (size_t i = 0; i < index.col_num; ++i) {
-                memcpy(node_key + offset, rec.data + index.cols[i].offset, index.cols[i].len);
-                offset += index.cols[i].len;
+            for (size_t j = 0; j < index.col_num; ++j) {
+                memcpy(node_key + offset, rec.data + index.cols[j].offset, index.cols[j].len);
+                offset += index.cols[j].len;
             }
             ix[i]->insert_entry(node_key, rid, nullptr);
             i++;
         }
-        line_start = line_end + 1;
     }
-    munmap(data, size);
+
+    file.close();
     is_load = false;
 }
 
