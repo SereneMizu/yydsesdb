@@ -29,7 +29,9 @@ enum LogType: int {
     ABORT,
     CHECKPOINT,
     BEGIN_CHECKPOINT,
-    END_CHECKPOINT
+    END_CHECKPOINT,
+    // 【新增】补偿日志类型
+    COMPENSATION
 };
 static std::string LogTypeStr[] = {
     "UPDATE",
@@ -40,7 +42,9 @@ static std::string LogTypeStr[] = {
     "ABORT",
     "CHECKPOINT",
     "BEGIN_CHECKPOINT",
-    "END_CHECKPOINT"
+    "END_CHECKPOINT",
+    // 【新增】
+    "COMPENSATION"
 };
 
 class LogRecord {
@@ -83,6 +87,43 @@ public:
         printf("prev_lsn: %d\n", prev_lsn_);
     }
 };
+// ====================== 【新增】补偿日志记录 (CLR) ======================
+class CompensationLogRecord : public LogRecord {
+public:
+    // 该字段指向被补偿日志的 prev_lsn，用于在 Undo 时继续向前追溯
+    lsn_t undo_next_lsn_; 
+
+    CompensationLogRecord() {
+        log_type_ = LogType::COMPENSATION;
+        log_tot_len_ = LOG_HEADER_SIZE + sizeof(lsn_t);
+        undo_next_lsn_ = INVALID_LSN;
+    }
+
+    CompensationLogRecord(txn_id_t txn_id, lsn_t prev_lsn, lsn_t undo_next_lsn) {
+        log_type_ = LogType::COMPENSATION;
+        log_tid_ = txn_id;
+        // CLR 自身的 prev_lsn 指向本事务的上一条日志（可能是另一条CLR，或原始日志）
+        // 这维持了事务的日志链
+        prev_lsn_ = prev_lsn;
+        // undo_next_lsn 指向被它补偿的那条日志的 prev_lsn
+        // 这维持了“需要被回滚的操作”的链条
+        undo_next_lsn_ = undo_next_lsn;
+        log_tot_len_ = LOG_HEADER_SIZE + sizeof(lsn_t);
+    }
+    
+    ~CompensationLogRecord() override = default;
+
+    void serialize(char* dest) const override {
+        LogRecord::serialize(dest);
+        memcpy(dest + OFFSET_LOG_DATA, &undo_next_lsn_, sizeof(lsn_t));
+    }
+
+    void deserialize(const char* src) override {
+        LogRecord::deserialize(src);
+        undo_next_lsn_ = *reinterpret_cast<const lsn_t*>(src + OFFSET_LOG_DATA);
+    }
+};
+// ====================================================================
 
 // --- 【新增】 ---
 // 定义检查点开始的日志记录
@@ -412,7 +453,7 @@ public:
         this->new_value_.data = new char[new_value.size];
         memcpy(this->new_value_.data, new_value.data, new_value.size);
         // =================================================================
-        
+
         table_name_size_ = table_name.length();
         table_name_ = new char[table_name_size_];
         memcpy(table_name_, table_name.c_str(), table_name_size_);

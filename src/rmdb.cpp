@@ -34,7 +34,7 @@ See the Mulan PSL v2 for more details. */
 
 // 用于控制是否输出到文件的全局原子标志
 std::atomic<bool> g_enable_output{true};
-static bool should_exit = false;
+std::atomic<bool> should_exit{false};
 
 // 构建全局所需的管理器对象
 auto disk_manager = std::make_unique<DiskManager>();
@@ -93,7 +93,6 @@ void sigint_handler(int signo) {
     if (log_manager) { // 使用全局指针前先检查是否为空
         log_manager->flush_log_to_disk();
     }
-    log_manager->flush_log_to_disk();
     std::cout << "The Server receive Crtl+C, will been closed\n";
     longjmp(jmpbuf, 1);
 }
@@ -412,8 +411,8 @@ int main(int argc, char **argv) {
     }
 
     // ======================修改======================
-    log_mutex = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
-    pthread_mutex_init(log_mutex, nullptr);
+    // log_mutex = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
+    // pthread_mutex_init(log_mutex, nullptr);
     // ===============================================
 
     signal(SIGINT, sigint_handler);

@@ -40,12 +40,13 @@ public:
     // ===============================================
 
     // void analyze();
-    // ======================修改======================
-    // 在这里修改函数声明，为其添加一个默认参数
-    void analyze(lsn_t last_checkpoint_lsn = -1);
-    // ===============================================
     void redo();
-    void undo();
+    // void undo();
+    // ======================修改======================
+    // 【修改】修改 analyze, redo, undo 函数的声明，以便接收必要的管理器指针
+    void analyze(lsn_t last_checkpoint_lsn = -1);
+    void undo(LogManager* log_manager, TransactionManager* txn_manager);
+    // ===============================================
 private:
     LogBuffer buffer_;                                              // 读入日志
     DiskManager* disk_manager_;                                     // 用来读写文件
