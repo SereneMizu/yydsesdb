@@ -35,6 +35,90 @@ std::unique_ptr<LogRecord> create_log_record(LogType log_type) {
     }
 }
 
+// 【新增】实现公共的事务回滚函数
+void RollbackTransaction(TransactionManager* txn_mgr, LogManager* log_manager, SmManager* sm_manager,
+                         Transaction* txn, const std::unordered_map<lsn_t, int>& lsn_to_offset) {
+    std::ifstream log_file(LOG_FILE_NAME, std::ios::in | std::ios::binary);
+    char log_buffer[PAGE_SIZE];
+    lsn_t current_lsn = txn->get_prev_lsn();
+
+    while (current_lsn != INVALID_LSN) {
+        int offset = lsn_to_offset.at(current_lsn);
+        log_file.seekg(offset);
+
+        log_file.read(log_buffer, LOG_HEADER_SIZE);
+        LogRecord header;
+        header.deserialize(log_buffer);
+        log_file.read(log_buffer + LOG_HEADER_SIZE, header.log_tot_len_ - LOG_HEADER_SIZE);
+        
+        std::unique_ptr<LogRecord> log_record = create_log_record(header.log_type_);
+        if (log_record == nullptr) {
+            current_lsn = header.prev_lsn_;
+            continue;
+        }
+        log_record->deserialize(log_buffer);
+
+        if (log_record->log_type_ == LogType::COMPENSATION) {
+            auto* clr = dynamic_cast<CompensationLogRecord*>(log_record.get());
+            current_lsn = clr->undo_next_lsn_;
+        } else {
+            if (log_record->log_type_ == LogType::INSERT || log_record->log_type_ == LogType::DELETE || log_record->log_type_ == LogType::UPDATE) {
+                CompensationLogRecord clr(txn->get_transaction_id(), txn->get_prev_lsn(), log_record->prev_lsn_);
+                lsn_t clr_lsn = log_manager->add_log_to_buffer(&clr);
+                txn->set_prev_lsn(clr_lsn);
+
+                // ... 此处省略物理逆操作代码，与你之前的版本完全相同 ...
+                // ... (包括 INSERT, DELETE, UPDATE 的数据和索引回滚) ...
+                 if (log_record->log_type_ == LogType::INSERT) {
+                    auto* rec = dynamic_cast<InsertLogRecord*>(log_record.get());
+                    std::string table_name = std::string(rec->table_name_, rec->table_name_size_);
+                    auto fh = sm_manager->fhs_.at(table_name).get();
+                    fh->delete_record(rec->rid_, nullptr);
+                    TabMeta& tab = sm_manager->db_.get_table(table_name);
+                    for (auto& index_meta : tab.indexes) {
+                        auto ih = sm_manager->ihs_.at(sm_manager->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
+                        char key[index_meta.col_tot_len];
+                        int key_offset = 0;
+                        for(const auto& col : index_meta.cols) { memcpy(key + key_offset, rec->insert_value_.data + col.offset, col.len); key_offset += col.len; }
+                        ih->delete_entry(key, nullptr, INVALID_LSN);
+                    }
+                } else if (log_record->log_type_ == LogType::DELETE) {
+                    auto* rec = dynamic_cast<DeleteLogRecord*>(log_record.get());
+                    std::string table_name = std::string(rec->table_name_, rec->table_name_size_);
+                    auto fh = sm_manager->fhs_.at(table_name).get();
+                    fh->insert_record(rec->rid_, rec->delete_value_.data);
+                    TabMeta& tab = sm_manager->db_.get_table(table_name);
+                    for (auto& index_meta : tab.indexes) {
+                        auto ih = sm_manager->ihs_.at(sm_manager->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
+                        char key[index_meta.col_tot_len];
+                        int key_offset = 0;
+                        for(const auto& col : index_meta.cols) { memcpy(key + key_offset, rec->delete_value_.data + col.offset, col.len); key_offset += col.len; }
+                        ih->insert_entry(key, rec->rid_, nullptr, INVALID_LSN);
+                    }
+                } else if (log_record->log_type_ == LogType::UPDATE) {
+                    auto* rec = dynamic_cast<UpdateLogRecord*>(log_record.get());
+                    std::string table_name = std::string(rec->table_name_, rec->table_name_size_);
+                    auto fh = sm_manager->fhs_.at(table_name).get();
+                    fh->update_record(rec->rid_, rec->old_value_.data, nullptr);
+                    TabMeta& tab = sm_manager->db_.get_table(table_name);
+                    for (auto& index_meta : tab.indexes) {
+                        auto ih = sm_manager->ihs_.at(sm_manager->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
+                        char new_key[index_meta.col_tot_len];
+                        int new_key_offset = 0;
+                        for(const auto& col : index_meta.cols) { memcpy(new_key + new_key_offset, rec->new_value_.data + col.offset, col.len); new_key_offset += col.len; }
+                        ih->delete_entry(new_key, nullptr, INVALID_LSN);
+                        char old_key[index_meta.col_tot_len];
+                        int old_key_offset = 0;
+                        for(const auto& col : index_meta.cols) { memcpy(old_key + old_key_offset, rec->old_value_.data + col.offset, col.len); old_key_offset += col.len; }
+                        ih->insert_entry(old_key, rec->rid_, nullptr, INVALID_LSN);
+                    }
+                }
+            }
+            current_lsn = log_record->prev_lsn_;
+        }
+    }
+}
+
 /**
  * @description: 数据库启动时执行的恢复总入口
  */
@@ -435,128 +519,13 @@ void RecoveryManager::redo() {
 //     }
 //     std::cout << "======== [Recovery] Undo Phase Complete. ========" << std::endl;
 // }
-// 【修改】更新函数定义以匹配头文件
 void RecoveryManager::undo(LogManager* log_manager, TransactionManager* txn_manager) {
     std::cout << "======== [Recovery] Starting Undo Phase... ========" << std::endl;
-
-    std::ifstream log_file(LOG_FILE_NAME, std::ios::in | std::ios::binary);
-    char log_buffer[PAGE_SIZE];
-
-    // 对每一个在 ATT 中的 loser 事务进行回滚
+    // 【修改】调用重构后的公共回滚函数
     for (auto const& [txn_id, last_lsn] : active_txn_table_) {
         std::cout << "  --- Undoing Transaction " << txn_id << " ---" << std::endl;
-        lsn_t current_lsn = last_lsn;
-        
-        // 沿着 prev_lsn 链条回滚
-        while (current_lsn != INVALID_LSN) {
-            // 1. 读取当前需要处理的日志记录
-            int offset = lsn_to_offset_.at(current_lsn);
-            log_file.seekg(offset);
-
-            log_file.read(log_buffer, LOG_HEADER_SIZE);
-            LogRecord header;
-            header.deserialize(log_buffer);
-            log_file.read(log_buffer + LOG_HEADER_SIZE, header.log_tot_len_ - LOG_HEADER_SIZE);
-            
-            std::unique_ptr<LogRecord> log_record = create_log_record(header.log_type_);
-            if(log_record == nullptr) { // 跳过不支持的日志类型
-                 current_lsn = header.prev_lsn_;
-                 continue;
-            }
-            log_record->deserialize(log_buffer);
-
-            // 2. 判断日志类型
-            if (log_record->log_type_ == LogType::COMPENSATION) {
-                // 如果是CLR，说明这个操作已经被回滚过了，我们不需要做物理回滚
-                // 直接跳到下一个需要回滚的操作即可
-                auto* clr = dynamic_cast<CompensationLogRecord*>(log_record.get());
-                std::cout << "    [Undo] Found CLR for LSN " << log_record->lsn_ << ". Skipping to next undo LSN: " << clr->undo_next_lsn_ << std::endl;
-                current_lsn = clr->undo_next_lsn_;
-            } else {
-                // 如果是数据修改日志 (INSERT/DELETE/UPDATE)，则需要执行物理回滚并写CLR
-                if (log_record->log_type_ == LogType::INSERT || log_record->log_type_ == LogType::DELETE || log_record->log_type_ == LogType::UPDATE) {
-                    
-                    // 3. 写一条 CLR
-                    Transaction* txn = txn_manager->get_transaction(txn_id);
-                    CompensationLogRecord clr(txn_id, txn->get_prev_lsn(), log_record->prev_lsn_);
-                    lsn_t clr_lsn = log_manager->add_log_to_buffer(&clr);
-                    txn->set_prev_lsn(clr_lsn);
-                    
-                    std::cout << "    [Undo] Undoing LSN: " << log_record->lsn_ << ", Type: " << LogTypeStr[log_record->log_type_] 
-                              << ". Wrote CLR with LSN: " << clr_lsn << std::endl;
-
-                    // 4. 执行物理逆操作
-                    std::string table_name;
-                    RmFileHandle* fh;
-
-                    if (log_record->log_type_ == LogType::INSERT) {
-                        auto* rec = dynamic_cast<InsertLogRecord*>(log_record.get());
-                        table_name = std::string(rec->table_name_, rec->table_name_size_);
-                        fh = sm_manager_->fhs_.at(table_name).get();
-                        fh->delete_record(rec->rid_, nullptr);
-                        
-                        TabMeta& tab = sm_manager_->db_.get_table(table_name);
-                        for (auto& index_meta : tab.indexes) {
-                            auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
-                            char key[index_meta.col_tot_len];
-                            int key_offset = 0;
-                            for(const auto& col : index_meta.cols) {
-                                memcpy(key + key_offset, rec->insert_value_.data + col.offset, col.len);
-                                key_offset += col.len;
-                            }
-                            ih->delete_entry(key, nullptr, INVALID_LSN);
-                        }
-                    } else if (log_record->log_type_ == LogType::DELETE) {
-                        auto* rec = dynamic_cast<DeleteLogRecord*>(log_record.get());
-                        table_name = std::string(rec->table_name_, rec->table_name_size_);
-                        fh = sm_manager_->fhs_.at(table_name).get();
-                        fh->insert_record(rec->rid_, rec->delete_value_.data);
-
-                        TabMeta& tab = sm_manager_->db_.get_table(table_name);
-                        for (auto& index_meta : tab.indexes) {
-                           auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
-                           char key[index_meta.col_tot_len];
-                           int key_offset = 0;
-                           for(const auto& col : index_meta.cols) {
-                               memcpy(key + key_offset, rec->delete_value_.data + col.offset, col.len);
-                               key_offset += col.len;
-                           }
-                           ih->insert_entry(key, rec->rid_, nullptr, INVALID_LSN);
-                        }
-                    } else if (log_record->log_type_ == LogType::UPDATE) {
-                        auto* rec = dynamic_cast<UpdateLogRecord*>(log_record.get());
-                        table_name = std::string(rec->table_name_, rec->table_name_size_);
-                        fh = sm_manager_->fhs_.at(table_name).get();
-                        fh->update_record(rec->rid_, rec->old_value_.data, nullptr);
-                        
-                        TabMeta& tab = sm_manager_->db_.get_table(table_name);
-                        for (auto& index_meta : tab.indexes) {
-                           auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
-                           
-                           // 【补全】删除新值的索引
-                           char new_key[index_meta.col_tot_len];
-                           int new_key_offset = 0;
-                           for(const auto& col : index_meta.cols) {
-                               memcpy(new_key + new_key_offset, rec->new_value_.data + col.offset, col.len);
-                               new_key_offset += col.len;
-                           }
-                           ih->delete_entry(new_key, nullptr, INVALID_LSN);
-                           
-                           // 【补全】插入旧值的索引
-                           char old_key[index_meta.col_tot_len];
-                           int old_key_offset = 0;
-                           for(const auto& col : index_meta.cols) {
-                               memcpy(old_key + old_key_offset, rec->old_value_.data + col.offset, col.len);
-                               old_key_offset += col.len;
-                           }
-                           ih->insert_entry(old_key, rec->rid_, nullptr, INVALID_LSN);
-                        }
-                    }
-                }
-                // 5. 不论当前日志是否需要物理回滚，都继续沿着事务的原始链条向前
-                current_lsn = log_record->prev_lsn_;
-            }
-        }
+        Transaction* txn = txn_manager->get_transaction(txn_id);
+        RollbackTransaction(txn_manager, log_manager, sm_manager_, txn, lsn_to_offset_);
     }
     log_manager->flush_log_to_disk(); // 回滚结束后，确保所有 CLR 都已刷盘
     std::cout << "======== [Recovery] Undo Phase Complete. ========" << std::endl;

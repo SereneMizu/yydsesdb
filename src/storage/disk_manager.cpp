@@ -38,6 +38,11 @@ void DiskManager::write_page(int fd, page_id_t page_no, const char *offset, int 
     if (sz != num_bytes) {
         throw InternalError("DiskManager::write_page Error");
     }
+
+    // 【核心修正 A】强制将数据页的修改刷入物理磁盘
+    if (fsync(fd) == -1) {
+        throw UnixError();
+    }
 }
 
 /**
@@ -54,19 +59,29 @@ void DiskManager::read_page(int fd, page_id_t page_no, char *offset, int num_byt
     // 注意read返回值与num_bytes不等时，throw InternalError("DiskManager::read_page Error");
     
     // ======================修改======================
-    off_t file_offset = lseek(fd, 0, SEEK_END); // 获取文件总大小
-    off_t requested_offset = (off_t)page_no * PAGE_SIZE;
+    // off_t file_offset = lseek(fd, 0, SEEK_END); // 获取文件总大小
+    // off_t requested_offset = (off_t)page_no * PAGE_SIZE;
 
-    if (requested_offset >= file_offset) {
-        // 请求的位置超出了文件边界，这是个严重错误！
-        // 可以选择填充缓冲区为0，或者最好是抛出一个异常
-        throw std::runtime_error("Attempted to read beyond the end of the file for page " + std::to_string(page_no));
+    // if (requested_offset >= file_offset) {
+    //     // 请求的位置超出了文件边界，这是个严重错误！
+    //     // 可以选择填充缓冲区为0，或者最好是抛出一个异常
+    //     throw std::runtime_error("Attempted to read beyond the end of the file for page " + std::to_string(page_no));
+    // }
+    // lseek(fd, requested_offset, SEEK_SET);
+
+    off_t seek_offset = static_cast<off_t>(page_no) * PAGE_SIZE;
+    if (lseek(fd, seek_offset, SEEK_SET) != seek_offset) {
+        throw UnixError();
     }
-    lseek(fd, requested_offset, SEEK_SET);
     // ===============================================
     
     // lseek(fd, PAGE_SIZE * page_no, SEEK_SET);
     ssize_t sz = read(fd, offset, num_bytes);
+    if (sz == 0) { // 文件可能比预想的短
+        // 将缓冲区清零，而不是抛出错误
+        memset(offset, 0, num_bytes);
+        return;
+    }
     if (sz != num_bytes) {
         throw InternalError("DiskManager::read_page Error");
     }
@@ -126,11 +141,13 @@ void DiskManager::create_file(const std::string &path) {
     // Todo:
     // 调用open()函数，使用O_CREAT模式
     // 注意不能重复创建相同文件
-    int fd = open(path.c_str(), O_CREAT | O_EXCL, 0644);
-    if (fd == -1) {
-        throw FileExistsError("DiskManager::create_file Error");
+    // int fd = open(path.c_str(), O_CREAT | O_EXCL, 0644);
+    int fd = open(path.c_str(), O_CREAT | O_RDWR, 0644);
+    if (fd < 0) {
+        throw UnixError();
     }
-    // close(fd);
+    // 【核心修正 B】创建后立即关闭，我们只创建文件，不保持打开状态
+    close(fd);
 }
 
 /**
@@ -178,13 +195,12 @@ void DiskManager::close_file(int fd) {
     // Todo:
     // 调用close()函数
     // 注意不能关闭未打开的文件，并且需要更新文件打开列表
-    const std::string path = fd2path_[fd];
-
     if (fd2path_.count(fd)) {
+        const std::string path = fd2path_[fd];
         close(fd);
+        fd2path_.erase(fd);
+        path2fd_.erase(path);
     }
-    fd2path_.erase(fd);
-    path2fd_.erase(path);
 }
 
 /**
@@ -262,6 +278,11 @@ void DiskManager::write_log(char *log_data, int size) {
     lseek(log_fd_, 0, SEEK_END);
     ssize_t bytes_write = write(log_fd_, log_data, size);
     if (bytes_write != size) {
+        throw UnixError();
+    }
+
+    // 【核心修正 C】强制将日志刷入物理磁盘，这是WAL协议和事务提交的关键
+    if (fsync(log_fd_) == -1) {
         throw UnixError();
     }
 }

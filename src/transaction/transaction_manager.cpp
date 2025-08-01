@@ -161,72 +161,115 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
  * @param {Transaction *} txn 需要回滚的事务
  * @param {LogManager} *log_manager 日志管理器指针
  */
+// void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
+//     // Todo:
+//     // 1. 回滚所有写操作
+//     // 2. 释放所有锁
+//     // 3. 清空事务相关资源，eg.锁集
+//     // 4. 把事务日志刷入磁盘中
+//     // 5. 更新事务状态
+//     // 如果需要支持MVCC请在上述过程中添加代码
+//     // std::unique_lock<std::mutex> lock(latch_); // <--- 添加此行
+
+//     // ======================修改======================
+//     if (txn == nullptr || txn->get_state() != TransactionState::GROWING) {
+//         return; // 防御性编程
+//     }
+
+//     // --- 【核心修正：替换整个回滚逻辑】---
+//     // 1. 基于日志执行即时回滚 (Active Rollback)
+//     std::ifstream log_file(LOG_FILE_NAME, std::ios::in | std::ios::binary);
+//     char log_buffer[PAGE_SIZE];
+//     lsn_t current_undo_lsn = txn->get_prev_lsn();
+
+//     while (current_undo_lsn != INVALID_LSN) {
+//         // a. 读取日志记录。这里需要一个方法根据LSN找到文件偏移量。
+//         //    我们再次简化：直接从后向前读取日志，直到找到属于本事务的日志。
+//         //    更高效的方法是在LogManager中维护一个LSN->Offset的Map。
+//         //    我们先假设这个Map存在于LogManager中。
+//         int offset = log_manager->GetLsnToOffsetMap().at(current_undo_lsn);
+//         log_file.seekg(offset);
+
+//         // b. 反序列化日志
+//         log_file.read(log_buffer, LOG_HEADER_SIZE);
+//         LogRecord header;
+//         header.deserialize(log_buffer);
+//         log_file.read(log_buffer + LOG_HEADER_SIZE, header.log_tot_len_ - LOG_HEADER_SIZE);
+        
+//         std::unique_ptr<LogRecord> log_record = create_log_record(header.log_type_);
+//         log_record->deserialize(log_buffer);
+
+//         // c. 执行逆操作
+//         if (log_record->log_type_ == LogType::INSERT || log_record->log_type_ == LogType::DELETE || log_record->log_type_ == LogType::UPDATE) {
+//             std::string table_name;
+//             RmFileHandle* fh;
+
+//             if (log_record->log_type_ == LogType::INSERT) {
+//                 auto* rec = dynamic_cast<InsertLogRecord*>(log_record.get());
+//                 table_name = std::string(rec->table_name_, rec->table_name_size_);
+//                 fh = sm_manager_->fhs_.at(table_name).get();
+//                 fh->delete_record(rec->rid_, nullptr); // 回滚插入 -> 删除
+//             } else if (log_record->log_type_ == LogType::DELETE) {
+//                 auto* rec = dynamic_cast<DeleteLogRecord*>(log_record.get());
+//                 table_name = std::string(rec->table_name_, rec->table_name_size_);
+//                 fh = sm_manager_->fhs_.at(table_name).get();
+//                 fh->insert_record(rec->delete_value_.data, nullptr); // 回滚删除 -> 插入
+//             } else if (log_record->log_type_ == LogType::UPDATE) {
+//                 auto* rec = dynamic_cast<UpdateLogRecord*>(log_record.get());
+//                 table_name = std::string(rec->table_name_, rec->table_name_size_);
+//                 fh = sm_manager_->fhs_.at(table_name).get();
+//                 fh->update_record(rec->rid_, rec->old_value_.data, nullptr); // 回滚更新 -> 用旧值更新
+//             }
+//         }
+        
+//         // d. 继续追溯上一条日志
+//         current_undo_lsn = log_record->prev_lsn_;
+//     }
+
+//     // --- 【修正结束】---
+
+//     // 2. 记录ABORT日志
+//     AbortLogRecord abort_log(txn->get_transaction_id());
+//     abort_log.prev_lsn_ = txn->get_prev_lsn();
+//     lsn_t lsn = log_manager->add_log_to_buffer(&abort_log);
+//     txn->set_prev_lsn(lsn);
+
+//     // 释放所有锁
+//     auto lock_set = txn->get_lock_set();
+//     for (auto lock_set_it : *lock_set) {
+//         lock_manager_->unlock(txn, lock_set_it);
+//     }
+//     lock_set->clear();
+
+//     // ABORT日志不需要强制刷盘
+//     // log_manager->flush_log_to_disk();
+
+//     // 更新事务状态
+
+//     // ======================修改======================
+//     // --- 【新增】活跃事务计数器减一 ---
+//     // 确保在函数末尾，事务状态改变后执行
+//     txn->set_state(TransactionState::ABORTED);
+//     // ===============================================
+
+//     // ======================修改======================
+//     // --- 【新增】从事务表中移除并释放事务对象内存 ---
+//     {
+//         std::lock_guard<std::mutex> lock(latch_);
+//         txn_map.erase(txn->get_transaction_id());
+//     }
+//     active_txn_count_--;
+//     delete txn;
+//     // ===============================================
+// }
 void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
-    // Todo:
-    // 1. 回滚所有写操作
-    // 2. 释放所有锁
-    // 3. 清空事务相关资源，eg.锁集
-    // 4. 把事务日志刷入磁盘中
-    // 5. 更新事务状态
-    // 如果需要支持MVCC请在上述过程中添加代码
-    // std::unique_lock<std::mutex> lock(latch_); // <--- 添加此行
-
-    // ======================修改======================
     if (txn == nullptr || txn->get_state() != TransactionState::GROWING) {
-        return; // 防御性编程
+        return;
     }
 
-    // --- 【核心修正：替换整个回滚逻辑】---
-    // 1. 基于日志执行即时回滚 (Active Rollback)
-    std::ifstream log_file(LOG_FILE_NAME, std::ios::in | std::ios::binary);
-    char log_buffer[PAGE_SIZE];
-    lsn_t current_undo_lsn = txn->get_prev_lsn();
-
-    while (current_undo_lsn != INVALID_LSN) {
-        // a. 读取日志记录。这里需要一个方法根据LSN找到文件偏移量。
-        //    我们再次简化：直接从后向前读取日志，直到找到属于本事务的日志。
-        //    更高效的方法是在LogManager中维护一个LSN->Offset的Map。
-        //    我们先假设这个Map存在于LogManager中。
-        int offset = log_manager->GetLsnToOffsetMap().at(current_undo_lsn);
-        log_file.seekg(offset);
-
-        // b. 反序列化日志
-        log_file.read(log_buffer, LOG_HEADER_SIZE);
-        LogRecord header;
-        header.deserialize(log_buffer);
-        log_file.read(log_buffer + LOG_HEADER_SIZE, header.log_tot_len_ - LOG_HEADER_SIZE);
-        
-        std::unique_ptr<LogRecord> log_record = create_log_record(header.log_type_);
-        log_record->deserialize(log_buffer);
-
-        // c. 执行逆操作
-        if (log_record->log_type_ == LogType::INSERT || log_record->log_type_ == LogType::DELETE || log_record->log_type_ == LogType::UPDATE) {
-            std::string table_name;
-            RmFileHandle* fh;
-
-            if (log_record->log_type_ == LogType::INSERT) {
-                auto* rec = dynamic_cast<InsertLogRecord*>(log_record.get());
-                table_name = std::string(rec->table_name_, rec->table_name_size_);
-                fh = sm_manager_->fhs_.at(table_name).get();
-                fh->delete_record(rec->rid_, nullptr); // 回滚插入 -> 删除
-            } else if (log_record->log_type_ == LogType::DELETE) {
-                auto* rec = dynamic_cast<DeleteLogRecord*>(log_record.get());
-                table_name = std::string(rec->table_name_, rec->table_name_size_);
-                fh = sm_manager_->fhs_.at(table_name).get();
-                fh->insert_record(rec->delete_value_.data, nullptr); // 回滚删除 -> 插入
-            } else if (log_record->log_type_ == LogType::UPDATE) {
-                auto* rec = dynamic_cast<UpdateLogRecord*>(log_record.get());
-                table_name = std::string(rec->table_name_, rec->table_name_size_);
-                fh = sm_manager_->fhs_.at(table_name).get();
-                fh->update_record(rec->rid_, rec->old_value_.data, nullptr); // 回滚更新 -> 用旧值更新
-            }
-        }
-        
-        // d. 继续追溯上一条日志
-        current_undo_lsn = log_record->prev_lsn_;
-    }
-
-    // --- 【修正结束】---
+    // 【核心修正】调用重构后的、高效且幂等的公共回滚函数
+    std::cout << "  --- Actively Aborting Transaction " << txn->get_transaction_id() << " ---" << std::endl;
+    RollbackTransaction(this, log_manager, sm_manager_, txn, log_manager->GetLsnToOffsetMap());
 
     // 2. 记录ABORT日志
     AbortLogRecord abort_log(txn->get_transaction_id());
@@ -234,33 +277,23 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     lsn_t lsn = log_manager->add_log_to_buffer(&abort_log);
     txn->set_prev_lsn(lsn);
 
-    // 释放所有锁
+    // 3. 释放所有锁
     auto lock_set = txn->get_lock_set();
     for (auto lock_set_it : *lock_set) {
         lock_manager_->unlock(txn, lock_set_it);
     }
     lock_set->clear();
 
-    // ABORT日志不需要强制刷盘
-    // log_manager->flush_log_to_disk();
-
-    // 更新事务状态
-
-    // ======================修改======================
-    // --- 【新增】活跃事务计数器减一 ---
-    // 确保在函数末尾，事务状态改变后执行
+    // 4. 更新事务状态
     txn->set_state(TransactionState::ABORTED);
-    // ===============================================
 
-    // ======================修改======================
-    // --- 【新增】从事务表中移除并释放事务对象内存 ---
+    // 5. 从事务表中移除并释放事务对象内存
     {
         std::lock_guard<std::mutex> lock(latch_);
         txn_map.erase(txn->get_transaction_id());
     }
     active_txn_count_--;
     delete txn;
-    // ===============================================
 }
 
 // --- 【新增】实现检查点方法 ---

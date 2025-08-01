@@ -170,24 +170,73 @@ RmPageHandle RmFileHandle::create_new_page_handle() {
 
     // return RmPageHandle(&file_hdr_, nullptr);
 
-    PageId page_id;
-    page_id.fd = fd_;
-    Page* page = buffer_pool_manager_->new_page(&page_id);
+    // // 1. 使用缓冲池创建一个新的数据页
+    // PageId page_id;
+    // page_id.fd = fd_;
+    // Page* page = buffer_pool_manager_->new_page(&page_id);
+    // if (page == nullptr) {
+    //     throw OutOfBufferError();
+    // }
 
-    // ======================修改======================
-    if (page == nullptr) {
+    // // 2. 初始化新数据页的页头
+    // // 将 buffer_pool_manager_ 传递给 RmPageHandle
+    // RmPageHandle page_handle(&file_hdr_, page, buffer_pool_manager_);
+    // // RmPageHandle page_handle(&file_hdr_, page);
+    // page_handle.page_hdr->num_records = 0;
+    // page_handle.page_hdr->next_free_page_no = file_hdr_.first_free_page_no;
+    
+    // // 【核心修正】开始：持久化文件头的修改
+    // // 3. 获取文件头页（Page 0）
+    // Page* header_page = buffer_pool_manager_->fetch_page({fd_, RM_FILE_HDR_PAGE});
+    // if (header_page == nullptr) {
+    //     throw InternalError("Failed to fetch header page in create_new_page_handle");
+    // }
+    
+    // // 4. 更新内存中的文件头副本
+    // file_hdr_.num_pages++;
+    // file_hdr_.first_free_page_no = page->get_page_id().page_no;
+
+    // // 5. 将更新后的内存副本写回缓冲池中的头页面
+    // memcpy(header_page->get_data(), &file_hdr_, sizeof(RmFileHdr));
+
+    // // 6. 将头页面标记为脏页，并 unpin
+    // buffer_pool_manager_->unpin_page({fd_, RM_FILE_HDR_PAGE}, true);
+    // // 【核心修正】结束
+
+    // return page_handle;
+
+    // 1. 使用缓冲池创建一个新的数据页
+    PageId new_page_id;
+    new_page_id.fd = fd_;
+    Page* new_data_page = buffer_pool_manager_->new_page(&new_page_id);
+    if (new_data_page == nullptr) {
         throw OutOfBufferError();
     }
-    // 将 buffer_pool_manager_ 传递给 RmPageHandle
-    RmPageHandle page_handle(&file_hdr_, page, buffer_pool_manager_);
-    // ===============================================
+    
+    // 2. 获取并加锁文件头页（Page 0）
+    Page* header_page = buffer_pool_manager_->fetch_page({fd_, RM_FILE_HDR_PAGE});
+    if (header_page == nullptr) {
+        // 如果获取头页面失败，必须 unpin 刚才创建的新页面以避免页面泄漏
+        buffer_pool_manager_->unpin_page(new_page_id, false);
+        throw InternalError("Failed to fetch header page in create_new_page_handle");
+    }
 
-    // RmPageHandle page_handle(&file_hdr_, page);
-    page_handle.page_hdr->num_records = 0;
-    page_handle.page_hdr->next_free_page_no = file_hdr_.first_free_page_no;
+    // 3. 更新内存中的文件头副本
+    file_hdr_.first_free_page_no = new_data_page->get_page_id().page_no;
     file_hdr_.num_pages++;
-    file_hdr_.first_free_page_no = page->get_page_id().page_no;
-    return page_handle;
+
+    // 4. 将更新后的内存副本写回缓冲池中的头页面
+    memcpy(header_page->get_data(), &file_hdr_, sizeof(RmFileHdr));
+    
+    // 5. 将头页面标记为脏页，并 unpin
+    buffer_pool_manager_->unpin_page({fd_, RM_FILE_HDR_PAGE}, true);
+    
+    // 6. 初始化新数据页的页头
+    RmPageHandle new_page_handle(&file_hdr_, new_data_page, buffer_pool_manager_);
+    new_page_handle.page_hdr->num_records = 0;
+    new_page_handle.page_hdr->next_free_page_no = RM_NO_PAGE; // 新页面后面没有空闲页
+    
+    return new_page_handle;
 }
 
 /**
@@ -220,6 +269,21 @@ void RmFileHandle::release_page_handle(RmPageHandle& page_handle) {
     // 当page从已满变成未满，考虑如何更新：
     // 1. page_handle.page_hdr->next_free_page_no
     // 2. file_hdr_.first_free_page_no
+    // 【核心修正】开始：持久化文件头的修改
+    // 1. 获取文件头页（Page 0）
+    Page* header_page = buffer_pool_manager_->fetch_page({fd_, RM_FILE_HDR_PAGE});
+     if (header_page == nullptr) {
+        throw InternalError("Failed to fetch header page in release_page_handle");
+    }
+
+    // 2. 更新内存中的文件头副本
     page_handle.page_hdr->next_free_page_no = file_hdr_.first_free_page_no;
     file_hdr_.first_free_page_no = page_handle.page->get_page_id().page_no;
+
+    // 3. 将更新后的内存副本写回缓冲池中的头页面
+    memcpy(header_page->get_data(), &file_hdr_, sizeof(RmFileHdr));
+
+    // 4. 将头页面标记为脏页，并 unpin
+    buffer_pool_manager_->unpin_page({fd_, RM_FILE_HDR_PAGE}, true);
+    // 【核心修正】结束
 }

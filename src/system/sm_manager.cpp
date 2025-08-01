@@ -381,6 +381,13 @@ int SmManager::get_table_cardinality(const std::string& tab_name) {
 void SmManager::create_static_checkpoint(Context* context) {
     std::cout << "Starting static checkpoint..." << std::endl;
 
+    // 为了方便，我们先获取当前事务和日志管理器的指针
+    Transaction* txn = context->txn_;
+    LogManager* log_mgr = context->log_mgr_;
+
+    // 【新增】获取当前事务的ID
+    // txn_id_t checkpoint_txn_id = context->txn_->get_transaction_id();
+
     // 1. 暂停系统 (需要一个全局锁，例如在TransactionManager中)
     context->txn_mgr_->begin_checkpoint(); // 假设有这样一个方法来加锁并等待
 
@@ -392,9 +399,16 @@ void SmManager::create_static_checkpoint(Context* context) {
 
         // 3. 写入<BEGIN_CHECKPOINT>日志记录
         //    (需要一个新的LogRecord类型，或复用现有类型)
-        BeginCheckpointLogRecord begin_log;
-        lsn_t begin_lsn = context->log_mgr_->add_log_to_buffer(&begin_log);
-        context->log_mgr_->flush_log_to_disk();
+        // 【修改】调用新的构造函数，传入事务ID
+        // BeginCheckpointLogRecord begin_log(checkpoint_txn_id);
+        BeginCheckpointLogRecord begin_log(txn->get_transaction_id());
+        
+        // 【核心修正 A.1】将本条日志与事务的上一条日志连接起来
+        begin_log.prev_lsn_ = txn->get_prev_lsn();
+        lsn_t begin_lsn = log_mgr->add_log_to_buffer(&begin_log);
+        // 【核心修正 A.2】更新事务，让它知道这条新日志现在是它的“最后一条日志”
+        txn->set_prev_lsn(begin_lsn);
+
         // --- 调试打印 ---
         std::cout << "  [Checkpoint] Step 3: <BEGIN_CHECKPOINT> log record written at LSN " << begin_lsn << "." << std::endl;
         
@@ -404,13 +418,23 @@ void SmManager::create_static_checkpoint(Context* context) {
         buffer_pool_manager_->flush_all_dirty_pages_global();
 
         // 5. 写入<END_CHECKPOINT>日志记录并记录其位置
-        EndCheckpointLogRecord end_log;
-        lsn_t end_lsn = context->log_mgr_->add_log_to_buffer(&end_log);
-        context->log_mgr_->flush_log_to_disk();
+        // 【修改】调用新的构造函数，传入事务ID
+        // EndCheckpointLogRecord end_log(checkpoint_txn_id);
+        EndCheckpointLogRecord end_log(txn->get_transaction_id());
+        
+        // 【核心修正 B.1】同样，将本条日志与事务的上一条日志 (现在是BEGIN_CHECKPOINT) 连接起来
+        end_log.prev_lsn_ = txn->get_prev_lsn();
+        lsn_t end_lsn = log_mgr->add_log_to_buffer(&end_log);
+        // 【核心修正 B.2】再次更新事务，让 END_CHECKPOINT 成为其最新的日志
+        txn->set_prev_lsn(end_lsn);
+
+        // 【优化】将所有检查点相关的日志一次性刷盘
+        log_mgr->flush_log_to_disk();
+
         // --- 调试打印 ---
         std::cout << "  [Checkpoint] Step 5a: <END_CHECKPOINT> log record written at LSN " << end_lsn << "." << std::endl;
 
-        // 将结束检查点的LSN写入一个固定的元数据文件
+        // 6. 将结束检查点的LSN写入一个固定的元数据文件
         std::ofstream checkpoint_meta_file("checkpoint.meta", std::ios::trunc);
         if(checkpoint_meta_file.is_open()) {
             checkpoint_meta_file << end_lsn;

@@ -134,6 +134,11 @@ public:
         log_tot_len_ = LOG_HEADER_SIZE; // 只包含头部信息
         // lsn_, log_tid_, prev_lsn_ 会由LogManager设置
     }
+    explicit BeginCheckpointLogRecord(txn_id_t txn_id) {
+        log_type_ = LogType::BEGIN_CHECKPOINT;
+        log_tot_len_ = LOG_HEADER_SIZE;
+        log_tid_ = txn_id; // 设置正确的事务ID
+    }
 };
 
 // 定义检查点结束的日志记录
@@ -142,6 +147,11 @@ public:
     EndCheckpointLogRecord() {
         log_type_ = LogType::END_CHECKPOINT;
         log_tot_len_ = LOG_HEADER_SIZE; // 只包含头部信息
+    }
+    explicit EndCheckpointLogRecord(txn_id_t txn_id) {
+        log_type_ = LogType::END_CHECKPOINT;
+        log_tot_len_ = LOG_HEADER_SIZE;
+        log_tid_ = txn_id; // 设置正确的事务ID
     }
 };
 // --- 【新增结束】---
@@ -443,6 +453,8 @@ public:
         // old_value_ = old_value;
         // new_value_ = new_value;
         // rid_ = rid;
+        // 【核心修正】在这里加上对 rid_ 的赋值
+        this->rid_ = rid;
         
         // ====================== 【核心修正：执行深拷贝】 ======================
         this->old_value_.size = old_value.size;

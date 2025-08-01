@@ -18,6 +18,11 @@ See the Mulan PSL v2 for more details. */
 #include "storage/page.h"
 
 class TransactionManager;
+class Transaction;
+
+// 【新增】声明一个公共的、可重用的事务回滚函数
+void RollbackTransaction(TransactionManager* txn_mgr, LogManager* log_manager, SmManager* sm_manager,
+                         Transaction* txn, const std::unordered_map<lsn_t, int>& lsn_to_offset);
 
 class RedoLogsInPage {
 public:
