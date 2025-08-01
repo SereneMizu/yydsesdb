@@ -315,11 +315,17 @@ void *client_handler(void *sock_fd) {
         // 下面的部分写完事务后解开.
         //************************************************************************************************************************************************************ */
         if (context->txn_->get_txn_mode() == false) {
+            // 对于单条语句的事务，提交后立即重置状态
             txn_manager->commit(context->txn_, context->log_mgr_);
-        }
-        if (context->txn_->get_state() == TransactionState::COMMITTED ||
-            context->txn_->get_state() == TransactionState::ABORTED) {
+            context->txn_ = nullptr; // 重要：指针已失效，立即置空
             txn_id = INVALID_TXN_ID;
+        } else {
+            // 对于多语句事务（在 BEGIN...COMMIT 块内），
+            // 仅在状态变为 COMMITTED/ABORTED 后才重置 txn_id
+            if (context->txn_->get_state() == TransactionState::COMMITTED ||
+                context->txn_->get_state() == TransactionState::ABORTED) {
+                txn_id = INVALID_TXN_ID;
+            }
         }
     }
 

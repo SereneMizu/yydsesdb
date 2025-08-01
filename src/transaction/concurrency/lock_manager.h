@@ -17,6 +17,7 @@ See the Mulan PSL v2 for more details. */
 static const std::string GroupLockModeStr[10] = {"NON_LOCK", "IS", "IX", "S", "X", "SIX"};
 
 class LockManager {
+public:
     /* 加锁类型，包括共享锁、排他锁、意向共享锁、意向排他锁、SIX（意向排他锁+共享锁） */
     enum class LockMode { SHARED, EXLUCSIVE, INTENTION_SHARED, INTENTION_EXCLUSIVE, S_IX };
 
@@ -60,6 +61,11 @@ public:
     bool lock_IX_on_table(Transaction* txn, int tab_fd);
 
     bool unlock(Transaction* txn, LockDataId lock_data_id);
+    
+private: // 【修改】将辅助函数声明为类的私有成员函数
+    bool check_conflict(LockRequestQueue &request_queue, LockMode requested_mode);
+    bool apply_wait_die(Transaction* txn, LockRequestQueue &request_queue);
+    bool lock_template(Transaction* txn, LockDataId lock_data_id, LockMode lock_mode);
 
 private:
     std::mutex latch_;      // 用于锁表的并发

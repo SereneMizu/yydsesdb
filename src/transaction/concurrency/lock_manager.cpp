@@ -9,6 +9,109 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #include "lock_manager.h"
+#include "common/exception.h"
+
+/*****************************************************************************************************************
+ * * 私有辅助函数 (Private Helper Functions)
+ * *****************************************************************************************************************/
+
+/**
+ * @brief 检查请求的锁模式是否与队列中已授予的锁模式冲突
+ * @param request_queue 锁请求队列
+ * @param requested_mode 请求的锁模式
+ * @return true 如果存在冲突
+ * @return false 如果不存在冲突
+ */
+bool LockManager::check_conflict(LockManager::LockRequestQueue &request_queue, LockManager::LockMode requested_mode) {
+    for (const auto &req : request_queue.request_queue_) {
+        if (req.granted_) {
+            switch (requested_mode) {
+                case LockManager::LockMode::SHARED:
+                    if (req.lock_mode_ == LockManager::LockMode::EXLUCSIVE ||
+                        req.lock_mode_ == LockManager::LockMode::INTENTION_EXCLUSIVE ||
+                        req.lock_mode_ == LockManager::LockMode::S_IX) {
+                        return true;
+                    }
+                    break;
+                case LockManager::LockMode::EXLUCSIVE:
+                    return true;
+                case LockManager::LockMode::INTENTION_SHARED:
+                    if (req.lock_mode_ == LockManager::LockMode::EXLUCSIVE) {
+                        return true;
+                    }
+                    break;
+                case LockManager::LockMode::INTENTION_EXCLUSIVE:
+                    if (req.lock_mode_ == LockManager::LockMode::SHARED ||
+                        req.lock_mode_ == LockManager::LockMode::EXLUCSIVE ||
+                        req.lock_mode_ == LockManager::LockMode::S_IX) {
+                        return true;
+                    }
+                    break;
+                case LockManager::LockMode::S_IX:
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
+/**
+ * @brief 检查请求的锁是否会导致死锁，并根据WAIT-DIE策略处理
+ * @param txn 请求锁的事务
+ * @param request_queue 锁请求队列
+ * @return true 如果应该中止事务 (Die)
+ * @return false 如果可以等待 (Wait)
+ */
+bool LockManager::apply_wait_die(Transaction* txn, LockManager::LockRequestQueue &request_queue) {
+    for (const auto &req : request_queue.request_queue_) {
+        if (req.granted_ && req.txn_id_ != txn->get_transaction_id()) {
+            if (txn->get_transaction_id() > req.txn_id_) {
+                return true; // Die
+            }
+        }
+    }
+    return false; // Wait
+}
+
+/**
+ * @brief 模板函数，处理所有类型的加锁请求
+ * @param txn 请求锁的事务
+ * @param lock_data_id 要加锁的资源ID
+ * @param lock_mode 请求的锁类型
+ * @return true 如果成功获取锁
+ */
+bool LockManager::lock_template(Transaction* txn, LockDataId lock_data_id, LockManager::LockMode lock_mode) {
+    // 【修改】直接访问成员变量 latch_
+    std::unique_lock<std::mutex> lock(latch_);
+
+    // 【修改】直接访问成员变量 lock_table_
+    LockRequestQueue &request_queue = lock_table_[lock_data_id];
+
+    if (check_conflict(request_queue, lock_mode)) {
+        if (apply_wait_die(txn, request_queue)) {
+            txn->set_state(TransactionState::ABORTED);
+            throw TransactionAbortException(txn->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+        }
+    }
+
+    request_queue.request_queue_.emplace_back(txn->get_transaction_id(), lock_mode);
+    auto &new_req = request_queue.request_queue_.back();
+
+    request_queue.cv_.wait(lock, [&]() -> bool {
+        if (!check_conflict(request_queue, lock_mode)) {
+            new_req.granted_ = true;
+            txn->get_lock_set()->insert(lock_data_id);
+            return true;
+        }
+        return false;
+    });
+
+    return true;
+}
+
+/*****************************************************************************************************************
+ * * 公共接口实现 (Public API Implementation)
+ * *****************************************************************************************************************/
 
 /**
  * @description: 申请行级共享锁
@@ -18,8 +121,9 @@ See the Mulan PSL v2 for more details. */
  * @param {int} tab_fd
  */
 bool LockManager::lock_shared_on_record(Transaction* txn, const Rid& rid, int tab_fd) {
-    
-    return true;
+    LockDataId lock_data_id(tab_fd, rid, LockDataType::RECORD);
+    return lock_template(txn, lock_data_id, LockMode::SHARED);
+    // return true;
 }
 
 /**
@@ -30,8 +134,9 @@ bool LockManager::lock_shared_on_record(Transaction* txn, const Rid& rid, int ta
  * @param {int} tab_fd 记录所在的表的fd
  */
 bool LockManager::lock_exclusive_on_record(Transaction* txn, const Rid& rid, int tab_fd) {
-
-    return true;
+    LockDataId lock_data_id(tab_fd, rid, LockDataType::RECORD);
+    return lock_template(txn, lock_data_id, LockMode::EXLUCSIVE);
+    // return true;
 }
 
 /**
@@ -41,8 +146,9 @@ bool LockManager::lock_exclusive_on_record(Transaction* txn, const Rid& rid, int
  * @param {int} tab_fd 目标表的fd
  */
 bool LockManager::lock_shared_on_table(Transaction* txn, int tab_fd) {
-    
-    return true;
+    LockDataId lock_data_id(tab_fd, LockDataType::TABLE);
+    return lock_template(txn, lock_data_id, LockMode::SHARED);
+    // return true;
 }
 
 /**
@@ -52,8 +158,9 @@ bool LockManager::lock_shared_on_table(Transaction* txn, int tab_fd) {
  * @param {int} tab_fd 目标表的fd
  */
 bool LockManager::lock_exclusive_on_table(Transaction* txn, int tab_fd) {
-    
-    return true;
+    LockDataId lock_data_id(tab_fd, LockDataType::TABLE);
+    return lock_template(txn, lock_data_id, LockMode::EXLUCSIVE);
+    // return true;
 }
 
 /**
@@ -63,8 +170,9 @@ bool LockManager::lock_exclusive_on_table(Transaction* txn, int tab_fd) {
  * @param {int} tab_fd 目标表的fd
  */
 bool LockManager::lock_IS_on_table(Transaction* txn, int tab_fd) {
-    
-    return true;
+    LockDataId lock_data_id(tab_fd, LockDataType::TABLE);
+    return lock_template(txn, lock_data_id, LockMode::INTENTION_SHARED);
+    // return true;
 }
 
 /**
@@ -74,8 +182,9 @@ bool LockManager::lock_IS_on_table(Transaction* txn, int tab_fd) {
  * @param {int} tab_fd 目标表的fd
  */
 bool LockManager::lock_IX_on_table(Transaction* txn, int tab_fd) {
-    
-    return true;
+    LockDataId lock_data_id(tab_fd, LockDataType::TABLE);
+    return lock_template(txn, lock_data_id, LockMode::INTENTION_EXCLUSIVE);
+    // return true;
 }
 
 /**
@@ -85,6 +194,24 @@ bool LockManager::lock_IX_on_table(Transaction* txn, int tab_fd) {
  * @param {LockDataId} lock_data_id 要释放的锁ID
  */
 bool LockManager::unlock(Transaction* txn, LockDataId lock_data_id) {
-   
+   std::unique_lock<std::mutex> lock(latch_); // 1. 获取全局锁
+    
+    // 找到资源的锁请求队列
+    if (lock_table_.find(lock_data_id) == lock_table_.end()) {
+        // 理论上不应该发生，因为事务提交时才会解锁
+        return false; 
+    }
+    LockRequestQueue &request_queue = lock_table_.at(lock_data_id);
+    
+    // 从队列中移除该事务的请求
+    request_queue.request_queue_.remove_if(
+        [&](const LockRequest &req) { return req.txn_id_ == txn->get_transaction_id(); });
+    
+    // 从事务的持有锁集合中移除
+    txn->get_lock_set()->erase(lock_data_id);
+
+    // 唤醒所有等待该资源的线程，让他们重新检查是否能获得锁
+    request_queue.cv_.notify_all();
+    
     return true;
 }

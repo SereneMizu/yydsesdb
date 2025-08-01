@@ -91,7 +91,9 @@ public:
         auto *res = TransactionManager::txn_map[txn_id];
         lock.unlock();
         assert(res != nullptr);
-        assert(res->get_thread_id() == std::this_thread::get_id());
+        // ============修改===========
+        // 【建议】注释掉下面这个断言，因为它会妨碍故障恢复流程
+        // assert(res->get_thread_id() == std::this_thread::get_id());
 
         return res;
     }

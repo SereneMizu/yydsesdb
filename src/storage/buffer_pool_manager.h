@@ -29,7 +29,7 @@ class LogManager;
 
 // ======================修改======================
 // 在此声明全局日志锁，以便其他文件可以访问它
-extern pthread_mutex_t *log_mutex;
+// extern pthread_mutex_t *log_mutex;
 // ===============================================
 
 class BufferPoolManager {
