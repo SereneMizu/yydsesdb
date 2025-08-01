@@ -526,7 +526,53 @@ void IxIndexHandle::insert_into_parent(IxNodeHandle *old_node, const char *key, 
 // }
 
 // ======================修改======================
-page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transaction *transaction) {
+// page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transaction *transaction) {
+//     // ======================修改======================
+//     // 将 lock_guard (独占锁) 用于写操作
+//     std::lock_guard<std::shared_mutex> guard(root_latch_);
+//     // ===============================================
+
+//     if (is_empty()) {
+//         IxNodeHandle* root_node = create_node();
+//         file_hdr_->root_page_ = root_node->get_page_no();
+//         file_hdr_->first_leaf_ = root_node->get_page_no();
+//         file_hdr_->last_leaf_ = root_node->get_page_no();
+//         root_node->page_hdr->is_leaf = true;
+//         root_node->insert(key, value);
+        
+//         page_id_t result_page_no = root_node->get_page_no();
+//         release_node_handle(root_node, true);
+//         return result_page_no;
+//     }
+
+//     auto [leaf_node, root_is_latched] = find_leaf_page(key, Operation::INSERT, transaction);
+    
+//     int old_size = leaf_node->get_size();
+//     leaf_node->insert(key, value);
+    
+//     bool inserted = leaf_node->get_size() > old_size;
+//     if (!inserted) {
+//         release_node_handle(leaf_node, false);
+//         return leaf_node->get_page_no();
+//     }
+    
+//     if (leaf_node->get_size() >= leaf_node->get_max_size()) {
+//         IxNodeHandle* new_leaf_node = split(leaf_node);
+//         if (file_hdr_->last_leaf_ == leaf_node->get_page_no()) {
+//             file_hdr_->last_leaf_ = new_leaf_node->get_page_no();
+//         }
+//         insert_into_parent(leaf_node, new_leaf_node->get_key(0), new_leaf_node, transaction);
+//         release_node_handle(new_leaf_node, true);
+//     }
+    
+//     page_id_t result_page_no = leaf_node->get_page_no();
+//     release_node_handle(leaf_node, true);
+//     return result_page_no;
+// }
+// ===============================================
+
+// ======================修改======================
+page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transaction *transaction, lsn_t lsn) {
     // ======================修改======================
     // 将 lock_guard (独占锁) 用于写操作
     std::lock_guard<std::shared_mutex> guard(root_latch_);
@@ -542,6 +588,11 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
         root_node->page_hdr->is_leaf = true;
         root_node->insert(key, value);
         
+        // 【关键】为新根节点设置 PageLSN
+        if (lsn != INVALID_LSN) {
+            root_node->page->set_page_lsn(lsn);
+        }
+
         page_id_t result_page_no = root_node->get_page_no();
         release_node_handle(root_node, true);
         return result_page_no;
@@ -557,9 +608,26 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
         release_node_handle(leaf_node, false);
         return leaf_node->get_page_no();
     }
+
+    // // 【新增】在标记为脏页的同时，设置 PageLSN
+    // leaf_node->page->set_page_lsn(lsn);
     
+    // 【关键】为被修改的叶子节点设置 PageLSN
+    if (lsn != INVALID_LSN) {
+        leaf_node->page->set_page_lsn(lsn);
+    }
+
     if (leaf_node->get_size() >= leaf_node->get_max_size()) {
         IxNodeHandle* new_leaf_node = split(leaf_node);
+
+        // // 【新增】分裂出的新节点也要设置 PageLSN
+        // new_leaf_node->page->set_page_lsn(lsn);
+
+        // 【关键】为分裂出的新节点设置 PageLSN
+        if (lsn != INVALID_LSN) {
+            new_leaf_node->page->set_page_lsn(lsn);
+        }
+
         if (file_hdr_->last_leaf_ == leaf_node->get_page_no()) {
             file_hdr_->last_leaf_ = new_leaf_node->get_page_no();
         }
@@ -568,7 +636,7 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
     }
     
     page_id_t result_page_no = leaf_node->get_page_no();
-    release_node_handle(leaf_node, true);
+    release_node_handle(leaf_node, true); // 标记为脏
     return result_page_no;
 }
 // ===============================================
@@ -613,6 +681,32 @@ bool IxIndexHandle::delete_entry(const char *key, Transaction *transaction) {
     bool removed = leaf_node->get_size() < old_size;
     
     // 简化处理：在比赛场景下，删除后不处理合并和重分配，可以保证正确性，但会浪费空间
+    release_node_handle(leaf_node, removed);
+
+    return removed;
+}
+// 【新增实现】带有 LSN 的 delete_entry 函数
+bool IxIndexHandle::delete_entry(const char *key, Transaction *transaction, lsn_t lsn) {
+    std::lock_guard<std::shared_mutex> guard(root_latch_);
+
+    auto [leaf_node, root_is_latched] = find_leaf_page(key, Operation::DELETE, transaction);
+    if (leaf_node == nullptr) {
+        return false;
+    }
+
+    int old_size = leaf_node->get_size();
+    leaf_node->remove(key);
+
+    bool removed = leaf_node->get_size() < old_size;
+    
+    if (removed) {
+        // 【关键】如果发生了删除，页面变脏，需要更新 PageLSN
+        if (lsn != INVALID_LSN) {
+            leaf_node->page->set_page_lsn(lsn);
+        }
+    }
+    
+    // 简化处理：删除后不处理合并和重分配
     release_node_handle(leaf_node, removed);
 
     return removed;

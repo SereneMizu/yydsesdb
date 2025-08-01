@@ -40,7 +40,17 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
     // ======================修改======================
     // --- 【新增】在事务开始前，先获取锁 ---
     // 如果检查点正在进行，这里会被阻塞
-    std::unique_lock<std::mutex> lock(checkpoint_latch_);
+    // std::unique_lock<std::mutex> lock(checkpoint_latch_);
+    // ===============================================
+
+
+    // ======================修改======================
+    // 1. 【核心】获取检查点锁。如果检查点正在进行，新事务会在这里被阻塞。
+    checkpoint_latch_.lock();
+
+    // 2. 释放锁，让其他新事务也可以尝试进入。
+    //    我们只是用它来做一个“门禁”，而不是要锁住整个begin过程。
+    checkpoint_latch_.unlock();
     // ===============================================
 
     if (txn == nullptr) {
@@ -87,7 +97,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // 4. 把事务日志刷入磁盘中
     // 5. 更新事务状态
     // 如果需要支持MVCC请在上述过程中添加代码
-    std::unique_lock<std::mutex> lock(latch_); // <--- 添加此行
+    // std::unique_lock<std::mutex> lock(latch_); // <--- 添加此行
 
     // ======================修改======================
     if (txn == nullptr || txn->get_state() != TransactionState::GROWING) {
@@ -111,22 +121,6 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // 释放写集合中的记录（这部分逻辑是清理内存，可以保留）
     auto write_set = txn->get_write_set();
     while (!(write_set->empty())) {
-        // XXX: 这部分需要吗？不需要
-        // WriteRecord* write_record = write_set->front();
-        // Context* context = new Context(lock_manager_, log_manager, txn);
-        // RmFileHandle* fh_ = sm_manager_->fhs_.at(write_record->GetTableName()).get();
-        // switch (write_record->GetWriteType()) {
-        //     case WType::INSERT_TUPLE:
-        //         fh_->insert_record(write_record->GetRecord().data, context);
-        //         break;
-        //     case WType::DELETE_TUPLE:
-        //         fh_->delete_record(write_record->GetRid(), context);
-        //         break;
-        //     case WType::UPDATE_TUPLE:
-        //         fh_->update_record(write_record->GetRid(), write_record->GetRecord().data, context);
-        //         break;
-        // }
-
         // ======================修改======================
         // 1. 先从集合中获取指向 WriteRecord 对象的指针
         WriteRecord* write_record = write_set->front();
@@ -147,25 +141,17 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     lock_set->clear();
 
     // ======================修改======================
-    // 检查事务自身的标志位，而不是依赖外部参数
-    if (!txn->is_bulk_load()) {
-        log_manager->flush_log_to_disk();
-    }
-    // ===============================================
-
-    // 更新事务状态
-    // log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::COMMITTED);
-
-    // ======================修改======================
-    // --- 【新增】活跃事务计数器减一 ---
-    // 确保在函数末尾，事务状态改变后执行
-    active_txn_count_--;
     // ===============================================
 
     // ======================修改======================
     // --- 【新增】从事务表中移除并释放事务对象内存 ---
-    txn_map.erase(txn->get_transaction_id());
+    {
+        std::lock_guard<std::mutex> lock(latch_);
+        txn_map.erase(txn->get_transaction_id());
+    }
+    // --- 减少活跃事务计数并释放内存 ---
+    active_txn_count_--;
     delete txn;
     // ===============================================
 }
@@ -183,14 +169,14 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // 4. 把事务日志刷入磁盘中
     // 5. 更新事务状态
     // 如果需要支持MVCC请在上述过程中添加代码
-    std::unique_lock<std::mutex> lock(latch_); // <--- 添加此行
+    // std::unique_lock<std::mutex> lock(latch_); // <--- 添加此行
 
     // ======================修改======================
     if (txn == nullptr || txn->get_state() != TransactionState::GROWING) {
         return; // 防御性编程
     }
 
-        // --- 【核心修正：替换整个回滚逻辑】---
+    // --- 【核心修正：替换整个回滚逻辑】---
     // 1. 基于日志执行即时回滚 (Active Rollback)
     std::ifstream log_file(LOG_FILE_NAME, std::ios::in | std::ios::binary);
     char log_buffer[PAGE_SIZE];
@@ -248,109 +234,6 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     lsn_t lsn = log_manager->add_log_to_buffer(&abort_log);
     txn->set_prev_lsn(lsn);
 
-    // // 1. 在栈上创建 Context 对象，而不是使用 new。
-    // //    这可以自动管理内存，防止泄漏。
-    // Context context(this, lock_manager_, log_manager, txn);
-    // // ===============================================
-
-    // auto write_set = txn->get_write_set();
-
-    // while (!write_set->empty()) {
-    //     // 回滚
-    //     WriteRecord* write_record = write_set->back();
-    //     char* write_record_data = write_record->GetRecord().data;
-    //     // Context* context = new Context(lock_manager_, log_manager, txn);
-
-    //     RmFileHandle* fh = sm_manager_->fhs_.at(write_record->GetTableName()).get();
-    //     switch (write_record->GetWriteType()) {
-    //         case WType::INSERT_TUPLE: {
-    //             // 回滚插入
-    //             // fh->delete_record(write_record->GetRid(), context);
-    //             // ======================修改======================
-    //             fh->delete_record(write_record->GetRid(), &context);
-    //             // ================================================
-
-    //             // 下面是索引
-    //             TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
-    //             for (auto index_it : tab.indexes) {
-    //                 IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
-    //                 std::vector<char> key;
-    //                 for (auto col_it : index_it.cols) {
-    //                     key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
-    //                 }
-    //                 ih->delete_entry(key.data(), txn);
-    //             }
-    //             break;
-    //         }
-    //         case WType::DELETE_TUPLE: {
-    //             // 回滚删除
-    //             // Rid rid = fh->insert_record(write_record_data, context);
-    //             // ======================修改======================
-    //             Rid rid = fh->insert_record(write_record_data, &context);
-    //             // ================================================
-
-    //             // 下面是索引
-    //             TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
-    //             for (auto index_it : tab.indexes) {
-    //                 IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
-    //                 std::vector<char> key;
-    //                 for (auto col_it : index_it.cols) {
-    //                     key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
-    //                 }
-    //                 ih->insert_entry(key.data(), rid, txn);
-    //             }
-    //             break;
-    //         }
-    //         case WType::UPDATE_TUPLE: {
-    //             // 回滚更新
-    //             // char* current_record_data = fh->get_record(write_record->GetRid(), context).get()->data;
-
-    //             // fh->update_record(write_record->GetRid(), write_record_data, context);
-    //             // ======================修改======================
-    //             fh->update_record(write_record->GetRid(), write_record_data, &context);
-    //             // ================================================
-
-    //             // // 下面是索引
-    //             // TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
-    //             // for (auto index_it : tab.indexes) {
-    //             //     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
-    //             //     std::vector<char> new_key;
-
-    //             //     for (auto col_it : index_it.cols) {
-    //             //         new_key.insert(new_key.end(), current_record_data + col_it.offset, current_record_data + col_it.offset + col_it.len);
-    //             //     }
-
-    //             //     std::vector<char> old_key;
-    //             //     for (auto col_it : index_it.cols) {
-    //             //         old_key.insert(old_key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
-    //             //     }
-    //             //     ih->delete_entry(new_key.data(), txn);
-    //             //     ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
-    //             // }
-    //             break;
-    //         }
-    //     }
-    //     write_set->pop_back();
-
-    //     // ======================修改======================
-    //     // 同样在此处释放 WriteRecord 对象
-    //     delete write_record;
-    //     // ===============================================
-    // }
-
-    // // ======================修改======================
-    // // --- WAL 新增代码开始 ---
-    // // 1. 在回滚操作完成后，记录ABORT日志
-    // if (log_manager != nullptr) {
-    //     AbortLogRecord log_record(txn->get_transaction_id());
-    //     log_record.prev_lsn_ = txn->get_prev_lsn(); // 链接上一条日志
-    //     lsn_t lsn = log_manager->add_log_to_buffer(&log_record);
-    //     txn->set_prev_lsn(lsn);
-    //     // Abort日志不要求强制刷盘
-    // }
-    // // --- WAL 新增代码结束 ---
-    // // ===============================================
-
     // 释放所有锁
     auto lock_set = txn->get_lock_set();
     for (auto lock_set_it : *lock_set) {
@@ -362,24 +245,27 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // log_manager->flush_log_to_disk();
 
     // 更新事务状态
-    txn->set_state(TransactionState::ABORTED);
 
     // ======================修改======================
     // --- 【新增】活跃事务计数器减一 ---
     // 确保在函数末尾，事务状态改变后执行
-    active_txn_count_--;
+    txn->set_state(TransactionState::ABORTED);
     // ===============================================
 
     // ======================修改======================
     // --- 【新增】从事务表中移除并释放事务对象内存 ---
-    txn_map.erase(txn->get_transaction_id());
+    {
+        std::lock_guard<std::mutex> lock(latch_);
+        txn_map.erase(txn->get_transaction_id());
+    }
+    active_txn_count_--;
     delete txn;
     // ===============================================
 }
 
 // --- 【新增】实现检查点方法 ---
 void TransactionManager::begin_checkpoint() {
-    // 1. 获取检查点锁，这将阻止任何新的事务 `begin`
+    // 1. 锁住“门禁”，阻止任何新的事务 `begin`
     checkpoint_latch_.lock();
 
     // 2. 等待所有当前活跃的事务结束

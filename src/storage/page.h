@@ -63,6 +63,8 @@ class Page {
 
     bool is_dirty() const { return is_dirty_; }
 
+    void dirty(bool is_dirty) { is_dirty_ = is_dirty;}
+
     static constexpr size_t OFFSET_PAGE_START = 0;
     static constexpr size_t OFFSET_LSN = 0;
     static constexpr size_t OFFSET_PAGE_HDR = 4;
@@ -71,6 +73,10 @@ class Page {
 
     inline void set_page_lsn(lsn_t page_lsn) { memcpy(get_data() + OFFSET_LSN, &page_lsn, sizeof(lsn_t)); }
 
+    // ======================修改======================
+    // 【新增】实现 reset_page_lsn 函数
+    inline void reset_page_lsn() { set_page_lsn(INVALID_LSN); }
+    // ===============================================
    private:
     void reset_memory() { memset(data_, OFFSET_PAGE_START, PAGE_SIZE); }  // 将data_的PAGE_SIZE个字节填充为0
 

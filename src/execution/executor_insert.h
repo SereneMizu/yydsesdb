@@ -39,6 +39,7 @@ class InsertExecutor : public AbstractExecutor {
 
     std::unique_ptr<RmRecord> Next() override {
         // Make record buffer
+        // 1. 准备好要插入的数据
         RmRecord rec(fh_->get_file_hdr().record_size);
         for (size_t i = 0; i < values_.size(); i++) {
             auto &col = tab_.cols[i];
@@ -53,6 +54,8 @@ class InsertExecutor : public AbstractExecutor {
             val.init_raw(col.len);
             memcpy(rec.data + col.offset, val.raw->data, col.len);
         }
+
+        // 2. 检查索引唯一性约束 (在物理插入前检查)
         for (auto &indexItem : tab_.indexes) {
             auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
             int length = indexItem.col_tot_len;
@@ -68,38 +71,31 @@ class InsertExecutor : public AbstractExecutor {
                 throw RMDBError("index is exist");
             }
         }
-        // Insert into record file
+        
+        // 3. 执行物理插入，获得 Rid
         rid_ = fh_->insert_record(rec.data, context_);
         
         // ======================修改======================
         // --- WAL 修改开始 ---
-        // 1. 创建Insert日志记录
+        // 4. 【紧接着】为这个操作写日志
         InsertLogRecord log_record(context_->txn_->get_transaction_id(), rec, rid_, tab_name_);
         log_record.prev_lsn_ = context_->txn_->get_prev_lsn();
-
-        // 2. 将日志写入日志管理器
         lsn_t current_lsn = context_->log_mgr_->add_log_to_buffer(&log_record);
-
-        // 3. 更新事务的LSN链
         context_->txn_->set_prev_lsn(current_lsn);
 
-        // 4. 正确构造PageId
+        // 5. 【紧接着】更新页面的 LSN
         PageId page_id = { .fd = fh_->GetFd(), .page_no = rid_.page_no };
-        
-        // 5. 使用完整的PageId来获取页面并更新其LSN
         Page* page = sm_manager_->get_bpm()->fetch_page(page_id);
+        if (page == nullptr) { throw InternalError("Fetch page failed right after insert"); }
         page->set_page_lsn(current_lsn);
-        std::cout << "[DEBUG] Page " << page_id.page_no << " LSN set to " << current_lsn << std::endl;
         sm_manager_->get_bpm()->unpin_page(page_id, true /* is_dirty */);
-        // --- 废弃旧的事务机制 ---
-        // context_->txn_->append_write_record(new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_));
         // --- WAL 修改结束 ---
         // ===============================================
 
         // 事务
         // context_->txn_->append_write_record(new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_));
         
-        // Insert into index
+        // 6. 最后，更新所有相关索引
         for (size_t i = 0; i < tab_.indexes.size(); ++i) {
             auto &index = tab_.indexes[i];
             auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index.cols)).get();
@@ -109,7 +105,8 @@ class InsertExecutor : public AbstractExecutor {
                 memcpy(key + offset, rec.data + index.cols[i].offset, index.cols[i].len);
                 offset += index.cols[i].len;
             }
-            ih->insert_entry(key, rid_, context_->txn_);
+            // ih->insert_entry(key, rid_, context_->txn_);
+            ih->insert_entry(key, rid_, context_->txn_, current_lsn);
         }
         return nullptr;
     }

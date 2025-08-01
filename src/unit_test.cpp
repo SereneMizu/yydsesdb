@@ -46,8 +46,10 @@ constexpr size_t TEST_BUFFER_POOL_SIZE = MAX_FILES * MAX_PAGES;
 
 // 创建BufferPoolManager
 auto disk_manager = std::make_unique<DiskManager>();
-auto buffer_pool_manager = std::make_unique<BufferPoolManager>(TEST_BUFFER_POOL_SIZE, disk_manager.get());
-
+// ======================修改======================
+// auto buffer_pool_manager = std::make_unique<BufferPoolManager>(TEST_BUFFER_POOL_SIZE, disk_manager.get());
+auto buffer_pool_manager = std::make_unique<BufferPoolManager>(TEST_BUFFER_POOL_SIZE, disk_manager.get(), nullptr);
+// ===============================================
 std::unordered_map<int, char *> mock;  // fd -> buffer
 
 char *mock_get_page(int fd, int page_no) { return &mock[fd][page_no * PAGE_SIZE]; }
@@ -284,7 +286,10 @@ TEST_F(BufferPoolManagerTest, SampleTest) {
     // create BufferPoolManager
     const size_t buffer_pool_size = 10;
     auto disk_manager = BufferPoolManagerTest::disk_manager_.get();
-    auto bpm = std::make_unique<BufferPoolManager>(buffer_pool_size, disk_manager);
+    // ======================修改======================
+    // auto bpm = std::make_unique<BufferPoolManager>(buffer_pool_size, disk_manager);
+    auto bpm = std::make_unique<BufferPoolManager>(buffer_pool_size, disk_manager, nullptr);
+    // ===============================================
     // create tmp PageId
     int fd = BufferPoolManagerTest::fd_;
     PageId page_id_temp = {.fd = fd, .page_no = INVALID_PAGE_ID};
@@ -388,7 +393,10 @@ TEST_F(BufferPoolManagerConcurrencyTest, ConcurrencyTest) {
     for (int run = 0; run < num_runs; run++) {
         // create BufferPoolManager
         auto disk_manager = BufferPoolManagerConcurrencyTest::disk_manager_.get();
-        std::shared_ptr<BufferPoolManager> bpm{new BufferPoolManager(50, disk_manager)};
+        // ======================修改======================        
+        // std::shared_ptr<BufferPoolManager> bpm{new BufferPoolManager(50, disk_manager)};
+        std::shared_ptr<BufferPoolManager> bpm{new BufferPoolManager(50, disk_manager, nullptr)};
+        // ===============================================
 
         std::vector<std::thread> threads;
         for (int tid = 0; tid < num_threads; tid++) {
@@ -572,7 +580,10 @@ TEST(RecordManagerTest, SimpleTest) {
 
     // 创建RmManager类的对象rm_manager
     auto disk_manager = std::make_unique<DiskManager>();
-    auto buffer_pool_manager = std::make_unique<BufferPoolManager>(BUFFER_POOL_SIZE, disk_manager.get());
+    // ======================修改======================
+    // auto buffer_pool_manager = std::make_unique<BufferPoolManager>(BUFFER_POOL_SIZE, disk_manager.get());
+    auto buffer_pool_manager = std::make_unique<BufferPoolManager>(BUFFER_POOL_SIZE, disk_manager.get(), nullptr);
+    // ===============================================
     auto rm_manager = std::make_unique<RmManager>(disk_manager.get(), buffer_pool_manager.get());
 
     std::unordered_map<Rid, std::string, rid_hash_t, rid_equal_t> mock;

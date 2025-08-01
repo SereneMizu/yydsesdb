@@ -271,6 +271,10 @@ class IxIndexHandle {
 
     // ======================修改======================
     ~IxIndexHandle() { delete file_hdr_; }
+
+    // 【修改】添加 lsn_t 参数
+    page_id_t insert_entry(const char *key, const Rid &value, Transaction *transaction, lsn_t lsn);
+    bool delete_entry(const char *key, Transaction *transaction, lsn_t lsn);
     // ===============================================
 
     // for search

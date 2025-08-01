@@ -286,7 +286,13 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
             memcpy(key.get() + indexOffset, curRecord->data + curIndex.cols[i].offset, curIndex.cols[i].len);
             indexOffset += curIndex.cols[i].len;
         }
-        indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
+        // indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
+        
+        // ====================== 【核心修改】 ======================
+        // 由于 CREATE INDEX 批量插入没有对应的单一日志记录，
+        // 我们传递 INVALID_LSN 来满足函数签名要求。
+        indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_, INVALID_LSN);
+        // ========================================================
     }
     ihs_.emplace(ix_manager_->get_index_name(tab_name, ColomnMetas), std::move(indexHandler));
 }

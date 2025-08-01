@@ -343,25 +343,86 @@ void RecoveryManager::undo() {
             std::string table_name;
             RmFileHandle* fh;
 
+            // 在执行完数据页的逆操作后，执行索引的逆操作
             if (log_record->log_type_ == LogType::INSERT) {
                 auto* rec = dynamic_cast<InsertLogRecord*>(log_record.get());
                 std::cout << " -> Deleting record at page " << rec->rid_.page_no << ", slot " << rec->rid_.slot_no << std::endl;
                 table_name = std::string(rec->table_name_, rec->table_name_size_);
                 fh = sm_manager_->fhs_.at(table_name).get();
+                
+                // 1. 数据操作
                 fh->delete_record(rec->rid_, nullptr);
+
+                // 2. 【新增】索引的逻辑 UNDO
+                TabMeta& tab = sm_manager_->db_.get_table(table_name);
+                for (auto& index_meta : tab.indexes) {
+                    auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
+                    // 从插入的记录数据中构造出 key
+                    char key[index_meta.col_tot_len];
+                    int offset = 0;
+                    for(const auto& col : index_meta.cols) {
+                        memcpy(key + offset, rec->insert_value_.data + col.offset, col.len);
+                        offset += col.len;
+                    }
+                    // 执行与INSERT相反的操作：DELETE
+                    ih->delete_entry(key, nullptr, INVALID_LSN); // 此处 txn 和 lsn 无需提供
+                }
             } else if (log_record->log_type_ == LogType::DELETE) {
                 std::cout << " -> Inserting back deleted record." << std::endl;
                 auto* rec = dynamic_cast<DeleteLogRecord*>(log_record.get());
                 table_name = std::string(rec->table_name_, rec->table_name_size_);
                 fh = sm_manager_->fhs_.at(table_name).get();
                 // fh->insert_record(rec->delete_value_.data, nullptr);
+                
+                // 1. 数据操作 (已实现)
                 fh->insert_record(rec->rid_, rec->delete_value_.data);
+
+                // 2. 【新增】索引的逻辑 UNDO
+                TabMeta& tab = sm_manager_->db_.get_table(table_name);
+                for (auto& index_meta : tab.indexes) {
+                    auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
+                    // 从被删除的记录数据中构造出 key
+                    char key[index_meta.col_tot_len];
+                    int offset = 0;
+                    for(const auto& col : index_meta.cols) {
+                        memcpy(key + offset, rec->delete_value_.data + col.offset, col.len);
+                        offset += col.len;
+                    }
+                    // 执行与DELETE相反的操作：INSERT
+                    ih->insert_entry(key, rec->rid_, nullptr, INVALID_LSN); // 此处 txn 和 lsn 无需提供
+                }
             } else if (log_record->log_type_ == LogType::UPDATE) {
                 auto* rec = dynamic_cast<UpdateLogRecord*>(log_record.get());
                 std::cout << " -> Applying old value to record at page " << rec->rid_.page_no << ", slot " << rec->rid_.slot_no << std::endl;
                 table_name = std::string(rec->table_name_, rec->table_name_size_);
                 fh = sm_manager_->fhs_.at(table_name).get();
+                
+                // 1. 数据操作 (已实现)
                 fh->update_record(rec->rid_, rec->old_value_.data, nullptr);
+
+                // 2. 【新增】索引的逻辑 UNDO (先删除新 key，再插入旧 key)
+                TabMeta& tab = sm_manager_->db_.get_table(table_name);
+                for (auto& index_meta : tab.indexes) {
+                    auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
+                    
+                    // 从新值构造 new_key 并删除
+                    char new_key[index_meta.col_tot_len];
+                    int offset = 0;
+                    for(const auto& col : index_meta.cols) {
+                        memcpy(new_key + offset, rec->new_value_.data + col.offset, col.len);
+                        offset += col.len;
+                    }
+                    ih->delete_entry(new_key, nullptr, INVALID_LSN);
+                    
+                    // 从旧值构造 old_key 并插入
+                    char old_key[index_meta.col_tot_len];
+                    offset = 0;
+                    for(const auto& col : index_meta.cols) {
+                        memcpy(old_key + offset, rec->old_value_.data + col.offset, col.len);
+                        offset += col.len;
+                    }
+                    ih->insert_entry(old_key, rec->rid_, nullptr, INVALID_LSN);
+                }
             }
             
             current_undo_lsn = log_record->prev_lsn_;

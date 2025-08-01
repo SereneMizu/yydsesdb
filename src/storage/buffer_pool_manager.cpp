@@ -11,10 +11,26 @@ See the Mulan PSL v2 for more details. */
 #include "buffer_pool_manager.h"
 #include <iostream>
 #include <vector>
+#include "storage/page.h"
+#include "recovery/log_manager.h"
 
 // ======================修改======================
 // 添加全局锁
 pthread_mutex_t *log_mutex;
+// 【辅助函数】用于将脏页刷盘，包含关键的WAL检查
+void FlushPageInternal(Page* page, DiskManager* disk_manager, LogManager* log_manager) {
+    if (!page->is_dirty()) {
+        return;
+    }
+    
+    // 【核心】WAL协议：在刷写脏页前，必须确保相关日志已落盘
+    if (log_manager != nullptr && page->get_page_lsn() > log_manager->get_persist_lsn()) {
+        log_manager->flush_log_to_disk();
+    }
+    
+    disk_manager->write_page(page->get_page_id().fd, page->get_page_id().page_no, page->get_data(), PAGE_SIZE);
+    page->dirty(false);
+}
 // ===============================================
 
 /**
@@ -58,10 +74,6 @@ void BufferPoolManager::update_page(Page *page, PageId new_page_id, frame_id_t n
     }
     // ===============================================
 
-    // if (page->is_dirty()) {
-    //     disk_manager_->write_page(page->id_.fd, page->id_.page_no, page->get_data(), PAGE_SIZE);
-    // }
-
     page_table_.erase(page->id_);
 
     // 2. 更新页表和页的元数据，这部分操作很快，可以在锁内完成
@@ -102,94 +114,42 @@ Page *BufferPoolManager::fetch_page(PageId page_id) {
     }
 
     // ======================修改======================
-    latch_.lock(); // 1. 手动加锁，不再使用 lock_guard
-    // ===============================================
+    std::lock_guard<std::mutex> guard(latch_);
 
-    // std::lock_guard<std::mutex> guard(latch_);
-    frame_id_t frame_id;
-    auto it = page_table_.find(page_id);
-    if (it != page_table_.end()) {
-        frame_id = it->second;
-        // 找到了
+    // 1. 如果页在缓冲池中
+    if (page_table_.count(page_id)) {
+        frame_id_t frame_id = page_table_[page_id];
         Page *page = &pages_[frame_id];
         page->pin_count_++;
         replacer_->pin(frame_id);
-
-        // ======================修改======================
-        latch_.unlock(); // 2. 找到页后立即解锁
-        // ===============================================
-
-        // pthread_mutex_lock(log_mutex);
-
-        // ======================修改======================        
-        // 调试日志 (PIN) 
-        // pthread_mutex_lock(log_mutex); // <--- 正确做法是先加锁
-        std::cout << "[PIN existing] fd: " << page_id.fd << ", PageID: " << page_id.page_no
-                  << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
-        // pthread_mutex_unlock(log_mutex);
-        // ===============================================
         return page;
     }
-    // 没找到
+
+    // 2. 如果页不在缓冲池中，需要找一个空闲帧
+    frame_id_t frame_id;
     if (!find_victim_page(&frame_id)) {
-
-        // ======================修改======================
-        latch_.unlock(); // 3. 找不到可用帧，解锁并返回
-        // ===============================================
-
-        return nullptr;
-    }
-    Page *page = &pages_[frame_id];
-    
-    // ======================修改======================
-    // 4. 将 update_page 的逻辑内联到这里，以便精细控制锁
-    bool is_dirty = page->is_dirty();
-    PageId old_page_id = page->get_page_id();
-    char data_copy[PAGE_SIZE];
-
-    if (is_dirty) {
-        memcpy(data_copy, page->get_data(), PAGE_SIZE);
+        return nullptr; // 缓冲池已满且所有页都被pin住
     }
 
-    page_table_.erase(old_page_id);
+    // 3. 如果找到的帧是脏的，写回磁盘（包含WAL检查）
+    Page *victim_page = &pages_[frame_id];
+    if (victim_page->is_dirty()) {
+        FlushPageInternal(victim_page, disk_manager_, log_manager_);
+    }
+
+    // 4. 更新元数据
+    page_table_.erase(victim_page->get_page_id());
     page_table_[page_id] = frame_id;
-    page->reset_memory();
-    page->id_ = page_id;
-    page->is_dirty_ = false;
-    page->pin_count_ = 0; // 初始化为0，后面再加1
 
-    // 5. 在执行磁盘IO前，立即释放锁！！！
-    latch_.unlock();
-
-    // 6. 在锁外执行耗时的磁盘操作
-    if (is_dirty) {
-        disk_manager_->write_page(old_page_id.fd, old_page_id.page_no, data_copy, PAGE_SIZE);
-    }
-    disk_manager_->read_page(page_id.fd, page_id.page_no, page->get_data(), PAGE_SIZE);
-    
-    // 7. 重新获取锁来更新最后的 pin_count
-    latch_.lock();
-    page->pin_count_++;
+    // 5. 从磁盘读取新页内容并更新页状态
+    disk_manager_->read_page(page_id.fd, page_id.page_no, victim_page->get_data(), PAGE_SIZE);
+    victim_page->id_ = page_id;
+    victim_page->pin_count_ = 1;
+    victim_page->is_dirty_ = false;
+    victim_page->reset_page_lsn(); // 【重要】新读入的页，其LSN应重置
     replacer_->pin(frame_id);
-    latch_.unlock();
-    // ===============================================
-    
-    // update_page(victim_page, page_id, frame_id);
 
-    // disk_manager_->read_page(page_id.fd, page_id.page_no, victim_page->get_data(), PAGE_SIZE);
-
-    // victim_page->pin_count_++;
-    // replacer_->pin(frame_id);
-
-    // ======================修改======================
-    // 调试日志 (PIN) 
-    pthread_mutex_lock(log_mutex);
-    std::cout << "[PIN fetched] fd: " << page_id.fd << ", PageID: " << page_id.page_no
-              << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
-    pthread_mutex_unlock(log_mutex);
-    // ===============================================
-
-    return page;
+    return victim_page;
 }
 
 /**
@@ -209,6 +169,7 @@ bool BufferPoolManager::unpin_page(PageId page_id, bool is_dirty) {
     // 2.2.1 若自减后等于0，则调用replacer_的Unpin
     // 3 根据参数is_dirty，更改P的is_dirty_
     std::lock_guard<std::mutex> guard(latch_);
+
     auto it = page_table_.find(page_id);
     if (it == page_table_.end()) {
         // 找不到
@@ -253,7 +214,7 @@ bool BufferPoolManager::flush_page(PageId page_id) {
     // 3. 更新P的is_dirty_
 
     // ======================修改======================
-    latch_.lock(); // 手动加锁
+    std::lock_guard<std::mutex> guard(latch_);
     // ===============================================
 
     // std::lock_guard<std::mutex> guard(latch_);
@@ -261,30 +222,13 @@ bool BufferPoolManager::flush_page(PageId page_id) {
     if (it == page_table_.end()) {
         // 找不到
 
-        // ======================修改======================
-        latch_.unlock(); // 页不在缓冲池中，解锁并返回
-        // ===============================================
-
         return false;
     }
     frame_id_t frame_id = it->second;
     Page *page = &pages_[frame_id];
-    
-    // ======================修改======================
-    // 复制数据到临时缓冲区
-    char data_copy[PAGE_SIZE];
-    memcpy(data_copy, page->get_data(), PAGE_SIZE);
 
-    // 将页面标记为非脏页
-    page->is_dirty_ = false;
-
-    // 立即解锁！
-    latch_.unlock();
-    // ===============================================
-
-    // 在锁外执行耗时的磁盘写入
-    // disk_manager_->write_page(page_id.fd, page_id.page_no, page->get_data(), PAGE_SIZE);
-    disk_manager_->write_page(page_id.fd, page_id.page_no, data_copy, PAGE_SIZE);
+    // 调用包含WAL检查的内部函数
+    FlushPageInternal(page, disk_manager_, log_manager_);
 
     return true;
 }
@@ -302,73 +246,39 @@ Page *BufferPoolManager::new_page(PageId *page_id) {
     // 5.   返回获得的page
     
     // ======================修改======================
-    latch_.lock(); // 1. 手动加锁
+    std::lock_guard<std::mutex> guard(latch_);
     // ===============================================
 
     // std::lock_guard<std::mutex> guard(latch_);
     frame_id_t frame_id;
     if (!find_victim_page(&frame_id)) {
-
-    // ======================修改======================
-        latch_.unlock(); // 找不到可用帧，解锁并返回
-    // ===============================================
-    
+        
         return nullptr;
     }
 
     // ======================修改======================
-    Page *page = &pages_[frame_id];
+    Page *victim_page = &pages_[frame_id];
 
-    // 同样将 update_page 的逻辑内联进来
-    bool is_dirty = page->is_dirty();
-    PageId old_page_id = page->get_page_id();
-    char data_copy[PAGE_SIZE];
-
-    if (is_dirty) {
-        memcpy(data_copy, page->get_data(), PAGE_SIZE);
+    if (victim_page->is_dirty()) {
+        FlushPageInternal(victim_page, disk_manager_, log_manager_);
     }
-    
-    // 为新页分配 page_no
+
+    page_table_.erase(victim_page->get_page_id());
+
+
+    // 分配新的page_no
     page_id->page_no = disk_manager_->allocate_page(page_id->fd);
-
-    page_table_.erase(old_page_id);
-    page_table_[*page_id] = frame_id; // 使用 *page_id
-    page->reset_memory();
-    page->id_ = *page_id;
-    page->is_dirty_ = false;
-    page->pin_count_ = 1; // 新页的 pin_count 直接设为1
-
-    // 在执行磁盘IO前，立即释放锁！
-    latch_.unlock();
-
-    // 在锁外执行耗时的磁盘操作 (如果有脏页需要写回)
-    if (is_dirty) {
-        disk_manager_->write_page(old_page_id.fd, old_page_id.page_no, data_copy, PAGE_SIZE);
-    }
-
-    // 重新获取锁来执行 pin 操作
-    latch_.lock();
-    replacer_->pin(frame_id);
-    latch_.unlock();
-    // ===============================================
-
-    // page_id->page_no = disk_manager_->allocate_page(page_id->fd);
-
-    // Page *page = &pages_[frame_id];
-    // update_page(page, *page_id, frame_id);
-    // page->pin_count_ = 1;
-
-    // replacer_->pin(frame_id);
     
-    // ======================修改======================
-    // 调试日志 (PIN)
-    pthread_mutex_lock(log_mutex);
-    std::cout << "[PIN new] fd: " << page_id->fd << ", PageID: " << page_id->page_no
-              << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
-    pthread_mutex_unlock(log_mutex);
-    // ===============================================
+    page_table_[*page_id] = frame_id;
+    
+    victim_page->id_ = *page_id;
+    victim_page->pin_count_ = 1;
+    victim_page->is_dirty_ = false;
+    victim_page->reset_memory();
+    victim_page->reset_page_lsn();
+    replacer_->pin(frame_id);
 
-    return page;
+    return victim_page;
 }
 
 /**
@@ -382,17 +292,13 @@ bool BufferPoolManager::delete_page(PageId page_id) {
     // 3.   将目标页数据写回磁盘，从页表中删除目标页，重置其元数据，将其加入free_list_，返回true
 
     // ======================修改======================
-    latch_.lock();
+    std::lock_guard<std::mutex> guard(latch_);
     // ===============================================
 
     // std::lock_guard<std::mutex> guard(latch_);
     auto it = page_table_.find(page_id);
     if (it == page_table_.end()) {
         // 找不到
-
-        // ======================修改======================
-        latch_.unlock();
-        // ===============================================
 
         return true;
     }
@@ -401,39 +307,26 @@ bool BufferPoolManager::delete_page(PageId page_id) {
     Page *page = &pages_[frame_id];
     if (page->pin_count_ != 0) {
 
-        // ======================修改======================
-        latch_.unlock();
-        // ===============================================
-
         return false;
     }
 
-    // ======================修改======================
-    // 从页表中移除，并重置元数据，加入free_list
-    page_table_.erase(it);
-    page->reset_memory();
-    page->id_.fd = -1;
-    page->id_.page_no = INVALID_PAGE_ID;
+
+    // 从页表中移除
+    page_table_.erase(page_id);
+    // 加入空闲列表
+    free_list_.push_back(frame_id);
+
+    // 重置元数据
+    page->id_ = {.fd = -1, .page_no = INVALID_PAGE_ID};
     page->pin_count_ = 0;
     page->is_dirty_ = false;
-    free_list_.push_back(frame_id);
-    // 立即解锁！
-    latch_.unlock();
+    page->reset_memory();
+    page->reset_page_lsn();
+
     // 在锁外执行磁盘操作
     disk_manager_->deallocate_page(page_id.page_no);
     // ===============================================
 
-    // 在锁外执行磁盘操作
-    // disk_manager_->deallocate_page(page_id.page_no);
-    // page_table_.erase(it);
-
-    // page->reset_memory();
-    // page->id_.fd = -1;
-    // page->id_.page_no = INVALID_PAGE_ID;
-    // page->pin_count_ = 0;
-    // page->is_dirty_ = false;
-
-    // free_list_.push_back(frame_id);
     return true;
 }
 
@@ -442,85 +335,26 @@ bool BufferPoolManager::delete_page(PageId page_id) {
  * @param {int} fd 文件句柄
  */
 void BufferPoolManager::flush_all_pages(int fd) {
-    // ======================修改======================
-    latch_.lock();
-
-    // 1. 创建一个临时列表来存储需要刷盘的页面信息
-    std::vector<std::pair<PageId, char*>> pages_to_flush;
-
-    for (auto &item : page_table_) {
-        PageId page_id = item.first;
-        if (page_id.fd == fd) {
-            frame_id_t frame_id = item.second;
-            Page *page = &pages_[frame_id];
-            
-            // 复制数据，并准备刷盘
-            char* data_copy = new char[PAGE_SIZE];
-            memcpy(data_copy, page->get_data(), PAGE_SIZE);
-            pages_to_flush.push_back({page_id, data_copy});
-
-            // 将页面标记为非脏页
-            page->is_dirty_ = false;
+    std::vector<PageId> pages_to_flush;
+    {
+        std::lock_guard<std::mutex> guard(latch_);
+        for (auto const& [page_id, frame_id] : page_table_) {
+            if (page_id.fd == fd) {
+                pages_to_flush.push_back(page_id);
+            }
         }
     }
     
-    // 2. 立即解锁！
-    latch_.unlock();
-
-    // 3. 在锁外，遍历临时列表，执行所有耗时的磁盘写入
-    for (auto& pair : pages_to_flush) {
-        disk_manager_->write_page(pair.first.fd, pair.first.page_no, pair.second, PAGE_SIZE);
-        delete[] pair.second; // 释放临时分配的内存
+    for (const auto& page_id : pages_to_flush) {
+        flush_page(page_id);
     }
-    // ===============================================
 
-    // std::lock_guard<std::mutex> guard(latch_);
-    // for (auto &item : page_table_) {
-    //     PageId page_id = item.first;
-    //     frame_id_t frame_id = item.second;
-    //     if (page_id.fd == fd) {
-    //         Page *page = &pages_[frame_id];
-    //         disk_manager_->write_page(page_id.fd, page_id.page_no, page->get_data(), PAGE_SIZE);
-    //         page->is_dirty_ = false;
-    //     }
-    // }
 }
 
 // --- 【新增函数的实现】 ---
 /**
  * @description: 将缓冲池中的所有文件的所有脏页写回到磁盘，专门用于检查点
  */
-// void BufferPoolManager::flush_all_dirty_pages_global() {
-//     std::unique_lock<std::mutex> lock(latch_); // 使用 unique_lock
-
-//     // 创建一个临时列表来存储需要刷盘的页面信息
-//     std::vector<std::pair<PageId, char*>> pages_to_flush;
-
-//     for (auto &item : page_table_) {
-//         PageId page_id = item.first;
-//         frame_id_t frame_id = item.second;
-//         Page *page = &pages_[frame_id];
-        
-//         // 只刷写脏页，不再关心 fd
-//         if (page->is_dirty()) {
-//             // 复制数据，并准备刷盘
-//             char* data_copy = new char[PAGE_SIZE];
-//             memcpy(data_copy, page->get_data(), PAGE_SIZE);
-//             pages_to_flush.push_back({page_id, data_copy});
-
-//             // 将页面标记为非脏页
-//             page->is_dirty_ = false;
-//         }
-//     }
-    
-//     latch_.unlock();
-
-//     // 在锁外，执行所有耗时的磁盘写入
-//     for (auto& pair : pages_to_flush) {
-//         disk_manager_->write_page(pair.first.fd, pair.first.page_no, pair.second, PAGE_SIZE);
-//         delete[] pair.second; // 释放临时分配的内存
-//     }
-// }
 // 内存安全且并发安全的推荐版本
 void BufferPoolManager::flush_all_dirty_pages_global() {
     // 步骤 1: 在锁内，安全地获取所有脏页的 PageId 列表。

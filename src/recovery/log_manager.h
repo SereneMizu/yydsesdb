@@ -190,15 +190,29 @@ public:
         log_tid_ = INVALID_TXN_ID;
         prev_lsn_ = INVALID_LSN;
         table_name_ = nullptr;
+        // ======================修改======================
+        insert_value_.data = nullptr; // 【新增】初始化指针为空
+        // ===============================================
     }
     InsertLogRecord(txn_id_t txn_id, RmRecord& insert_value, Rid& rid, std::string table_name) 
         : InsertLogRecord() {
         log_tid_ = txn_id;
-        insert_value_ = insert_value;
-        rid_ = rid;
-        log_tot_len_ += sizeof(int);
-        log_tot_len_ += insert_value_.size;
-        log_tot_len_ += sizeof(Rid);
+        // insert_value_ = insert_value;
+        // rid_ = rid;
+        // log_tot_len_ += sizeof(int);
+        // log_tot_len_ += insert_value_.size;
+        // log_tot_len_ += sizeof(Rid);
+        
+        // ====================== 【核心修正：执行深拷贝】 ======================
+        // 1. 拷贝大小和 Rid
+        this->rid_ = rid;
+        this->insert_value_.size = insert_value.size;
+        // 2. 为数据分配新内存
+        this->insert_value_.data = new char[insert_value.size];
+        // 3. 拷贝数据内容
+        memcpy(this->insert_value_.data, insert_value.data, insert_value.size);
+        // =================================================================
+
         table_name_size_ = table_name.length();
         table_name_ = new char[table_name_size_];
         memcpy(table_name_, table_name.c_str(), table_name_size_);
@@ -207,35 +221,12 @@ public:
         log_tot_len_ += sizeof(size_t) + table_name_size_;
     }
 
-    // 把insert日志记录序列化到dest中
-    // void serialize(char* dest) const override {
-    //     LogRecord::serialize(dest);
-    //     int offset = OFFSET_LOG_DATA;
-    //     memcpy(dest + offset, &insert_value_.size, sizeof(int));
-    //     offset += sizeof(int);
-    //     memcpy(dest + offset, insert_value_.data, insert_value_.size);
-    //     offset += insert_value_.size;
-    //     memcpy(dest + offset, &rid_, sizeof(Rid));
-    //     offset += sizeof(Rid);
-    //     memcpy(dest + offset, &table_name_size_, sizeof(size_t));
-    //     offset += sizeof(size_t);
-    //     memcpy(dest + offset, table_name_, table_name_size_);
-    // }
-    // 从src中反序列化出一条Insert日志记录
-    // void deserialize(const char* src) override {
-    //     LogRecord::deserialize(src);  
-    //     insert_value_.Deserialize(src + OFFSET_LOG_DATA);
-    //     int offset = OFFSET_LOG_DATA + insert_value_.size + sizeof(int);
-    //     rid_ = *reinterpret_cast<const Rid*>(src + offset);
-    //     offset += sizeof(Rid);
-    //     table_name_size_ = *reinterpret_cast<const size_t*>(src + offset);
-    //     offset += sizeof(size_t);
-    //     table_name_ = new char[table_name_size_];
-    //     memcpy(table_name_, src + offset, table_name_size_);
-    // }
-
     // ======================修改======================
-    ~InsertLogRecord() { delete[] table_name_; }
+    // 【修改】析构函数，释放所有动态分配的内存
+    ~InsertLogRecord() override { 
+        delete[] table_name_;
+        delete[] insert_value_.data;
+    }
 
     // 把insert日志记录序列化到dest中
     void serialize(char* dest) const override {
@@ -251,20 +242,31 @@ public:
         offset += sizeof(size_t);
         memcpy(dest + offset, table_name_, table_name_size_);
     }
+
     // 从src中反序列化出一条Insert日志记录
     void deserialize(const char* src) override {
         LogRecord::deserialize(src);  
+        int offset = OFFSET_LOG_DATA;
         // 原始代码中调用了insert_value_.Deserialize，暗示RmRecord对象自己管理序列化
         // 这里为了与serialize对应，我们手动反序列化
-        int offset = OFFSET_LOG_DATA;
         insert_value_.size = *reinterpret_cast<const int*>(src + offset);
         offset += sizeof(int);
         // 注意：这里data直接指向了日志缓冲区，这是一个简化实现。
         // 稳健的实现会分配新内存并拷贝数据。
-        insert_value_.data = const_cast<char*>(src + offset);
+        // ======================修改======================
+        // 1. 分配新内存
+        insert_value_.data = new char[insert_value_.size];
+        // 2. 从日志缓冲区拷贝数据到新内存
+        memcpy(insert_value_.data, src + offset, insert_value_.size);
         offset += insert_value_.size;
+        // --- 修改结束 ---
+        // ===============================================
+        // insert_value_.data = const_cast<char*>(src + offset);
+        // offset += insert_value_.size;
+
         rid_ = *reinterpret_cast<const Rid*>(src + offset);
         offset += sizeof(Rid);
+        
         table_name_size_ = *reinterpret_cast<const size_t*>(src + offset);
         offset += sizeof(size_t);
         table_name_ = new char[table_name_size_];
@@ -299,19 +301,34 @@ public:
         log_tid_ = INVALID_TXN_ID;
         prev_lsn_ = INVALID_LSN;
         table_name_ = nullptr;
+        // ======================修改======================
+        delete_value_.data = nullptr; // 【新增】初始化指针为空
+        // ===============================================
     }
     DeleteLogRecord(txn_id_t txn_id, RmRecord& delete_value, Rid& rid, std::string table_name)
         : DeleteLogRecord() {
         log_tid_ = txn_id;
-        delete_value_ = delete_value;
-        rid_ = rid;
+        //  delete_value_ = delete_value;
+        // rid_ = rid;
+
+        // ====================== 【核心修正：执行深拷贝】 ======================
+        this->rid_ = rid;
+        this->delete_value_.size = delete_value.size;
+        this->delete_value_.data = new char[delete_value.size];
+        memcpy(this->delete_value_.data, delete_value.data, delete_value.size);
+        // =================================================================
+        
         table_name_size_ = table_name.length();
         table_name_ = new char[table_name_size_];
         memcpy(table_name_, table_name.c_str(), table_name_size_);
         log_tot_len_ = LOG_HEADER_SIZE + sizeof(int) + delete_value_.size + sizeof(Rid) + sizeof(size_t) + table_name_size_;
     }
 
-    ~DeleteLogRecord() { delete[] table_name_; }
+    // 【修改】析构函数，释放所有动态分配的内存
+    ~DeleteLogRecord() override { 
+        delete[] table_name_;
+        delete[] delete_value_.data;
+    }
     
     void serialize(char* dest) const override {
         LogRecord::serialize(dest);
@@ -332,10 +349,21 @@ public:
         int offset = OFFSET_LOG_DATA;
         delete_value_.size = *reinterpret_cast<const int*>(src + offset);
         offset += sizeof(int);
-        delete_value_.data = const_cast<char*>(src + offset);
+
+        // ======================修改======================
+        // 1. 为数据分配新内存
+        delete_value_.data = new char[delete_value_.size];
+        // 2. 从日志缓冲区拷贝数据到新内存
+        memcpy(delete_value_.data, src + offset, delete_value_.size);
         offset += delete_value_.size;
+        // ===============================================
+
+        // delete_value_.data = const_cast<char*>(src + offset);
+        // offset += delete_value_.size;
+
         rid_ = *reinterpret_cast<const Rid*>(src + offset);
         offset += sizeof(Rid);
+
         table_name_size_ = *reinterpret_cast<const size_t*>(src + offset);
         offset += sizeof(size_t);
         table_name_ = new char[table_name_size_];
@@ -362,13 +390,29 @@ public:
         log_tid_ = INVALID_TXN_ID;
         prev_lsn_ = INVALID_LSN;
         table_name_ = nullptr;
+        // ======================修改======================
+        old_value_.data = nullptr; // 【新增】初始化指针为空
+        new_value_.data = nullptr; // 【新增】初始化指针为空
+        // ===============================================
     }
+
     UpdateLogRecord(txn_id_t txn_id, RmRecord& old_value, RmRecord& new_value, Rid& rid, std::string table_name)
         : UpdateLogRecord() {
         log_tid_ = txn_id;
-        old_value_ = old_value;
-        new_value_ = new_value;
-        rid_ = rid;
+        // old_value_ = old_value;
+        // new_value_ = new_value;
+        // rid_ = rid;
+        
+        // ====================== 【核心修正：执行深拷贝】 ======================
+        this->old_value_.size = old_value.size;
+        this->old_value_.data = new char[old_value.size];
+        memcpy(this->old_value_.data, old_value.data, old_value.size);
+        
+        this->new_value_.size = new_value.size;
+        this->new_value_.data = new char[new_value.size];
+        memcpy(this->new_value_.data, new_value.data, new_value.size);
+        // =================================================================
+        
         table_name_size_ = table_name.length();
         table_name_ = new char[table_name_size_];
         memcpy(table_name_, table_name.c_str(), table_name_size_);
@@ -378,7 +422,16 @@ public:
                        sizeof(int) + new_value_.size;
     }
 
-    ~UpdateLogRecord() { delete[] table_name_; }
+    // ======================修改======================
+    // 【修改】析构函数，释放所有动态分配的内存
+    ~UpdateLogRecord() override {
+        delete[] table_name_;
+        delete[] old_value_.data;
+        delete[] new_value_.data;
+    }
+    // ===============================================
+
+    // ~UpdateLogRecord() { delete[] table_name_; }
 
     void serialize(char* dest) const override {
         LogRecord::serialize(dest);
@@ -413,12 +466,24 @@ public:
 
         old_value_.size = *reinterpret_cast<const int*>(src + offset);
         offset += sizeof(int);
-        old_value_.data = const_cast<char*>(src + offset);
+        
+        // ======================修改======================
+        old_value_.data = new char[old_value_.size];
+        memcpy(old_value_.data, src + offset, old_value_.size);
         offset += old_value_.size;
         
         new_value_.size = *reinterpret_cast<const int*>(src + offset);
         offset += sizeof(int);
-        new_value_.data = const_cast<char*>(src + offset);
+        // 2. 为新值分配新内存并拷贝
+        new_value_.data = new char[new_value_.size];
+        memcpy(new_value_.data, src + offset, new_value_.size);
+        // ===============================================
+        // old_value_.data = const_cast<char*>(src + offset);
+        // offset += old_value_.size;
+        
+        // new_value_.size = *reinterpret_cast<const int*>(src + offset);
+        // offset += sizeof(int);
+        // new_value_.data = const_cast<char*>(src + offset);
     }
     
     RmRecord old_value_;
