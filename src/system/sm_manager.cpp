@@ -402,7 +402,6 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
     int fd = open(path.c_str(), O_RDONLY);
     if (fd == -1) {
         std::cout<<"Failed to open file."<<std::endl;
-        throw RMDBError("打开文件失败");
         return;
     }
 
@@ -437,81 +436,124 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         ix.emplace_back(ihs_.at(get_ix_manager()->get_index_name(tab_name, index.cols)).get());
     }
     
-    // 预分配单个记录和索引键缓冲区
+    // 批量处理配置
+    const size_t BATCH_SIZE = 2048;  // 增大批量大小
     const int record_size = fh_->get_file_hdr().record_size;
-    std::unique_ptr<char[]> rec_data = std::make_unique<char[]>(record_size);
     
-    // 预分配索引键缓冲区
-    std::vector<std::unique_ptr<char[]>> index_keys;
-    index_keys.reserve(index_count);
-    for (const auto &index: ixm) {
-        index_keys.emplace_back(std::make_unique<char[]>(index.col_tot_len));
+    // 预分配批量记录缓冲区 - 使用连续内存
+    std::unique_ptr<char[]> batch_records_buffer = std::make_unique<char[]>(BATCH_SIZE * record_size);
+    std::vector<char*> batch_records;
+    batch_records.reserve(BATCH_SIZE);
+    for (size_t i = 0; i < BATCH_SIZE; ++i) {
+        batch_records.push_back(batch_records_buffer.get() + i * record_size);
     }
     
-    // 预计算列信息，避免重复查找
+    // 预分配批量索引键缓冲区 - 使用连续内存
+    std::vector<std::unique_ptr<char[]>> batch_index_keys_buffers(index_count);
+    std::vector<std::vector<char*>> batch_index_keys(index_count);
+    for (size_t i = 0; i < index_count; ++i) {
+        const size_t key_size = ixm[i].col_tot_len;
+        batch_index_keys_buffers[i] = std::make_unique<char[]>(BATCH_SIZE * key_size);
+        batch_index_keys[i].reserve(BATCH_SIZE);
+        for (size_t j = 0; j < BATCH_SIZE; ++j) {
+            batch_index_keys[i].push_back(batch_index_keys_buffers[i].get() + j * key_size);
+        }
+    }
+    
+    // 批量RID和记录收集
+    std::vector<Rid> batch_rids;
+    batch_rids.reserve(BATCH_SIZE);
+    std::vector<char*> batch_record_ptrs;
+    batch_record_ptrs.reserve(BATCH_SIZE);
+    
+    // 预计算列信息
     const size_t num_cols = tab_.cols.size();
-    const ColMeta* cols_ptr = tab_.cols.data(); // 直接使用指针访问
+    const ColMeta* cols_ptr = tab_.cols.data();
     
     // 预分配解析缓冲区
     char parse_buffer[32];
     
+    size_t batch_count = 0;
+    
     while (line_start < data + size) {
-        // 快速查找行结束
-        line_end = line_start;
-        while (line_end < data + size && *line_end != '\n') {
-            line_end++;
-        }
+        // 使用memchr快速查找行结束
+        line_end = static_cast<const char*>(memchr(line_start, '\n', data + size - line_start));
+        if (!line_end) line_end = data + size;
         
-        const char *col_start = line_start;
-        char *rec_ptr = rec_data.get();
+        // 预先计算所有字段分隔符位置
+        std::vector<const char*> field_positions;
+        field_positions.reserve(num_cols + 1);
+        field_positions.push_back(line_start);
         
-        // 只对字符串字段进行必要的清零
-        for (size_t i = 0; i < num_cols; ++i) {
-            if (cols_ptr[i].type == TYPE_STRING) {
-                memset(rec_ptr + cols_ptr[i].offset, 0, cols_ptr[i].len);
-            }
-        }
-
-        // 逐字段解析，使用指针直接访问
-        for (size_t col_index = 0; col_index < num_cols; ++col_index) {
-            // 快速查找字段结束
-            const char *field_end = col_start;
-            if (col_index < num_cols - 1) {
-                while (field_end < line_end && *field_end != ',') {
-                    field_end++;
-                }
+        const char *search_pos = line_start;
+        for (size_t i = 0; i < num_cols - 1 && search_pos < line_end; ++i) {
+            const char *comma_pos = static_cast<const char*>(memchr(search_pos, ',', line_end - search_pos));
+            if (comma_pos) {
+                field_positions.push_back(comma_pos + 1);
+                search_pos = comma_pos + 1;
             } else {
-                field_end = line_end; // 最后一个字段
+                break;
             }
+        }
+        field_positions.push_back(line_end);
+        
+        char *rec_ptr = batch_records[batch_count];
+        
+        // 一次性清零整个记录缓冲区
+        memset(rec_ptr, 0, record_size);
+
+        // 优化的字段解析
+        for (size_t col_index = 0; col_index < num_cols && col_index + 1 < field_positions.size(); ++col_index) {
+            const char *col_start = field_positions[col_index];
+            const char *field_end = field_positions[col_index + 1] - (col_index < num_cols - 1 ? 1 : 0);
             
             const size_t field_len = field_end - col_start;
             const ColMeta &col = cols_ptr[col_index];
             char *dest_ptr = rec_ptr + col.offset;
             
-            // 极简化的类型处理
+            // 优化的类型处理
+            if (field_len > 0) {
             switch (col.type) {
                 case TYPE_INT: {
                     int val = 0;
-                    bool neg = false;
                     const char *p = col_start;
+                    const char *end = field_end;
+                    bool neg = false;
                     
-                    if (field_len > 0 && *p == '-') {
+                    if (*p == '-') {
                         neg = true;
-                        p++;
+                        ++p;
                     }
                     
-                    // 简单的整数解析循环
-                    while (p < field_end && *p >= '0' && *p <= '9') {
+                    // 展开循环优化整数解析
+                    while (p + 3 < end) {
+                        if (p[0] >= '0' && p[0] <= '9' &&
+                            p[1] >= '0' && p[1] <= '9' &&
+                            p[2] >= '0' && p[2] <= '9' &&
+                            p[3] >= '0' && p[3] <= '9') {
+                            val = val * 10000 + 
+                                  (p[0] - '0') * 1000 + 
+                                  (p[1] - '0') * 100 + 
+                                  (p[2] - '0') * 10 + 
+                                  (p[3] - '0');
+                            p += 4;
+                        } else {
+                            break;
+                        }
+                    }
+                    
+                    // 处理剩余数字
+                    while (p < end && *p >= '0' && *p <= '9') {
                         val = val * 10 + (*p - '0');
-                        p++;
+                        ++p;
                     }
                     
-                    if (neg) val = -val;
-                    *reinterpret_cast<int*>(dest_ptr) = val;
+                    *reinterpret_cast<int*>(dest_ptr) = neg ? -val : val;
                     break;
                 }
                 case TYPE_FLOAT: {
-                    if (field_len > 0 && field_len < sizeof(parse_buffer)) {
+                    // 优化浮点数解析
+                    if (field_len < sizeof(parse_buffer)) {
                         memcpy(parse_buffer, col_start, field_len);
                         parse_buffer[field_len] = '\0';
                         *reinterpret_cast<float*>(dest_ptr) = std::strtof(parse_buffer, nullptr);
@@ -521,24 +563,21 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                     break;
                 }
                 case TYPE_STRING: {
-                    if (field_len > 0) {
-                        size_t copy_len = std::min(field_len, static_cast<size_t>(col.len));
-                        memcpy(dest_ptr, col_start, copy_len);
-                    }
+                    const size_t copy_len = std::min(field_len, static_cast<size_t>(col.len));
+                    memcpy(dest_ptr, col_start, copy_len);
                     break;
                 }
             }
-            
-            col_start = field_end + 1;
+        }
         }
 
-        // 插入记录
-        Rid rid = fh_->insert_record(rec_ptr, nullptr);
+        // 收集记录到批量缓冲区
+        batch_record_ptrs.push_back(rec_ptr);
         
-        // 构建并插入索引
+        // 构建索引键
         for (size_t i = 0; i < index_count; ++i) {
             const auto &index = ixm[i];
-            char *key_ptr = index_keys[i].get();
+            char *key_ptr = batch_index_keys[i][batch_count];
             char *key_pos = key_ptr;
             
             for (size_t j = 0; j < index.col_num; ++j) {
@@ -546,8 +585,29 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                 memcpy(key_pos, rec_ptr + idx_col.offset, idx_col.len);
                 key_pos += idx_col.len;
             }
+        }
+        
+        batch_count++;
+        
+        // 当批量达到阈值或处理完所有数据时，批量插入记录和索引
+        if (batch_count >= BATCH_SIZE || line_start + (line_end - line_start + 1) >= data + size) {
+            // 批量插入记录
+            for (size_t j = 0; j < batch_count; ++j) {
+                Rid rid = fh_->insert_record(batch_record_ptrs[j], nullptr);
+                batch_rids.push_back(rid);
+            }
             
-            ix[i]->insert_entry(key_ptr, rid, nullptr);
+            // 批量插入索引
+            for (size_t i = 0; i < index_count; ++i) {
+                for (size_t j = 0; j < batch_count; ++j) {
+                    ix[i]->insert_entry(batch_index_keys[i][j], batch_rids[j], nullptr);
+                }
+            }
+            
+            // 重置批量计数器
+            batch_count = 0;
+            batch_rids.clear();
+            batch_record_ptrs.clear();
         }
         
         line_start = line_end + 1;
