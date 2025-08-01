@@ -425,114 +425,134 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
     line_end = std::strchr(line_start, '\n');
     if (line_end) line_start = line_end + 1;
 
+    // 缓存常用对象和变量
     auto fh_ = fhs_.at(tab_name).get();
     const auto &ixm = db_.tabs_[tab_name].indexes;
+    const size_t index_count = ixm.size();
+    
+    // 预分配索引句柄数组
     std::vector<IxIndexHandle *> ix;
-    ix.reserve(ixm.size());
+    ix.reserve(index_count);
     for (const auto &index: ixm) {
         ix.emplace_back(ihs_.at(get_ix_manager()->get_index_name(tab_name, index.cols)).get());
     }
     
+    // 预分配单个记录和索引键缓冲区
+    const int record_size = fh_->get_file_hdr().record_size;
+    std::unique_ptr<char[]> rec_data = std::make_unique<char[]>(record_size);
+    
     // 预分配索引键缓冲区
     std::vector<std::unique_ptr<char[]>> index_keys;
-    index_keys.reserve(ixm.size());
+    index_keys.reserve(index_count);
     for (const auto &index: ixm) {
         index_keys.emplace_back(std::make_unique<char[]>(index.col_tot_len));
     }
     
-    // 预分配记录缓冲区
-    const int record_size = fh_->get_file_hdr().record_size;
-    std::unique_ptr<char[]> rec_data = std::make_unique<char[]>(record_size);
-    
-    // 预分配临时字符串缓冲区
-    std::string temp_str;
-    temp_str.reserve(256);
-    
+    // 预计算列信息，避免重复查找
     const size_t num_cols = tab_.cols.size();
+    const ColMeta* cols_ptr = tab_.cols.data(); // 直接使用指针访问
+    
+    // 预分配解析缓冲区
+    char parse_buffer[32];
     
     while (line_start < data + size) {
-        line_end = std::strchr(line_start, '\n');
-        if (!line_end) line_end = data + size;
-
+        // 快速查找行结束
+        line_end = line_start;
+        while (line_end < data + size && *line_end != '\n') {
+            line_end++;
+        }
+        
         const char *col_start = line_start;
-        size_t col_index = 0;
+        char *rec_ptr = rec_data.get();
         
-        // 清零记录缓冲区
-        memset(rec_data.get(), 0, record_size);
-
-        for (const char *p = line_start; p <= line_end; ++p) {
-            if (*p == ',' || p == line_end) {
-                if (col_index >= num_cols) {
-                    munmap(data, size);
-                    throw std::runtime_error("Column count in file exceeds table definition");
-                }
-
-                const ColMeta &col_meta = tab_.cols[col_index];
-                const size_t field_len = p - col_start;
-                
-                // 直接解析到记录缓冲区，避免Value对象创建
-                switch (col_meta.type) {
-                    case TYPE_INT: {
-                        int int_val = 0;
-                        // 手工解析整数，比strtol更快
-                        bool negative = false;
-                        const char *num_start = col_start;
-                        if (*num_start == '-') {
-                            negative = true;
-                            num_start++;
-                        }
-                        for (const char *digit = num_start; digit < p; ++digit) {
-                            int_val = int_val * 10 + (*digit - '0');
-                        }
-                        if (negative) int_val = -int_val;
-                        memcpy(rec_data.get() + col_meta.offset, &int_val, sizeof(int));
-                        break;
-                    }
-                    case TYPE_FLOAT: {
-                        float float_val = std::strtof(col_start, nullptr);
-                        memcpy(rec_data.get() + col_meta.offset, &float_val, sizeof(float));
-                        break;
-                    }
-                    case TYPE_STRING: {
-                        // 直接拷贝字符串，避免string对象创建
-                        size_t copy_len = std::min(field_len, static_cast<size_t>(col_meta.len));
-                        memcpy(rec_data.get() + col_meta.offset, col_start, copy_len);
-                        // 确保字符串以null结尾
-                        if (copy_len < col_meta.len) {
-                            memset(rec_data.get() + col_meta.offset + copy_len, 0, col_meta.len - copy_len);
-                        }
-                        break;
-                    }
-                    default:
-                        munmap(data, size);
-                        throw std::runtime_error("Unsupported column type");
-                }
-
-                col_start = p + 1;
-                col_index++;
+        // 只对字符串字段进行必要的清零
+        for (size_t i = 0; i < num_cols; ++i) {
+            if (cols_ptr[i].type == TYPE_STRING) {
+                memset(rec_ptr + cols_ptr[i].offset, 0, cols_ptr[i].len);
             }
         }
 
-        if (col_index != num_cols) {
-            munmap(data, size);
-            throw RMDBError("Column count in file does not match table definition");
+        // 逐字段解析，使用指针直接访问
+        for (size_t col_index = 0; col_index < num_cols; ++col_index) {
+            // 快速查找字段结束
+            const char *field_end = col_start;
+            if (col_index < num_cols - 1) {
+                while (field_end < line_end && *field_end != ',') {
+                    field_end++;
+                }
+            } else {
+                field_end = line_end; // 最后一个字段
+            }
+            
+            const size_t field_len = field_end - col_start;
+            const ColMeta &col = cols_ptr[col_index];
+            char *dest_ptr = rec_ptr + col.offset;
+            
+            // 极简化的类型处理
+            switch (col.type) {
+                case TYPE_INT: {
+                    int val = 0;
+                    bool neg = false;
+                    const char *p = col_start;
+                    
+                    if (field_len > 0 && *p == '-') {
+                        neg = true;
+                        p++;
+                    }
+                    
+                    // 简单的整数解析循环
+                    while (p < field_end && *p >= '0' && *p <= '9') {
+                        val = val * 10 + (*p - '0');
+                        p++;
+                    }
+                    
+                    if (neg) val = -val;
+                    *reinterpret_cast<int*>(dest_ptr) = val;
+                    break;
+                }
+                case TYPE_FLOAT: {
+                    if (field_len > 0 && field_len < sizeof(parse_buffer)) {
+                        memcpy(parse_buffer, col_start, field_len);
+                        parse_buffer[field_len] = '\0';
+                        *reinterpret_cast<float*>(dest_ptr) = std::strtof(parse_buffer, nullptr);
+                    } else {
+                        *reinterpret_cast<float*>(dest_ptr) = 0.0f;
+                    }
+                    break;
+                }
+                case TYPE_STRING: {
+                    if (field_len > 0) {
+                        size_t copy_len = std::min(field_len, static_cast<size_t>(col.len));
+                        memcpy(dest_ptr, col_start, copy_len);
+                    }
+                    break;
+                }
+            }
+            
+            col_start = field_end + 1;
         }
 
-        Rid rid = fh_->insert_record(rec_data.get(), nullptr);
+        // 插入记录
+        Rid rid = fh_->insert_record(rec_ptr, nullptr);
         
-        // 批量处理索引插入
-        for (size_t i = 0; i < ixm.size(); ++i) {
+        // 构建并插入索引
+        for (size_t i = 0; i < index_count; ++i) {
             const auto &index = ixm[i];
-            char *node_key = index_keys[i].get();
-            int offset = 0;
+            char *key_ptr = index_keys[i].get();
+            char *key_pos = key_ptr;
+            
             for (size_t j = 0; j < index.col_num; ++j) {
-                memcpy(node_key + offset, rec_data.get() + index.cols[j].offset, index.cols[j].len);
-                offset += index.cols[j].len;
+                const auto &idx_col = index.cols[j];
+                memcpy(key_pos, rec_ptr + idx_col.offset, idx_col.len);
+                key_pos += idx_col.len;
             }
-            ix[i]->insert_entry(node_key, rid, nullptr);
+            
+            ix[i]->insert_entry(key_ptr, rid, nullptr);
         }
+        
         line_start = line_end + 1;
     }
+    
     munmap(data, size);
     is_load = false;
 }
