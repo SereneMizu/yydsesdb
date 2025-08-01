@@ -25,7 +25,8 @@ void FlushPageInternal(Page* page, DiskManager* disk_manager, LogManager* log_ma
     
     // 【核心】WAL协议：在刷写脏页前，必须确保相关日志已落盘
     if (log_manager != nullptr && page->get_page_lsn() > log_manager->get_persist_lsn()) {
-        log_manager->flush_log_to_disk();
+        // log_manager->flush_log_to_disk(); // <-- 删除旧的调用
+        log_manager->wait_for_flush(page->get_page_lsn()); // <-- 使用新的等待函数
     }
     
     disk_manager->write_page(page->get_page_id().fd, page->get_page_id().page_no, page->get_data(), PAGE_SIZE);
@@ -205,31 +206,80 @@ bool BufferPoolManager::unpin_page(PageId page_id, bool is_dirty) {
  * @return {bool} 成功则返回true，否则返回false(只有page_table_中没有目标页时)
  * @param {PageId} page_id 目标页的page_id，不能为INVALID_PAGE_ID
  */
+// bool BufferPoolManager::flush_page(PageId page_id) {
+//     // Todo:
+//     // 0. lock latch
+//     // 1. 查找页表,尝试获取目标页P
+//     // 1.1 目标页P没有被page_table_记录 ，返回false
+//     // 2. 无论P是否为脏都将其写回磁盘。
+//     // 3. 更新P的is_dirty_
+
+//     // ======================修改======================
+//     std::lock_guard<std::mutex> guard(latch_);
+//     // ===============================================
+
+//     // std::lock_guard<std::mutex> guard(latch_);
+//     auto it = page_table_.find(page_id);
+//     if (it == page_table_.end()) {
+//         // 找不到
+
+//         return false;
+//     }
+//     frame_id_t frame_id = it->second;
+//     Page *page = &pages_[frame_id];
+
+//     // 调用包含WAL检查的内部函数
+//     FlushPageInternal(page, disk_manager_, log_manager_);
+
+//     return true;
+// }
 bool BufferPoolManager::flush_page(PageId page_id) {
-    // Todo:
-    // 0. lock latch
-    // 1. 查找页表,尝试获取目标页P
-    // 1.1 目标页P没有被page_table_记录 ，返回false
-    // 2. 无论P是否为脏都将其写回磁盘。
-    // 3. 更新P的is_dirty_
+    lsn_t page_lsn = INVALID_LSN;
+    Page* page_to_flush = nullptr;
+    frame_id_t frame_id_to_flush;
+    bool is_dirty = false;
 
-    // ======================修改======================
-    std::lock_guard<std::mutex> guard(latch_);
-    // ===============================================
+    // 步骤 1: 在一个临时的作用域内获取锁，只为了安全地读取页面的状态信息
+    {
+        std::lock_guard<std::mutex> guard(latch_);
+        auto it = page_table_.find(page_id);
+        if (it == page_table_.end()) {
+            return false; // 页面不在缓冲池中
+        }
+        frame_id_to_flush = it->second;
+        page_to_flush = &pages_[frame_id_to_flush];
+        
+        // 记录下需要的信息
+        is_dirty = page_to_flush->is_dirty();
+        page_lsn = page_to_flush->get_page_lsn();
+    } // BPM latch_ 在这里被自动释放
 
-    // std::lock_guard<std::mutex> guard(latch_);
-    auto it = page_table_.find(page_id);
-    if (it == page_table_.end()) {
-        // 找不到
-
-        return false;
+    // 如果页面本身不是脏的，就没必要继续了
+    if (!is_dirty) {
+        return true;
     }
-    frame_id_t frame_id = it->second;
-    Page *page = &pages_[frame_id];
 
-    // 调用包含WAL检查的内部函数
-    FlushPageInternal(page, disk_manager_, log_manager_);
+    // 步骤 2: 在不持有任何锁的情况下，等待日志刷盘。这是打破死锁的关键。
+    if (log_manager_ != nullptr && page_lsn != INVALID_LSN) {
+        log_manager_->wait_for_flush(page_lsn);
+    }
+    
+    // 步骤 3: 重新获取锁，以安全地进行磁盘写入操作
+    {
+        std::lock_guard<std::mutex> guard(latch_);
+        // 重新验证页面状态，因为在等待时可能已经有其他线程修改过它
+        auto it = page_table_.find(page_id);
+        if (it == page_table_.end() || !pages_[it->second].is_dirty()) {
+            // 页面可能已经被其他线程删掉或刷盘了，我们的工作已完成
+            return true;
+        }
+        page_to_flush = &pages_[it->second];
 
+        // 执行磁盘写入，并更新页面的脏位
+        disk_manager_->write_page(page_to_flush->get_page_id().fd, page_to_flush->get_page_id().page_no, page_to_flush->get_data(), PAGE_SIZE);
+        page_to_flush->dirty(false);
+    }
+    
     return true;
 }
 

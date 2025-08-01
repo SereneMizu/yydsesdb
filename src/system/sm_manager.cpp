@@ -262,7 +262,7 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
     }
     // 不加锁会报错，加锁试试
     //  context->lock_mgr_->lock_shared_on_table(context->txn_,fhs_[tab_name]->GetFd());
-    TabMeta &table = db_.get_table(tab_name);
+    // TabMeta &table = db_.get_table(tab_name);
     std::vector<ColMeta> ColomnMetas;
     IndexMeta curIndex;
     curIndex.col_num = col_names.size();
@@ -339,7 +339,7 @@ void SmManager::show_index(const std::string &tab_name, Context *context) {
         printer.print_separator(context);
         auto middle = "| " + tab_name + " | unique | (";
         std::string cmd = "(";
-        for (auto i = 0; i < entry.cols.size() - 1; i++) {
+        for (size_t  i = 0; i < entry.cols.size() - 1; i++) {
             middle += entry.cols[i].name + ",";
             cmd += entry.cols[i].name + ",";
         }
@@ -395,8 +395,11 @@ void SmManager::create_static_checkpoint(Context* context) {
         // 2. 刷写日志缓冲区
         // --- 调试打印 ---
         std::cout << "  [Checkpoint] Step 2: Flushing log buffer." << std::endl;
-        context->log_mgr_->flush_log_to_disk();
-
+        // 【错误修复】不再直接调用 flush，而是等待最新的日志被刷盘
+        lsn_t lsn_to_wait = log_mgr->get_global_lsn() - 1;
+        if (lsn_to_wait != INVALID_LSN) {
+             log_mgr->wait_for_flush(lsn_to_wait);
+        }
         // 3. 写入<BEGIN_CHECKPOINT>日志记录
         //    (需要一个新的LogRecord类型，或复用现有类型)
         // 【修改】调用新的构造函数，传入事务ID
@@ -418,21 +421,20 @@ void SmManager::create_static_checkpoint(Context* context) {
         buffer_pool_manager_->flush_all_dirty_pages_global();
 
         // 5. 写入<END_CHECKPOINT>日志记录并记录其位置
-        // 【修改】调用新的构造函数，传入事务ID
         // EndCheckpointLogRecord end_log(checkpoint_txn_id);
         EndCheckpointLogRecord end_log(txn->get_transaction_id());
-        
-        // 【核心修正 B.1】同样，将本条日志与事务的上一条日志 (现在是BEGIN_CHECKPOINT) 连接起来
         end_log.prev_lsn_ = txn->get_prev_lsn();
         lsn_t end_lsn = log_mgr->add_log_to_buffer(&end_log);
-        // 【核心修正 B.2】再次更新事务，让 END_CHECKPOINT 成为其最新的日志
         txn->set_prev_lsn(end_lsn);
 
-        // 【优化】将所有检查点相关的日志一次性刷盘
-        log_mgr->flush_log_to_disk();
-
+        // 【错误修复】不再直接调用 flush，而是在最后统一等待
+        // context->log_mgr_->flush_log_to_disk(); 
         // --- 调试打印 ---
         std::cout << "  [Checkpoint] Step 5a: <END_CHECKPOINT> log record written at LSN " << end_lsn << "." << std::endl;
+
+        // 6. 等待检查点日志被后台线程刷盘
+        log_mgr->wait_for_flush(end_lsn);
+        std::cout << "  [Checkpoint] Step 5b: Checkpoint logs flushed to disk." << std::endl;
 
         // 6. 将结束检查点的LSN写入一个固定的元数据文件
         std::ofstream checkpoint_meta_file("checkpoint.meta", std::ios::trunc);

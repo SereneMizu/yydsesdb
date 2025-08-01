@@ -12,6 +12,9 @@ See the Mulan PSL v2 for more details. */
 
 #include <mutex>
 #include <condition_variable>
+#include <vector>   // 【修改】新增
+#include <list>     // 【修改】新增
+#include <unordered_map> // 【修改】新增
 #include "transaction/transaction.h"
 
 static const std::string GroupLockModeStr[10] = {"NON_LOCK", "IS", "IX", "S", "X", "SIX"};
@@ -44,8 +47,8 @@ public:
     };
 
 public:
-    LockManager() {}
-
+    // 【修改】更新构造函数以初始化分区
+    LockManager() : latches_(PARTITION_COUNT), lock_tables_(PARTITION_COUNT) {}
     ~LockManager() {}
 
     bool lock_shared_on_record(Transaction* txn, const Rid& rid, int tab_fd);
@@ -67,7 +70,15 @@ private: // 【修改】将辅助函数声明为类的私有成员函数
     bool apply_wait_die(Transaction* txn, LockRequestQueue &request_queue);
     bool lock_template(Transaction* txn, LockDataId lock_data_id, LockMode lock_mode);
 
+    // 【新增】一个根据 LockDataId 计算分区索引的辅助函数
+    size_t get_partition_index(const LockDataId& lock_data_id);
 private:
-    std::mutex latch_;      // 用于锁表的并发
-    std::unordered_map<LockDataId, LockRequestQueue> lock_table_;   // 全局锁表
+    // 【修改】定义分区数量
+    static constexpr size_t PARTITION_COUNT = 8; // 例如，分为8个区
+
+    // 【修改】将单个锁和锁表替换为分区数组
+    std::vector<std::mutex> latches_;
+    std::vector<std::unordered_map<LockDataId, LockRequestQueue>> lock_tables_;
+    // std::mutex latch_;      // 用于锁表的并发
+    // std::unordered_map<LockDataId, LockRequestQueue> lock_table_;   // 全局锁表
 };

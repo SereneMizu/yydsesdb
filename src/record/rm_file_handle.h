@@ -124,12 +124,16 @@ class RmFileHandle {
 
     void update_record(const Rid &rid, char *buf, Context *context);
 
-    RmPageHandle create_new_page_handle();
+    // RmPageHandle create_new_page_handle();
+    RmPageHandle create_new_page_handle(Context *context);
 
     RmPageHandle fetch_page_handle(int page_no) const;
 
    private:
-    RmPageHandle create_page_handle();
+    // RmPageHandle create_page_handle();
+    RmPageHandle create_page_handle(Context *context);
 
-    void release_page_handle(RmPageHandle &page_handle);
+    // void release_page_handle(RmPageHandle &page_handle);
+     //【修改】增加 context 参数
+    void release_page_handle(RmPageHandle& page_handle, Context *context);
 };

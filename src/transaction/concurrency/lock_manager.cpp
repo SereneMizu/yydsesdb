@@ -14,6 +14,11 @@ See the Mulan PSL v2 for more details. */
 /*****************************************************************************************************************
  * * 私有辅助函数 (Private Helper Functions)
  * *****************************************************************************************************************/
+// 【新增】实现 get_partition_index 函数
+size_t LockManager::get_partition_index(const LockDataId& lock_data_id) {
+    // 使用 C++ 标准库提供的 hash 函数，结合取模运算来确定分区
+    return std::hash<LockDataId>{}(lock_data_id) % PARTITION_COUNT;
+}
 
 /**
  * @brief 检查请求的锁模式是否与队列中已授予的锁模式冲突
@@ -81,11 +86,14 @@ bool LockManager::apply_wait_die(Transaction* txn, LockManager::LockRequestQueue
  * @return true 如果成功获取锁
  */
 bool LockManager::lock_template(Transaction* txn, LockDataId lock_data_id, LockManager::LockMode lock_mode) {
-    // 【修改】直接访问成员变量 latch_
-    std::unique_lock<std::mutex> lock(latch_);
+    // 【修改】根据 lock_data_id 计算出它所属的分区
+    size_t partition_idx = get_partition_index(lock_data_id);
 
-    // 【修改】直接访问成员变量 lock_table_
-    LockRequestQueue &request_queue = lock_table_[lock_data_id];
+    // 【修改】只锁定该分区对应的锁，而不是全局锁
+    std::unique_lock<std::mutex> lock(latches_[partition_idx]);
+
+    // 【修改】从该分区对应的表中获取请求队列
+    LockRequestQueue &request_queue = lock_tables_[partition_idx][lock_data_id];
 
     if (check_conflict(request_queue, lock_mode)) {
         if (apply_wait_die(txn, request_queue)) {
@@ -194,14 +202,19 @@ bool LockManager::lock_IX_on_table(Transaction* txn, int tab_fd) {
  * @param {LockDataId} lock_data_id 要释放的锁ID
  */
 bool LockManager::unlock(Transaction* txn, LockDataId lock_data_id) {
-   std::unique_lock<std::mutex> lock(latch_); // 1. 获取全局锁
+    // 【修改】根据 lock_data_id 计算出它所属的分区
+    size_t partition_idx = get_partition_index(lock_data_id);
+
+    // 【修改】只锁定该分区对应的锁
+    std::unique_lock<std::mutex> lock(latches_[partition_idx]);
     
-    // 找到资源的锁请求队列
-    if (lock_table_.find(lock_data_id) == lock_table_.end()) {
-        // 理论上不应该发生，因为事务提交时才会解锁
+    // 【修改】从该分区对应的表中获取请求队列
+    auto& partition_table = lock_tables_[partition_idx];
+    if (partition_table.find(lock_data_id) == partition_table.end()) {
         return false; 
     }
-    LockRequestQueue &request_queue = lock_table_.at(lock_data_id);
+
+    LockRequestQueue &request_queue = partition_table.at(lock_data_id);
     
     // 从队列中移除该事务的请求
     request_queue.request_queue_.remove_if(

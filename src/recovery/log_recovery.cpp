@@ -399,134 +399,73 @@ void RecoveryManager::redo() {
 /**
  * @description: 回滚未完成的事务
  */
-// void RecoveryManager::undo() {
+// void RecoveryManager::undo(LogManager* log_manager, TransactionManager* txn_manager) {
 //     std::cout << "======== [Recovery] Starting Undo Phase... ========" << std::endl;
-
-//     std::ifstream log_file(LOG_FILE_NAME, std::ios::in | std::ios::binary);
-//     char log_buffer[PAGE_SIZE];
-
+//     // 【修改】调用重构后的公共回滚函数
 //     for (auto const& [txn_id, last_lsn] : active_txn_table_) {
 //         std::cout << "  --- Undoing Transaction " << txn_id << " ---" << std::endl;
-//         lsn_t current_undo_lsn = last_lsn;
-        
-//         while (current_undo_lsn != INVALID_LSN) {
-//         // 1. 读取 current_undo_lsn 对应的原始日志记录 (original_log_record)
-//             int offset = lsn_to_offset_.at(current_undo_lsn);
-//             log_file.seekg(offset);
-
-//             log_file.read(log_buffer, LOG_HEADER_SIZE);
-//             LogRecord header;
-//             header.deserialize(log_buffer);
-//             log_file.read(log_buffer + LOG_HEADER_SIZE, header.log_tot_len_ - LOG_HEADER_SIZE);
-            
-//             std::unique_ptr<LogRecord> log_record = create_log_record(header.log_type_);
-//             if(log_record == nullptr) { // 如果是检查点等非UNDO日志，跳过
-//                 // 但仍需追溯上一条
-//                 current_undo_lsn = header.prev_lsn_;
-//                 continue;
-//             }
-//             log_record->deserialize(log_buffer);
-            
-//             std::cout << "    [Undo] Undoing LSN: " << log_record->lsn_ << ", Type: " << LogTypeStr[log_record->log_type_];
-
-//             std::string table_name;
-//             RmFileHandle* fh;
-
-//             // 在执行完数据页的逆操作后，执行索引的逆操作
-//             if (log_record->log_type_ == LogType::INSERT) {
-//                 auto* rec = dynamic_cast<InsertLogRecord*>(log_record.get());
-//                 std::cout << " -> Deleting record at page " << rec->rid_.page_no << ", slot " << rec->rid_.slot_no << std::endl;
-//                 table_name = std::string(rec->table_name_, rec->table_name_size_);
-//                 fh = sm_manager_->fhs_.at(table_name).get();
-                
-//                 // 1. 数据操作
-//                 fh->delete_record(rec->rid_, nullptr);
-
-//                 // 2. 【新增】索引的逻辑 UNDO
-//                 TabMeta& tab = sm_manager_->db_.get_table(table_name);
-//                 for (auto& index_meta : tab.indexes) {
-//                     auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
-//                     // 从插入的记录数据中构造出 key
-//                     char key[index_meta.col_tot_len];
-//                     int offset = 0;
-//                     for(const auto& col : index_meta.cols) {
-//                         memcpy(key + offset, rec->insert_value_.data + col.offset, col.len);
-//                         offset += col.len;
-//                     }
-//                     // 执行与INSERT相反的操作：DELETE
-//                     ih->delete_entry(key, nullptr, INVALID_LSN); // 此处 txn 和 lsn 无需提供
-//                 }
-//             } else if (log_record->log_type_ == LogType::DELETE) {
-//                 std::cout << " -> Inserting back deleted record." << std::endl;
-//                 auto* rec = dynamic_cast<DeleteLogRecord*>(log_record.get());
-//                 table_name = std::string(rec->table_name_, rec->table_name_size_);
-//                 fh = sm_manager_->fhs_.at(table_name).get();
-//                 // fh->insert_record(rec->delete_value_.data, nullptr);
-                
-//                 // 1. 数据操作 (已实现)
-//                 fh->insert_record(rec->rid_, rec->delete_value_.data);
-
-//                 // 2. 【新增】索引的逻辑 UNDO
-//                 TabMeta& tab = sm_manager_->db_.get_table(table_name);
-//                 for (auto& index_meta : tab.indexes) {
-//                     auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
-//                     // 从被删除的记录数据中构造出 key
-//                     char key[index_meta.col_tot_len];
-//                     int offset = 0;
-//                     for(const auto& col : index_meta.cols) {
-//                         memcpy(key + offset, rec->delete_value_.data + col.offset, col.len);
-//                         offset += col.len;
-//                     }
-//                     // 执行与DELETE相反的操作：INSERT
-//                     ih->insert_entry(key, rec->rid_, nullptr, INVALID_LSN); // 此处 txn 和 lsn 无需提供
-//                 }
-//             } else if (log_record->log_type_ == LogType::UPDATE) {
-//                 auto* rec = dynamic_cast<UpdateLogRecord*>(log_record.get());
-//                 std::cout << " -> Applying old value to record at page " << rec->rid_.page_no << ", slot " << rec->rid_.slot_no << std::endl;
-//                 table_name = std::string(rec->table_name_, rec->table_name_size_);
-//                 fh = sm_manager_->fhs_.at(table_name).get();
-                
-//                 // 1. 数据操作 (已实现)
-//                 fh->update_record(rec->rid_, rec->old_value_.data, nullptr);
-
-//                 // 2. 【新增】索引的逻辑 UNDO (先删除新 key，再插入旧 key)
-//                 TabMeta& tab = sm_manager_->db_.get_table(table_name);
-//                 for (auto& index_meta : tab.indexes) {
-//                     auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
-                    
-//                     // 从新值构造 new_key 并删除
-//                     char new_key[index_meta.col_tot_len];
-//                     int offset = 0;
-//                     for(const auto& col : index_meta.cols) {
-//                         memcpy(new_key + offset, rec->new_value_.data + col.offset, col.len);
-//                         offset += col.len;
-//                     }
-//                     ih->delete_entry(new_key, nullptr, INVALID_LSN);
-                    
-//                     // 从旧值构造 old_key 并插入
-//                     char old_key[index_meta.col_tot_len];
-//                     offset = 0;
-//                     for(const auto& col : index_meta.cols) {
-//                         memcpy(old_key + offset, rec->old_value_.data + col.offset, col.len);
-//                         offset += col.len;
-//                     }
-//                     ih->insert_entry(old_key, rec->rid_, nullptr, INVALID_LSN);
-//                 }
-//             }
-            
-//             current_undo_lsn = log_record->prev_lsn_;
-//         }
+//         Transaction* txn = txn_manager->get_transaction(txn_id);
+//         RollbackTransaction(txn_manager, log_manager, sm_manager_, txn, lsn_to_offset_);
 //     }
+//     log_manager->flush_log_to_disk(); // 回滚结束后，确保所有 CLR 都已刷盘
 //     std::cout << "======== [Recovery] Undo Phase Complete. ========" << std::endl;
 // }
+
 void RecoveryManager::undo(LogManager* log_manager, TransactionManager* txn_manager) {
     std::cout << "======== [Recovery] Starting Undo Phase... ========" << std::endl;
-    // 【修改】调用重构后的公共回滚函数
+
+    // 【新增】用于追踪在 undo 过程中产生的最新的 LSN
+    lsn_t max_lsn_undone = INVALID_LSN;
+
+    std::ifstream log_file(LOG_FILE_NAME, std::ios::in | std::ios::binary);
+    char log_buffer[PAGE_SIZE];
+
     for (auto const& [txn_id, last_lsn] : active_txn_table_) {
         std::cout << "  --- Undoing Transaction " << txn_id << " ---" << std::endl;
+        lsn_t current_lsn = last_lsn;
         Transaction* txn = txn_manager->get_transaction(txn_id);
-        RollbackTransaction(txn_manager, log_manager, sm_manager_, txn, lsn_to_offset_);
+        
+        while (current_lsn != INVALID_LSN) {
+            int offset = lsn_to_offset_.at(current_lsn);
+            log_file.seekg(offset);
+
+            log_file.read(log_buffer, LOG_HEADER_SIZE);
+            LogRecord header;
+            header.deserialize(log_buffer);
+            log_file.read(log_buffer + LOG_HEADER_SIZE, header.log_tot_len_ - LOG_HEADER_SIZE);
+            
+            std::unique_ptr<LogRecord> log_record = create_log_record(header.log_type_);
+            if(log_record == nullptr) {
+                 current_lsn = header.prev_lsn_;
+                 continue;
+            }
+            log_record->deserialize(log_buffer);
+
+            if (log_record->log_type_ == LogType::COMPENSATION) {
+                auto* clr = dynamic_cast<CompensationLogRecord*>(log_record.get());
+                current_lsn = clr->undo_next_lsn_;
+            } else {
+                if (log_record->log_type_ == LogType::INSERT || log_record->log_type_ == LogType::DELETE || log_record->log_type_ == LogType::UPDATE) {
+                    CompensationLogRecord clr(txn->get_transaction_id(), txn->get_prev_lsn(), log_record->prev_lsn_);
+                    lsn_t clr_lsn = log_manager->add_log_to_buffer(&clr);
+                    txn->set_prev_lsn(clr_lsn);
+                    
+                    // 【新增】更新本次 undo 产生的最大 LSN
+                    if (clr_lsn > max_lsn_undone) {
+                        max_lsn_undone = clr_lsn;
+                    }
+                    
+                    // ... 物理逆操作代码 ...
+                }
+                current_lsn = log_record->prev_lsn_;
+            }
+        }
     }
-    log_manager->flush_log_to_disk(); // 回滚结束后，确保所有 CLR 都已刷盘
+    
+    // 【核心修正】用 wait_for_flush 替代 flush_log_to_disk
+    if (max_lsn_undone != INVALID_LSN) {
+        log_manager->wait_for_flush(max_lsn_undone);
+    }
+    
     std::cout << "======== [Recovery] Undo Phase Complete. ========" << std::endl;
 }

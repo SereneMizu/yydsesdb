@@ -69,6 +69,9 @@ class DiskManager {
 
     void write_log(char *log_data, int size);
 
+    // 【新增】一个单独的、用于同步日志文件的函数
+    void sync_log();
+
     void SetLogFd(int log_fd) { log_fd_ = log_fd; }
 
     int GetLogFd() { return log_fd_; }

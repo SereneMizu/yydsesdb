@@ -215,10 +215,10 @@ struct AggrValue : public Value {
   char* data = nullptr;
   size_t length = 0;
     
-  AggrValue(const ColType& t, const char* val, int len): min_flag(false), max_flag(false), Value(t, val, len),  count_val(0) {
+  AggrValue(const ColType& t, const char* val, int len): Value(t, val, len),  min_flag(false), max_flag(false), count_val(0) {
   }
 
-  AggrValue(): min_flag(false), max_flag(false), Value(), count_val(0) {} // 确保基类也被正确初始化
+  AggrValue(): Value(), min_flag(false), max_flag(false), count_val(0) {} // 确保基类也被正确初始化
   
 };
 

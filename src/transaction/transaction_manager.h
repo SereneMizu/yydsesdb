@@ -48,10 +48,20 @@ struct VersionUndoLink {
 
 class TransactionManager{
 public:
-    explicit TransactionManager(LockManager *lock_manager, SmManager *sm_manager,
-                             ConcurrencyMode concurrency_mode = ConcurrencyMode::TWO_PHASE_LOCKING) {
+    // explicit TransactionManager(LockManager *lock_manager, SmManager *sm_manager,
+    //                          ConcurrencyMode concurrency_mode = ConcurrencyMode::TWO_PHASE_LOCKING) {
+    //     sm_manager_ = sm_manager;
+    //     lock_manager_ = lock_manager;
+    //     concurrency_mode_ = concurrency_mode;
+    // }
+    
+    // 【修改】更新构造函数，接收 BufferPoolManager*
+    explicit TransactionManager(LockManager *lock_manager, SmManager *sm_manager, 
+                              BufferPoolManager *buffer_pool_manager, // 新增参数
+                              ConcurrencyMode concurrency_mode = ConcurrencyMode::TWO_PHASE_LOCKING) {
         sm_manager_ = sm_manager;
         lock_manager_ = lock_manager;
+        buffer_pool_manager_ = buffer_pool_manager; // 保存指针
         concurrency_mode_ = concurrency_mode;
     }
     
@@ -162,6 +172,8 @@ private:
     Watermark running_txns_{0};             // 存储所有正在运行事务的读取时间戳，以便于垃圾回收，仅用于MVCC
 
     // ======================修改======================
+    // 【新增】保存 BufferPoolManager 的指针
+    BufferPoolManager *buffer_pool_manager_;
     // --- 【新增】用于检查点的锁和活跃事务计数器 ---
     std::mutex checkpoint_latch_;
     std::atomic<int> active_txn_count_{0};// 用于追踪活跃事务数量

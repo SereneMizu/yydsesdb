@@ -15,6 +15,8 @@ See the Mulan PSL v2 for more details. */
 #include <mutex>
 #include <vector>
 #include <iostream>
+#include <thread> // 【新增】
+#include <condition_variable> // 【新增】
 #include "log_defs.h"
 #include "common/config.h"
 #include "record/rm_defs.h"
@@ -569,12 +571,21 @@ public:
 /* 日志管理器，负责把日志写入日志缓冲区，以及把日志缓冲区中的内容写入磁盘中 */
 class LogManager {
 public:
-    LogManager(DiskManager* disk_manager) { disk_manager_ = disk_manager; }
-    
-    lsn_t add_log_to_buffer(LogRecord* log_record);
-    void flush_log_to_disk();
+    // LogManager(DiskManager* disk_manager) { disk_manager_ = disk_manager; }    
+    // 【修改】构造函数声明
+    LogManager(DiskManager* disk_manager);
+    // 【新增】析构函数
+    ~LogManager();
 
-    LogBuffer* get_log_buffer() { return &log_buffer_; }
+    lsn_t add_log_to_buffer(LogRecord* log_record);
+
+    // 【修改】这个函数现在由日志线程在内部调用，可以设为 private
+    // void flush_log_to_disk();
+
+    // 【新增】供事务调用的、等待日志刷盘的函数
+    void wait_for_flush(lsn_t lsn);
+
+    // LogBuffer* get_log_buffer() { return &log_buffer_; }
 
     // ======================修改======================
     // --- 新增方法 ---
@@ -588,12 +599,18 @@ public:
     void AddLsnToOffset(lsn_t lsn, int offset) { lsn_to_offset_[lsn] = offset; }
     // ===============================================
 
+    // 【新增】添加这个 getter 函数
+    lsn_t get_global_lsn() const { return global_lsn_.load(); }
+private:
+    // 【新增】日志线程的主循环函数
+    void run_logger_thread();
+
 private:    
     std::atomic<lsn_t> global_lsn_{0};  // 全局lsn，递增，用于为每条记录分发lsn
     std::mutex latch_;                  // 用于对log_buffer_的互斥访问
-    LogBuffer log_buffer_;              // 日志缓冲区
-    // lsn_t persist_lsn_;                 // 记录已经持久化到磁盘中的最后一条日志的日志号
-    std::atomic<lsn_t> persist_lsn_{INVALID_LSN};   // 记录已经持久化到磁盘中的最后一条日志的日志号
+    // LogBuffer log_buffer_;              // 日志缓冲区
+    lsn_t persist_lsn_{INVALID_LSN};      // 记录已经持久化到磁盘中的最后一条日志的日志号
+    // std::atomic<lsn_t> persist_lsn_{INVALID_LSN};   // 记录已经持久化到磁盘中的最后一条日志的日志号
     DiskManager* disk_manager_;
 
     // ======================修改======================
@@ -601,5 +618,18 @@ private:
     std::unordered_map<lsn_t, int> lsn_to_offset_; 
     // 用于追踪日志文件的当前总大小，以便计算新日志的绝对偏移量
     int log_file_offset_{0}; 
+
+    // 两个日志缓冲区，用于双缓冲技术，减少锁争用
+    std::unique_ptr<LogBuffer> log_buffer_a_;
+    std::unique_ptr<LogBuffer> log_buffer_b_;
+    LogBuffer* current_writing_buffer_; // 指向当前工作线程正在写入的缓冲区
+    LogBuffer* pending_flush_buffer_;   // 指向等待被日志线程刷盘的缓冲区
+
+    // 日志线程
+    std::thread logger_thread_;
+    std::atomic<bool> stop_logger_{false}; // 用于通知日志线程停止
+
+    // 用于日志线程和工作线程之间同步的条件变量
+    std::condition_variable cv_;
     // ===============================================
 }; 

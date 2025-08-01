@@ -281,8 +281,16 @@ void DiskManager::write_log(char *log_data, int size) {
         throw UnixError();
     }
 
-    // 【核心修正 C】强制将日志刷入物理磁盘，这是WAL协议和事务提交的关键
-    if (fsync(log_fd_) == -1) {
-        throw UnixError();
+    // // 【核心修正 C】强制将日志刷入物理磁盘，这是WAL协议和事务提交的关键
+    // if (fsync(log_fd_) == -1) {
+    //     throw UnixError();
+    // }
+}
+// 【新增】实现 sync_log 函数
+void DiskManager::sync_log() {
+    if (log_fd_ != -1) {
+        if (fsync(log_fd_) == -1) {
+            throw UnixError();
+        }
     }
 }

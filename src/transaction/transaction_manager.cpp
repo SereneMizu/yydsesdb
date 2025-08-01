@@ -106,17 +106,38 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
 
     // --- WAL 新增代码开始 ---
     // 1. 记录COMMIT日志
+    // if (log_manager != nullptr) {
+    //     CommitLogRecord log_record(txn->get_transaction_id());
+    //     log_record.prev_lsn_ = txn->get_prev_lsn(); // 链接上一条日志
+    //     lsn_t lsn = log_manager->add_log_to_buffer(&log_record);
+    //     txn->set_prev_lsn(lsn);
+
+    //     // 2. 【核心】强制将日志刷到磁盘以保证持久性
+    //     log_manager->flush_log_to_disk();
+    // }
+
+    // 1. 记录COMMIT日志
+    lsn_t current_lsn = INVALID_LSN;
     if (log_manager != nullptr) {
         CommitLogRecord log_record(txn->get_transaction_id());
-        log_record.prev_lsn_ = txn->get_prev_lsn(); // 链接上一条日志
-        lsn_t lsn = log_manager->add_log_to_buffer(&log_record);
-        txn->set_prev_lsn(lsn);
-
-        // 2. 【核心】强制将日志刷到磁盘以保证持久性
-        log_manager->flush_log_to_disk();
+        log_record.prev_lsn_ = txn->get_prev_lsn();
+        current_lsn = log_manager->add_log_to_buffer(&log_record);
+        txn->set_prev_lsn(current_lsn);
+    }
+    
+    // 【核心修改】不再自己调用 flush，而是等待日志线程完成刷盘
+    if (log_manager != nullptr) {
+        log_manager->wait_for_flush(current_lsn);
     }
     // --- WAL 新增代码结束 ---
     // ===============================================
+
+    // 【核心修正】刷写本事务产生的所有脏页
+    if (buffer_pool_manager_ != nullptr) {
+        for (const auto& page_id : *txn->get_dirty_pages()) {
+            buffer_pool_manager_->flush_page(page_id);
+        }
+    }
 
     // 释放写集合中的记录（这部分逻辑是清理内存，可以保留）
     auto write_set = txn->get_write_set();

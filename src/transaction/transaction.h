@@ -55,7 +55,7 @@ struct UndoLog {
 
 
 class Transaction {
-   public:
+  public:
     explicit Transaction(txn_id_t txn_id, IsolationLevel isolation_level = IsolationLevel::SERIALIZABLE)
         : state_(TransactionState::DEFAULT), isolation_level_(isolation_level), txn_id_(txn_id) {
         write_set_ = std::make_shared<std::deque<WriteRecord *>>();
@@ -127,8 +127,9 @@ class Transaction {
       // 添加 setter 和 getter 方法
       void set_bulk_load_mode(bool mode) { is_bulk_load_ = mode; }
       bool is_bulk_load() const { return is_bulk_load_; }
+      // 【新增】一个 public 方法来访问和修改这个集合
+      std::unordered_set<PageId, PageIdHash>* get_dirty_pages() { return &dirty_pages_; }
       // ===============================================
-
    private:
     bool txn_mode_;                   // 用于标识当前事务为显式事务还是单条SQL语句的隐式事务
     TransactionState state_;          // 事务状态
@@ -146,6 +147,8 @@ class Transaction {
     // ======================修改======================
     // 添加一个标志来识别是否为批量加载事务
     bool is_bulk_load_ = false;
+    // 【新增】一个集合，用于记录本事务弄脏的页面
+    std::unordered_set<PageId, PageIdHash> dirty_pages_;
     // ===============================================
 
   std::atomic<timestamp_t> read_ts_{0};
