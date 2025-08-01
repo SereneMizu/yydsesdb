@@ -397,7 +397,7 @@ int SmManager::get_table_cardinality(const std::string &tab_name) {
 }
 void SmManager::load_data(const std::string &tab_name, const std::string &path) {
     is_load = true;
-    TabMeta tab_ = db_.get_table(tab_name);
+    TabMeta &tab_ = db_.get_table(tab_name);
 
     int fd = open(path.c_str(), O_RDONLY);
     if (fd == -1) {
@@ -421,76 +421,115 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
     const char *line_start = data;
     const char *line_end = nullptr;
 
+    // 跳过表头
     line_end = std::strchr(line_start, '\n');
     if (line_end) line_start = line_end + 1;
 
     auto fh_ = fhs_.at(tab_name).get();
-    auto ixm = db_.tabs_[tab_name].indexes;
+    const auto &ixm = db_.tabs_[tab_name].indexes;
     std::vector<IxIndexHandle *> ix;
-    for (auto &index: ixm) {
+    ix.reserve(ixm.size());
+    for (const auto &index: ixm) {
         ix.emplace_back(ihs_.at(get_ix_manager()->get_index_name(tab_name, index.cols)).get());
     }
+    
+    // 预分配索引键缓冲区
+    std::vector<std::unique_ptr<char[]>> index_keys;
+    index_keys.reserve(ixm.size());
+    for (const auto &index: ixm) {
+        index_keys.emplace_back(std::make_unique<char[]>(index.col_tot_len));
+    }
+    
+    // 预分配记录缓冲区
+    const int record_size = fh_->get_file_hdr().record_size;
+    std::unique_ptr<char[]> rec_data = std::make_unique<char[]>(record_size);
+    
+    // 预分配临时字符串缓冲区
+    std::string temp_str;
+    temp_str.reserve(256);
+    
+    const size_t num_cols = tab_.cols.size();
+    
     while (line_start < data + size) {
         line_end = std::strchr(line_start, '\n');
         if (!line_end) line_end = data + size;
 
         const char *col_start = line_start;
         size_t col_index = 0;
-        RmRecord rec(fh_->get_file_hdr().record_size);
+        
+        // 清零记录缓冲区
+        memset(rec_data.get(), 0, record_size);
 
         for (const char *p = line_start; p <= line_end; ++p) {
             if (*p == ',' || p == line_end) {
-                if (col_index >= tab_.cols.size()) {
+                if (col_index >= num_cols) {
                     munmap(data, size);
                     throw std::runtime_error("Column count in file exceeds table definition");
                 }
 
                 const ColMeta &col_meta = tab_.cols[col_index];
-                Value val;
-
+                const size_t field_len = p - col_start;
+                
+                // 直接解析到记录缓冲区，避免Value对象创建
                 switch (col_meta.type) {
-                    case TYPE_INT:
-                        val.set_int(std::strtol(col_start, nullptr, 10));
+                    case TYPE_INT: {
+                        int int_val = 0;
+                        // 手工解析整数，比strtol更快
+                        bool negative = false;
+                        const char *num_start = col_start;
+                        if (*num_start == '-') {
+                            negative = true;
+                            num_start++;
+                        }
+                        for (const char *digit = num_start; digit < p; ++digit) {
+                            int_val = int_val * 10 + (*digit - '0');
+                        }
+                        if (negative) int_val = -int_val;
+                        memcpy(rec_data.get() + col_meta.offset, &int_val, sizeof(int));
                         break;
-                    case TYPE_FLOAT:
-                        val.set_float(std::strtof(col_start, nullptr));
+                    }
+                    case TYPE_FLOAT: {
+                        float float_val = std::strtof(col_start, nullptr);
+                        memcpy(rec_data.get() + col_meta.offset, &float_val, sizeof(float));
                         break;
-                    case TYPE_STRING:
-                        val.set_str(std::string(col_start, p - col_start));
+                    }
+                    case TYPE_STRING: {
+                        // 直接拷贝字符串，避免string对象创建
+                        size_t copy_len = std::min(field_len, static_cast<size_t>(col_meta.len));
+                        memcpy(rec_data.get() + col_meta.offset, col_start, copy_len);
+                        // 确保字符串以null结尾
+                        if (copy_len < col_meta.len) {
+                            memset(rec_data.get() + col_meta.offset + copy_len, 0, col_meta.len - copy_len);
+                        }
                         break;
+                    }
                     default:
                         munmap(data, size);
                         throw std::runtime_error("Unsupported column type");
                 }
-
-                if (col_meta.type != val.type) {
-                    munmap(data, size);
-                    throw RMDBError("类型不一致");
-                }
-                val.init_raw(col_meta.len);
-                memcpy(rec.data + col_meta.offset, val.raw->data, col_meta.len);
 
                 col_start = p + 1;
                 col_index++;
             }
         }
 
-        if (col_index != tab_.cols.size()) {
+        if (col_index != num_cols) {
             munmap(data, size);
             throw RMDBError("Column count in file does not match table definition");
         }
 
-        Rid rid = fh_->insert_record(rec.data, nullptr);
-        int i = 0;
-        for (auto &index: ixm) {
-            char node_key[index.col_tot_len];
+        Rid rid = fh_->insert_record(rec_data.get(), nullptr);
+        
+        // 批量处理索引插入
+        for (size_t i = 0; i < ixm.size(); ++i) {
+            const auto &index = ixm[i];
+            char *node_key = index_keys[i].get();
             int offset = 0;
-            for (size_t i = 0; i < index.col_num; ++i) {
-                memcpy(node_key + offset, rec.data + index.cols[i].offset, index.cols[i].len);
-                offset += index.cols[i].len;
+            for (size_t j = 0; j < index.col_num; ++j) {
+                memcpy(node_key + offset, rec_data.get() + index.cols[j].offset, index.cols[j].len);
+                offset += index.cols[j].len;
             }
             ix[i]->insert_entry(node_key, rid, nullptr);
-            i++;
         }
         line_start = line_end + 1;
     }
