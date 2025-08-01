@@ -402,6 +402,7 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
     int fd = open(path.c_str(), O_RDONLY);
     if (fd == -1) {
         std::cout<<"Failed to open file."<<std::endl;
+        throw RMDBError("打开文件失败");
         return;
     }
 
