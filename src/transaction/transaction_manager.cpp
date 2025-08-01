@@ -14,6 +14,7 @@ See the Mulan PSL v2 for more details. */
 #include "system/sm_manager.h"
 #include "recovery/log_manager.h" 
 #include "recovery/log_recovery.h" // 为了 create_log_record
+#include "storage/buffer_pool_manager.h"
 #include <fstream>
 
 
@@ -89,34 +90,99 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
  * @param {Transaction*} txn 需要提交的事务
  * @param {LogManager*} log_manager 日志管理器指针
  */
-void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
-    // Todo:
-    // 1. 如果存在未提交的写操作，提交所有的写操作
-    // 2. 释放所有锁
-    // 3. 释放事务相关资源，eg.锁集
-    // 4. 把事务日志刷入磁盘中
-    // 5. 更新事务状态
-    // 如果需要支持MVCC请在上述过程中添加代码
-    // std::unique_lock<std::mutex> lock(latch_); // <--- 添加此行
+// void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
+//     // Todo:
+//     // 1. 如果存在未提交的写操作，提交所有的写操作
+//     // 2. 释放所有锁
+//     // 3. 释放事务相关资源，eg.锁集
+//     // 4. 把事务日志刷入磁盘中
+//     // 5. 更新事务状态
+//     // 如果需要支持MVCC请在上述过程中添加代码
+//     // std::unique_lock<std::mutex> lock(latch_); // <--- 添加此行
 
-    // ======================修改======================
+//     // ======================修改======================
+//     if (txn == nullptr || txn->get_state() != TransactionState::GROWING) {
+//         return;
+//     }
+
+//     // --- WAL 新增代码开始 ---
+//     // 1. 记录COMMIT日志
+//     // if (log_manager != nullptr) {
+//     //     CommitLogRecord log_record(txn->get_transaction_id());
+//     //     log_record.prev_lsn_ = txn->get_prev_lsn(); // 链接上一条日志
+//     //     lsn_t lsn = log_manager->add_log_to_buffer(&log_record);
+//     //     txn->set_prev_lsn(lsn);
+
+//     //     // 2. 【核心】强制将日志刷到磁盘以保证持久性
+//     //     log_manager->flush_log_to_disk();
+//     // }
+
+//     // 1. 记录COMMIT日志
+//     lsn_t current_lsn = INVALID_LSN;
+//     if (log_manager != nullptr) {
+//         CommitLogRecord log_record(txn->get_transaction_id());
+//         log_record.prev_lsn_ = txn->get_prev_lsn();
+//         current_lsn = log_manager->add_log_to_buffer(&log_record);
+//         txn->set_prev_lsn(current_lsn);
+//     }
+    
+//     // 【核心修改】不再自己调用 flush，而是等待日志线程完成刷盘
+//     if (log_manager != nullptr) {
+//         log_manager->wait_for_flush(current_lsn);
+//     }
+//     // --- WAL 新增代码结束 ---
+//     // ===============================================
+
+//     // 【核心修正】刷写本事务产生的所有脏页
+//     if (buffer_pool_manager_ != nullptr) {
+//         for (const auto& page_id : *txn->get_dirty_pages()) {
+//             buffer_pool_manager_->flush_page(page_id);
+//         }
+//     }
+
+//     // 释放写集合中的记录（这部分逻辑是清理内存，可以保留）
+//     auto write_set = txn->get_write_set();
+//     while (!(write_set->empty())) {
+//         // ======================修改======================
+//         // 1. 先从集合中获取指向 WriteRecord 对象的指针
+//         WriteRecord* write_record = write_set->front();
+
+//         // 2. 将指针从集合中移除
+//         write_set->pop_front();
+
+//         // 3. 释放指针所指向的 WriteRecord 对象本身占用的内存
+//         delete write_record;
+//         // ===============================================
+//     }
+
+//     // 释放事务持有的所有锁
+//     auto lock_set = txn->get_lock_set();
+//     for (auto lock_set_it : *lock_set) {
+//         lock_manager_->unlock(txn, lock_set_it);
+//     }
+//     lock_set->clear();
+
+//     // ======================修改======================
+//     txn->set_state(TransactionState::COMMITTED);
+//     // ===============================================
+
+//     // ======================修改======================
+//     // --- 【新增】从事务表中移除并释放事务对象内存 ---
+//     {
+//         std::lock_guard<std::mutex> lock(latch_);
+//         txn_map.erase(txn->get_transaction_id());
+//     }
+//     // --- 减少活跃事务计数并释放内存 ---
+//     active_txn_count_--;
+//     delete txn;
+//     // ===============================================
+// }
+void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     if (txn == nullptr || txn->get_state() != TransactionState::GROWING) {
         return;
     }
 
-    // --- WAL 新增代码开始 ---
-    // 1. 记录COMMIT日志
-    // if (log_manager != nullptr) {
-    //     CommitLogRecord log_record(txn->get_transaction_id());
-    //     log_record.prev_lsn_ = txn->get_prev_lsn(); // 链接上一条日志
-    //     lsn_t lsn = log_manager->add_log_to_buffer(&log_record);
-    //     txn->set_prev_lsn(lsn);
-
-    //     // 2. 【核心】强制将日志刷到磁盘以保证持久性
-    //     log_manager->flush_log_to_disk();
-    // }
-
-    // 1. 记录COMMIT日志
+    // 阶段 1: 写入 COMMIT 日志记录
     lsn_t current_lsn = INVALID_LSN;
     if (log_manager != nullptr) {
         CommitLogRecord log_record(txn->get_transaction_id());
@@ -125,56 +191,47 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         txn->set_prev_lsn(current_lsn);
     }
     
-    // 【核心修改】不再自己调用 flush，而是等待日志线程完成刷盘
+    // 阶段 2: 等待日志刷盘以确保持久性。
+    // 此时不持有任何其他锁，只等待日志线程完成工作。
     if (log_manager != nullptr) {
         log_manager->wait_for_flush(current_lsn);
     }
-    // --- WAL 新增代码结束 ---
-    // ===============================================
-
-    // 【核心修正】刷写本事务产生的所有脏页
+    
+    // 阶段 3: 刷写本事务产生的所有脏页。
+    // 这个过程会独立地获取和释放 BufferPoolManager 的锁。
     if (buffer_pool_manager_ != nullptr) {
         for (const auto& page_id : *txn->get_dirty_pages()) {
             buffer_pool_manager_->flush_page(page_id);
         }
     }
 
-    // 释放写集合中的记录（这部分逻辑是清理内存，可以保留）
-    auto write_set = txn->get_write_set();
-    while (!(write_set->empty())) {
-        // ======================修改======================
-        // 1. 先从集合中获取指向 WriteRecord 对象的指针
-        WriteRecord* write_record = write_set->front();
-
-        // 2. 将指针从集合中移除
-        write_set->pop_front();
-
-        // 3. 释放指针所指向的 WriteRecord 对象本身占用的内存
-        delete write_record;
-        // ===============================================
-    }
-
-    // 释放事务持有的所有锁
+    // 阶段 4: 释放事务持有的所有锁。
+    // 这个过程会独立地获取和释放 LockManager 的锁。
     auto lock_set = txn->get_lock_set();
-    for (auto lock_set_it : *lock_set) {
-        lock_manager_->unlock(txn, lock_set_it);
+    for (auto lock_data_id : *lock_set) {
+        lock_manager_->unlock(txn, lock_data_id);
     }
     lock_set->clear();
-
-    // ======================修改======================
+    
+    // 阶段 5: 更新事务状态并清理资源
     txn->set_state(TransactionState::COMMITTED);
-    // ===============================================
 
-    // ======================修改======================
-    // --- 【新增】从事务表中移除并释放事务对象内存 ---
+    // 清理写集合
+    auto write_set = txn->get_write_set();
+    while (!write_set->empty()) {
+        WriteRecord* write_record = write_set->front();
+        write_set->pop_front();
+        delete write_record;
+    }
+
+    // 从全局事务表中移除
     {
         std::lock_guard<std::mutex> lock(latch_);
         txn_map.erase(txn->get_transaction_id());
     }
-    // --- 减少活跃事务计数并释放内存 ---
+    
     active_txn_count_--;
     delete txn;
-    // ===============================================
 }
 
 /**
