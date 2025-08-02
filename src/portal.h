@@ -138,7 +138,6 @@ class Portal {
             }
             case PORTAL_MULTI_QUERY: {
                 ql->run_mutli_query(portal->plan, context);
-
                 break;
             }
             case PORTAL_CMD_UTILITY: {
@@ -161,20 +160,25 @@ class Portal {
         }
         if (auto x = std::dynamic_pointer_cast<ProjectionPlan>(plan)) 
         {
+
             return std::make_unique<ProjectionExecutor>(convert_plan_executor(x->subplan_, context),
                                                         x->sel_cols_, x->is_agg_);
         }
         else if (auto x = std::dynamic_pointer_cast<ScanPlan>(plan)) 
         {
+
             if (x->tag == T_SeqScan) 
             {
+
                 return std::make_unique<SeqScanExecutor>(sm_manager_, x->tab_name_, x->conds_, context);
             } 
             else {
+
                 return std::make_unique<IndexScanExecutor>(sm_manager_, x->tab_name_, x->conds_, x->index_col_names_, context);
             }
         } else if (auto x = std::dynamic_pointer_cast<JoinPlan>(plan)) 
         {
+
             std::unique_ptr<AbstractExecutor> left = convert_plan_executor(x->left_, context);
             std::unique_ptr<AbstractExecutor> right = convert_plan_executor(x->right_, context);
             std::unique_ptr<AbstractExecutor> join;
@@ -194,10 +198,12 @@ class Portal {
         } 
         else if (auto x = std::dynamic_pointer_cast<SortPlan>(plan)) 
         {    
+
             return std::make_unique<SortExecutor>(convert_plan_executor(x->subplan_, context),
                                                   x->order_by_);
         }
         else if(auto x = std::dynamic_pointer_cast<AggPlan>(plan)) {
+
             return std::make_unique<AggExecutor>(convert_plan_executor(x->subplan_,context), x->agg_cols_, x->group_cols_, x->having_conds_,sm_manager_,context);
         }
         else if (auto x = std::dynamic_pointer_cast<LimitPlan>(plan)) { 

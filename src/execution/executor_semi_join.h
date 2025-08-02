@@ -28,7 +28,6 @@ class SemiJoinExecutor : public AbstractExecutor {
    public:
     SemiJoinExecutor(std::unique_ptr<AbstractExecutor> left, std::unique_ptr<AbstractExecutor> right,
                      std::vector<Condition> conds) {
-        std::cout << "进入 SemiJoinExecutor" << std::endl;
         left_ = std::move(left);
         right_ = std::move(right);
         len_ = left_->tupleLen() + right_->tupleLen();
@@ -46,7 +45,6 @@ class SemiJoinExecutor : public AbstractExecutor {
     }
 
     void beginTuple() override {
-        std::cout << "进入 SemiJoinExecutor::beginTuple" << std::endl;
         left_->beginTuple();
         right_->beginTuple();
         isend = left_->is_end();  // 左表空则直接结束
@@ -68,16 +66,13 @@ class SemiJoinExecutor : public AbstractExecutor {
                 }
             }
             if (matched) {
-                std::cout << "第一项匹配" << std::endl;
                 return;
             }
         }
-        std::cout << "第一项不匹配去找下一个匹配项" << std::endl;
         nextTuple();
     }
 
     void nextTuple() override {
-        std::cout << "进入 SemiJoinExecutor::nextTuple" << std::endl;
         if (isend) {
             return;
         }

@@ -182,6 +182,11 @@ class InsertLogRecord : public LogRecord {
         memcpy(table_name_, table_name.c_str(), table_name_size_);
         log_tot_len_ += sizeof(size_t) + table_name_size_;
     }
+    
+    // 析构函数释放动态分配的内存
+    ~InsertLogRecord() {
+        delete[] table_name_;
+    }
 
     // 把insert日志记录序列化到dest中
     void serialize(char* dest) const override {
