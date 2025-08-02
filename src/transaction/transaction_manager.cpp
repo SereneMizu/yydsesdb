@@ -259,7 +259,6 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
         }
         delete write_record;  // 释放WriteRecord对象内存
         write_set->pop_back();
-        delete write_record;
         delete context;
     }
 
