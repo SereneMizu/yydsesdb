@@ -593,8 +593,27 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
     // 这里需要根据实际系统架构获取TransactionManager实例
     // TransactionManager* txn_manager = get_transaction_manager();
     
-    // 同步批量插入函数 - 避免异步并发问题
-    auto sync_batch_insert = [&](std::shared_ptr<AsyncBatch> batch) -> void {
+    // 高效异步处理配置
+     const size_t MAX_CONCURRENT_BATCHES = std::min(std::thread::hardware_concurrency(), 8u); // 限制最大线程数
+     const bool ENABLE_ASYNC = true;
+     const size_t MAX_QUEUE_SIZE = MAX_CONCURRENT_BATCHES * 2; // 队列容量限制
+     
+     // 线程池和任务队列
+     std::queue<std::shared_ptr<AsyncBatch>> batch_queue;
+     std::mutex queue_mutex;
+     std::condition_variable queue_cv;
+     std::condition_variable producer_cv; // 生产者等待条件变量
+     std::atomic<bool> processing_complete{false};
+     std::atomic<size_t> active_workers{0};
+     std::atomic<bool> has_error{false};
+     std::string error_message;
+     std::vector<std::future<void>> worker_futures;
+     
+     // 用于保护共享资源的互斥锁
+     std::mutex insertion_mutex;
+    
+    // 线程安全的异步批量插入函数
+    auto async_batch_insert = [&](std::shared_ptr<AsyncBatch> batch, size_t thread_id) -> void {
         try {
             // 检查批次有效性
             if (!batch || batch->records.empty()) {
@@ -609,53 +628,146 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                 batch->rids.resize(batch_size);
             }
             
-            // 使用互斥锁保护文件句柄访问
-            std::lock_guard<std::mutex> lock(resource_mutex);
-            
             // 检查文件句柄有效性
-            if (!file_handle) {
-                throw std::runtime_error("File handle is null for table: " + tab_name);
-            }
-            
-            // 逐个插入记录
-            for (size_t i = 0; i < batch_size; ++i) {
-                // 检查记录有效性
-                if (!batch->records[i]) {
-                    throw std::runtime_error("Invalid record at index " + std::to_string(i));
-                }
-                
-                try {
-                    // 插入记录到表
-                    Rid rid = file_handle->insert_record(batch->records[i].get(), nullptr);
-                    batch->rids[i] = rid;
-                    
-                    // 高效批量更新索引
-                    if (i < batch->index_keys.size()) {
-                        const auto& record_index_keys = batch->index_keys[i];
-                        const size_t num_indexes = std::min(index_handles.size(), record_index_keys.size());
-                        
-                        for (size_t j = 0; j < num_indexes; ++j) {
-                            if (j < record_index_keys.size() && record_index_keys[j] && 
-                                j < index_handles.size() && index_handles[j]) {
-                                try {
-                                    index_handles[j]->insert_entry(record_index_keys[j].get(), rid, nullptr);
-                                } catch (const std::exception& idx_e) {
-                                    throw std::runtime_error("Index insertion failed for index " + std::to_string(j) + ": " + idx_e.what());
-                                }
-                            }
-                        }
-                    }
-                } catch (const std::exception& rec_e) {
-                    throw std::runtime_error("Record insertion failed at index " + std::to_string(i) + ": " + rec_e.what());
-                }
-            }
+             if (!file_handle) {
+                 throw std::runtime_error("File handle is null for table: " + tab_name);
+             }
+             
+             // 批量插入记录 - 使用批级别锁定提高效率
+              std::vector<Rid> batch_rids(batch_size);
+              
+              // 使用单个锁保护整个批次的插入操作
+              {
+                  std::lock_guard<std::mutex> lock(insertion_mutex);
+                  
+                  // 批量插入记录
+                  for (size_t i = 0; i < batch_size; ++i) {
+                      // 检查记录有效性
+                      if (!batch->records[i]) {
+                          throw std::runtime_error("Invalid record at index " + std::to_string(i));
+                      }
+                      
+                      try {
+                          // 插入记录到表
+                          Rid rid = file_handle->insert_record(batch->records[i].get(), nullptr);
+                          batch_rids[i] = rid;
+                          batch->rids[i] = rid;
+                      } catch (const std::exception& rec_e) {
+                          throw std::runtime_error("Record insertion failed at index " + std::to_string(i) + ": " + rec_e.what());
+                      }
+                  }
+                  
+                  // 批量更新索引
+                  for (size_t i = 0; i < batch_size; ++i) {
+                      if (i < batch->index_keys.size()) {
+                          const auto& record_index_keys = batch->index_keys[i];
+                          const size_t num_indexes = std::min(index_handles.size(), record_index_keys.size());
+                          
+                          for (size_t j = 0; j < num_indexes; ++j) {
+                              if (j < record_index_keys.size() && record_index_keys[j] && 
+                                  j < index_handles.size() && index_handles[j]) {
+                                  try {
+                                      index_handles[j]->insert_entry(record_index_keys[j].get(), batch_rids[i], nullptr);
+                                  } catch (const std::exception& idx_e) {
+                                      throw std::runtime_error("Index insertion failed for index " + std::to_string(j) + ": " + idx_e.what());
+                                  }
+                              }
+                          }
+                      }
+                  }
+              }
             
         } catch (const std::exception& e) {
-            throw std::runtime_error("Batch insertion error: " + std::string(e.what()));
+            throw std::runtime_error("Async batch insertion error: " + std::string(e.what()));
         } catch (...) {
-            throw std::runtime_error("Unknown error in batch insert");
+            throw std::runtime_error("Unknown error in async batch insert");
         }
     };
+    
+    // 工作线程函数
+     auto worker_thread = [&](size_t thread_id) {
+         active_workers.fetch_add(1);
+         
+         while (true) {
+             std::shared_ptr<AsyncBatch> batch;
+             
+             // 从队列获取批次
+             {
+                 std::unique_lock<std::mutex> lock(queue_mutex);
+                 queue_cv.wait(lock, [&] { return !batch_queue.empty() || processing_complete.load() || has_error.load(); });
+                 
+                 if (has_error.load() || (batch_queue.empty() && processing_complete.load())) {
+                     break;
+                 }
+                 
+                 if (!batch_queue.empty()) {
+                     batch = batch_queue.front();
+                     batch_queue.pop();
+                     
+                     // 通知生产者可以继续添加批次
+                     producer_cv.notify_one();
+                 }
+             }
+             
+             // 处理批次
+             if (batch) {
+                 try {
+                     async_batch_insert(batch, thread_id);
+                 } catch (const std::exception& e) {
+                     // 设置错误状态
+                     {
+                         std::lock_guard<std::mutex> lock(queue_mutex);
+                         if (!has_error.load()) {
+                             has_error.store(true);
+                             error_message = e.what();
+                         }
+                     }
+                     queue_cv.notify_all();
+                     producer_cv.notify_all();
+                     break;
+                 }
+             }
+         }
+         
+         active_workers.fetch_sub(1);
+     };
+    
+    // 启动工作线程
+    if (ENABLE_ASYNC && MAX_CONCURRENT_BATCHES > 1) {
+        for (size_t i = 0; i < MAX_CONCURRENT_BATCHES; ++i) {
+            worker_futures.emplace_back(std::async(std::launch::async, worker_thread, i));
+        }
+    }
+    
+    // 批次提交函数
+     auto submit_batch = [&](std::shared_ptr<AsyncBatch> batch) {
+         if (ENABLE_ASYNC && MAX_CONCURRENT_BATCHES > 1) {
+             // 检查是否有错误
+             if (has_error.load()) {
+                 throw std::runtime_error("Previous batch processing error: " + error_message);
+             }
+             
+             // 异步处理 - 使用背压控制
+             {
+                 std::unique_lock<std::mutex> lock(queue_mutex);
+                 
+                 // 等待队列有空间
+                 producer_cv.wait(lock, [&] { 
+                     return batch_queue.size() < MAX_QUEUE_SIZE || has_error.load(); 
+                 });
+                 
+                 if (has_error.load()) {
+                     throw std::runtime_error("Batch processing error: " + error_message);
+                 }
+                 
+                 batch_queue.push(batch);
+             }
+             queue_cv.notify_one();
+         } else {
+             // 同步处理
+             async_batch_insert(batch, 0);
+         }
+     };
     
     // 使用strchr快速跳过第一行（表头）
     char* line_start = file_data;
@@ -922,12 +1034,12 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         
         // 检查是否需要提交当前批次
         if (batch_record_count >= BATCH_SIZE) {
-            // 使用同步批量插入处理
+            // 使用异步批量插入处理
             try {
-                sync_batch_insert(current_batch);
+                submit_batch(current_batch);
             } catch (const std::exception& e) {
                 munmap(file_data, file_size);
-                throw std::runtime_error("Batch insertion error: " + std::string(e.what()));
+                throw std::runtime_error("Batch submission error: " + std::string(e.what()));
             }
             
             // 创建新批次
@@ -942,14 +1054,44 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
     // 处理最后一个不完整的批次
     if (batch_record_count > 0) {
         try {
-            sync_batch_insert(current_batch);
+            submit_batch(current_batch);
         } catch (const std::exception& e) {
             munmap(file_data, file_size);
-            throw std::runtime_error("Final batch insertion error: " + std::string(e.what()));
+            throw std::runtime_error("Final batch submission error: " + std::string(e.what()));
         }
     }
     
-    // 所有批次处理完成，无需等待异步任务
+    // 等待所有异步任务完成
+     if (ENABLE_ASYNC && MAX_CONCURRENT_BATCHES > 1) {
+         // 通知所有工作线程完成
+         {
+             std::lock_guard<std::mutex> lock(queue_mutex);
+             processing_complete.store(true);
+         }
+         queue_cv.notify_all();
+         producer_cv.notify_all();
+         
+         // 等待所有工作线程完成
+         for (auto& future : worker_futures) {
+             try {
+                 future.get();
+             } catch (const std::exception& e) {
+                 munmap(file_data, file_size);
+                 throw std::runtime_error("Worker thread error: " + std::string(e.what()));
+             }
+         }
+         
+         // 检查是否有处理错误
+         if (has_error.load()) {
+             munmap(file_data, file_size);
+             throw std::runtime_error("Async processing error: " + error_message);
+         }
+         
+         // 确保所有工作线程都已退出
+         while (active_workers.load() > 0) {
+             std::this_thread::sleep_for(std::chrono::milliseconds(1));
+         }
+     }
     
     // 清理内存映射
     munmap(file_data, file_size);
@@ -964,7 +1106,8 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
      std::cout << "处理时间: " << duration.count() << " 毫秒" << std::endl;
      std::cout << "处理速度: " << static_cast<int>(records_per_second) << " 记录/秒" << std::endl;
      std::cout << "批次大小: " << BATCH_SIZE << std::endl;
-     std::cout << "处理模式: 同步批量处理" << std::endl;
+     std::cout << "处理模式: " << (ENABLE_ASYNC && MAX_CONCURRENT_BATCHES > 1 ? "异步并行处理" : "同步批量处理") << std::endl;
+     std::cout << "工作线程数: " << (ENABLE_ASYNC && MAX_CONCURRENT_BATCHES > 1 ? MAX_CONCURRENT_BATCHES : 1) << std::endl;
      std::cout << "内存池大小: " << POOL_SIZE << std::endl;
      std::cout << "索引数量: " << index_handles.size() << std::endl;
 }
