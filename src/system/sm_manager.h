@@ -94,5 +94,7 @@ class SmManager {
 
     void set_output_file(bool open_type);
 
+private:
+    bool is_load = false;  // 标识是否正在进行数据加载
 
 };

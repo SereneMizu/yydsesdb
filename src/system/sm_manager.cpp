@@ -23,6 +23,8 @@ See the Mulan PSL v2 for more details. */
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <immintrin.h>  // SIMD支持
+#include <cstring>
 
 #include "index/ix.h"
 #include "record/rm.h"
@@ -401,8 +403,11 @@ int SmManager::get_table_cardinality(const std::string &tab_name) {
     return total_records;
 }
 void SmManager::load_data(const std::string &tab_name, const std::string &path) {
+
+    
     // 检查表是否存在
     if (!db_.is_table(tab_name)) {
+
         throw TableNotFoundError(tab_name);
     }
     
@@ -413,18 +418,17 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
     // 使用mmap进行零拷贝文件读取
     int fd = open(path.c_str(), O_RDONLY);
     if (fd == -1) {
+
         throw std::runtime_error("Cannot open CSV file: " + path);
     }
     
-    struct stat file_stat;
-    if (fstat(fd, &file_stat) == -1) {
-        close(fd);
-        throw std::runtime_error("Cannot get file size: " + path);
-    }
+    // 简化的文件大小获取方法
+    size_t file_size = lseek(fd, 0, SEEK_END);
+    lseek(fd, 0, SEEK_SET);
     
-    size_t file_size = file_stat.st_size;
     if (file_size == 0) {
         close(fd);
+
         return;
     }
     
@@ -432,8 +436,12 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
     char* file_data = static_cast<char*>(mmap(nullptr, file_size, PROT_READ, MAP_PRIVATE, fd, 0));
     if (file_data == MAP_FAILED) {
         close(fd);
+
         throw std::runtime_error("Cannot mmap file: " + path);
     }
+    
+    // 关闭文件描述符（mmap后不再需要）
+    close(fd);
     
     // 计算记录大小和列信息
     int record_size = 0;
@@ -457,62 +465,104 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
     }
     size_t pool_index = 0;
     
-    // 预分配索引键缓冲区
+    // 预先获取所有索引句柄，避免重复查找
+    std::vector<IxIndexHandle*> index_handles;
     std::vector<std::unique_ptr<char[]>> index_keys;
     for (const auto &index : table.indexes) {
+        index_handles.emplace_back(ihs_.at(ix_manager_->get_index_name(tab_name, index.cols)).get());
         index_keys.emplace_back(std::make_unique<char[]>(index.col_tot_len));
     }
     
-    // 快速跳过第一行（表头）
-    char* current = file_data;
-    char* end = file_data + file_size;
-    
-    // 跳过第一行
-    while (current < end && *current != '\n') {
-        ++current;
+    // 使用strchr快速跳过第一行（表头）
+    char* line_start = file_data;
+    char* line_end = std::strchr(line_start, '\n');
+    if (line_end) {
+        line_start = line_end + 1;
     }
-    if (current < end) ++current; // 跳过换行符
     
-    // 预分配字段缓冲区
-    std::vector<const char*> field_starts;
-    std::vector<size_t> field_lengths;
-    field_starts.reserve(table.cols.size());
-    field_lengths.reserve(table.cols.size());
+    char* data_end = file_data + file_size;
+    
+    // 预分配固定大小字段缓冲区，避免动态分配
+    const size_t MAX_COLS = 64;  // 假设最多64列
+    const char* field_starts[MAX_COLS];
+    size_t field_lengths[MAX_COLS];
+    size_t num_cols = table.cols.size();
+    
+    // 预计算列信息以减少运行时开销
+    int col_lens[MAX_COLS];
+    for (size_t i = 0; i < num_cols; ++i) {
+        col_lens[i] = table.cols[i].len;
+    }
     
     // 逐行处理
-    while (current < end) {
-        char* line_start = current;
-        char* line_end = current;
-        
-        // 找到行结束
-        while (line_end < end && *line_end != '\n' && *line_end != '\r') {
-            ++line_end;
+    while (line_start < data_end) {
+        // 使用strchr快速查找行结束
+        line_end = std::strchr(line_start, '\n');
+        if (!line_end) {
+            line_end = data_end;
         }
         
         if (line_end == line_start) {
             // 空行，跳过
-            current = line_end + 1;
+            line_start = line_end + 1;
             continue;
         }
         
-        // 零拷贝字段解析
-        field_starts.clear();
-        field_lengths.clear();
-        
+        // 高性能字段解析
+        size_t field_count = 0;
         char* field_start = line_start;
         char* pos = line_start;
         
-        while (pos <= line_end) {
+        // 使用SIMD加速逗号查找（如果行足够长）
+        if (line_end - line_start >= 16) {
+            __m128i comma_vec = _mm_set1_epi8(',');
+            char* simd_pos = line_start;
+            char* simd_end = line_end - 15;
+            
+            while (simd_pos < simd_end && field_count < num_cols - 1) {
+                __m128i data = _mm_loadu_si128((__m128i*)simd_pos);
+                __m128i cmp = _mm_cmpeq_epi8(data, comma_vec);
+                int mask = _mm_movemask_epi8(cmp);
+                
+                if (mask != 0) {
+                    // 找到逗号，处理字段
+                    int offset = __builtin_ctz(mask);
+                    pos = simd_pos + offset;
+                    
+                    // 快速去除前后空格
+                    char* start = field_start;
+                    char* finish = pos - 1;
+                    
+                    // 优化的空格跳过
+                    while (start <= finish && (*start <= ' ')) ++start;
+                    while (finish >= start && (*finish <= ' ')) --finish;
+                    
+                    field_starts[field_count] = start;
+                    field_lengths[field_count] = finish >= start ? finish - start + 1 : 0;
+                    field_count++;
+                    
+                    field_start = pos + 1;
+                    simd_pos = pos + 1;
+                } else {
+                    simd_pos += 16;
+                }
+            }
+            pos = simd_pos;
+        }
+        
+        // 处理剩余部分（标量方式）
+        while (pos <= line_end && field_count < num_cols) {
             if (pos == line_end || *pos == ',') {
-                // 去除前后空格
+                // 快速去除前后空格
                 char* start = field_start;
                 char* finish = pos - 1;
                 
-                while (start <= finish && (*start == ' ' || *start == '\t')) ++start;
-                while (finish >= start && (*finish == ' ' || *finish == '\t')) --finish;
+                while (start <= finish && (*start <= ' ')) ++start;
+                while (finish >= start && (*finish <= ' ')) --finish;
                 
-                field_starts.push_back(start);
-                field_lengths.push_back(finish >= start ? finish - start + 1 : 0);
+                field_starts[field_count] = start;
+                field_lengths[field_count] = finish >= start ? finish - start + 1 : 0;
+                field_count++;
                 
                 field_start = pos + 1;
             }
@@ -520,9 +570,8 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         }
         
         // 检查列数
-        if (field_starts.size() != table.cols.size()) {
+        if (field_count != num_cols) {
             munmap(file_data, file_size);
-            close(fd);
             throw std::runtime_error("CSV column count does not match table schema");
         }
         
@@ -540,7 +589,7 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         
         // 极速数据转换
         bool conversion_error = false;
-        for (size_t i = 0; i < table.cols.size() && !conversion_error; ++i) {
+        for (size_t i = 0; i < num_cols && !conversion_error; ++i) {
             char *dest = record_buf + col_offsets[i];
             const char* src = field_starts[i];
             size_t len = field_lengths[i];
@@ -594,21 +643,89 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                         break;
                     }
                     
-                    // 快速浮点数解析
-                    char temp_buf[32];
-                    if (len < sizeof(temp_buf)) {
-                        memcpy(temp_buf, src, len);
-                        temp_buf[len] = '\0';
-                        *reinterpret_cast<float*>(dest) = strtof(temp_buf, nullptr);
-                    } else {
-                        conversion_error = true;
+                    // 超高速浮点数解析
+                    float value = 0.0f;
+                    bool negative = false;
+                    const char* p = src;
+                    const char* p_end = src + len;
+                    
+                    if (p < p_end && *p == '-') {
+                        negative = true;
+                        ++p;
+                    } else if (p < p_end && *p == '+') {
+                        ++p;
                     }
+                    
+                    // 解析整数部分
+                    while (p < p_end && *p >= '0' && *p <= '9') {
+                        value = value * 10.0f + (*p - '0');
+                        ++p;
+                    }
+                    
+                    // 解析小数部分
+                    if (p < p_end && *p == '.') {
+                        ++p;
+                        float decimal_place = 0.1f;
+                        while (p < p_end && *p >= '0' && *p <= '9') {
+                            value += (*p - '0') * decimal_place;
+                            decimal_place *= 0.1f;
+                            ++p;
+                        }
+                    }
+                    
+                    // 处理科学计数法
+                    if (p < p_end && (*p == 'e' || *p == 'E')) {
+                        ++p;
+                        bool exp_negative = false;
+                        if (p < p_end && *p == '-') {
+                            exp_negative = true;
+                            ++p;
+                        } else if (p < p_end && *p == '+') {
+                            ++p;
+                        }
+                        
+                        int exponent = 0;
+                        while (p < p_end && *p >= '0' && *p <= '9') {
+                            exponent = exponent * 10 + (*p - '0');
+                            ++p;
+                        }
+                        
+                        if (exp_negative) exponent = -exponent;
+                        
+                        // 快速幂运算
+                        float exp_value = 1.0f;
+                        float base = 10.0f;
+                        int abs_exp = exponent < 0 ? -exponent : exponent;
+                        
+                        while (abs_exp > 0) {
+                            if (abs_exp & 1) exp_value *= base;
+                            base *= base;
+                            abs_exp >>= 1;
+                        }
+                        
+                        if (exponent < 0) {
+                            value /= exp_value;
+                        } else {
+                            value *= exp_value;
+                        }
+                    }
+                    
+                    if (negative) value = -value;
+                    *reinterpret_cast<float*>(dest) = value;
                     break;
                 }
                 case TYPE_STRING: {
-                    size_t copy_len = std::min(len, static_cast<size_t>(table.cols[i].len));
+                    size_t copy_len = std::min(len, static_cast<size_t>(col_lens[i]));
                     if (copy_len > 0) {
-                        memcpy(dest, src, copy_len);
+                        // 使用更快的字符串拷贝
+                        if (copy_len <= 8) {
+                            // 小字符串直接拷贝
+                            for (size_t j = 0; j < copy_len; ++j) {
+                                dest[j] = src[j];
+                            }
+                        } else {
+                            memcpy(dest, src, copy_len);
+                        }
                     }
                     break;
                 }
@@ -625,7 +742,6 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                 delete[] record_buf;
             }
             munmap(file_data, file_size);
-            close(fd);
             throw std::runtime_error("Data conversion error");
         }
         
@@ -633,10 +749,9 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         try {
             Rid rid = file_handle->insert_record(record_buf, nullptr);
             
-            // 更新索引
+            // 使用预先获取的索引句柄更新索引
             for (size_t idx_num = 0; idx_num < table.indexes.size(); ++idx_num) {
                 const auto &index = table.indexes[idx_num];
-                auto index_handle = ihs_.at(ix_manager_->get_index_name(tab_name, index.cols)).get();
                 
                 char* key = index_keys[idx_num].get();
                 int key_offset = 0;
@@ -645,7 +760,7 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                     key_offset += index_col.len;
                 }
                 
-                index_handle->insert_entry(key, rid, nullptr);
+                index_handles[idx_num]->insert_entry(key, rid, nullptr);
             }
         } catch (const std::exception &e) {
             if (pool_index <= record_pool.size()) {
@@ -654,7 +769,6 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                 delete[] record_buf;
             }
             munmap(file_data, file_size);
-            close(fd);
             throw std::runtime_error("Error inserting record: " + std::string(e.what()));
         }
         
@@ -666,15 +780,11 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         }
         
         // 移动到下一行
-        current = line_end;
-        while (current < end && (*current == '\n' || *current == '\r')) {
-            ++current;
-        }
+        line_start = line_end + 1;
     }
     
     // 清理资源
     munmap(file_data, file_size);
-    close(fd);
 }
 
 
