@@ -244,9 +244,9 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                 break;
             }
             case WType::DELETE_TUPLE: {
-                // 回滚删除
-                fh->insert_record(write_record_data, context);
-
+                // 回滚删除：在MVCC模式下，删除是逻辑删除，原记录仍存在
+                // 只需要移除undo log，不需要插入新记录
+                // fh->insert_record(write_record_data, context); // 注释掉，避免重复记录
                 break;
             }
             case WType::UPDATE_TUPLE: {
@@ -610,6 +610,7 @@ bool TransactionManager::CheckSelfDuplicateInsert(Transaction* current_txn, cons
  * @return true表示存在写入冲突，false表示无冲突
  */
 bool TransactionManager::CheckWriteConflict(Transaction* txn, Rid rid) {
+    // 首先检查版本链中是否有其他事务正在进行的操作
     auto version_link = GetVersionLink(rid);
     if (version_link.has_value()) {
         if (version_link->in_progress_) {
@@ -626,6 +627,23 @@ bool TransactionManager::CheckWriteConflict(Transaction* txn, Rid rid) {
             }
         }
     }
+    
+    // 检查其他活跃事务是否正在对同一记录进行写操作
+    std::unique_lock<std::mutex> lock(latch_);
+    for (auto& txn_pair : txn_map) {
+        if (txn_pair.first != txn->get_transaction_id()) {
+            auto write_set = txn_pair.second->get_write_set();
+            for (auto& write_record : *write_set) {
+                if (write_record->GetRid() == rid && 
+                    (write_record->GetWriteType() == WType::DELETE_TUPLE ||
+                     write_record->GetWriteType() == WType::UPDATE_TUPLE ||
+                     write_record->GetWriteType() == WType::DELETE_INTENT)) {
+                    return true;
+                }
+            }
+        }
+    }
+    
     return false;
 }
 
@@ -687,6 +705,17 @@ std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, 
                 return std::nullopt;
             }
             return record;
+        }
+
+        // 检查版本是否还在进行中（未提交）
+        if (version_link->in_progress_) {
+            // 对于进行中的事务，其修改对其他事务不可见
+            // 应该跳过这个版本，查看更早的版本
+            if (undo_log.operation_type_ == WType::INSERT_TUPLE) {
+                return std::nullopt;
+            }
+            return findVisibleVersion(*undo_log.tuple_test_,
+                                      VersionUndoLink::FromOptionalUndoLink(undo_log.prev_version_));
         }
 
         bool is_creator_visible = (undo_log.ts_ != INVALID_TIMESTAMP && undo_log.ts_ <= read_ts);

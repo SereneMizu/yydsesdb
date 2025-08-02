@@ -39,6 +39,11 @@ class DeleteExecutor : public AbstractExecutor {
     std::unique_ptr<RmRecord> Next() override {
         if (context_->txn_ && context_->txn_mgr_ &&
             context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+            // 检查是否有其他事务对同一表有删除意图
+            if (context_->txn_mgr_->CheckDeleteIntentConflict(context_->txn_, tab_name_)) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
+            
             // 创建一个虚拟的Rid来表示删除意图
             Rid intent_rid;
             intent_rid.page_no = -1;  // 使用特殊值表示这是删除意图
