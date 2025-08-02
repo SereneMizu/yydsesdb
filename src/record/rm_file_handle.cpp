@@ -124,10 +124,8 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
         RmRecord current_record(file_hdr_.record_size, slot);
         context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::DELETE_TUPLE);
 
-        bool should_release = page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page;
-        Bitmap::reset(page_handle.bitmap, rid.slot_no);
-        page_handle.page_hdr->num_records--;
-        if (should_release) release_page_handle(page_handle);
+        // MVCC模式下的逻辑删除：只创建undo log，不修改bitmap和记录数量
+        // 记录的可见性通过GetVisibleVersion方法来判断
         
         return;
     }
