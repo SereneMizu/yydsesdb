@@ -9,6 +9,8 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 #include "rm_file_handle.h"
 
+#include "transaction/transaction_manager.h"
+
 /**
  * @description: 获取当前表中记录号为rid的记录
  * @param {Rid&} rid 记录号，指定记录的位置
@@ -20,7 +22,20 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
     // 1. 获取指定记录所在的page handle
     // 2. 初始化一个指向RmRecord的指针（赋值其内部的data和size）
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
-    return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+    auto current_record = std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+
+    if (context->txn_ && context->txn_mgr_ &&
+        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        auto visible_record = context->txn_mgr_->GetVisibleVersion(context->txn_, rid, *current_record);
+        if (visible_record.has_value()) {
+            return std::make_unique<RmRecord>(visible_record.value());
+        } else {
+            // 记录对当前事务不可见（已被删除）
+            return nullptr;
+        }
+    }
+
+    return current_record;
 }
 
 /**
@@ -47,7 +62,21 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
         // 满了
         file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
     }
-    return Rid{page_handle.page->get_page_id().page_no, slot_no};
+
+    Rid new_rid{page_handle.page->get_page_id().page_no, slot_no};
+
+    if (context && context->txn_ && context->txn_mgr_ &&
+        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        if (context->txn_mgr_->CheckWriteConflict(context->txn_, new_rid)) {
+            throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::UPGRADE_CONFLICT);
+        }
+        RmRecord empty_record;
+        empty_record.size = 0;
+        empty_record.data = nullptr;
+        context->txn_mgr_->CreateUndoLog(context->txn_, new_rid, empty_record, WType::INSERT_TUPLE);
+    }
+
+    return new_rid;
 }
 
 /**
@@ -77,7 +106,32 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
     // 1. 获取指定记录所在的page handle
     // 2. 更新page_handle.page_hdr中的数据结构
     // 注意考虑删除一条记录后页面未满的情况，需要调用release_page_handle()
+
+    bool is_physical_delete = (context != nullptr && context->force_physical_delete_) ||
+                              (context != nullptr && context->txn_mgr_ && context->txn_mgr_->get_concurrency_mode() != ConcurrencyMode::MVCC) ||
+                              (context != nullptr && context->is_rollback_);
+
+    if (!is_physical_delete && context && context->txn_ && !context->is_rollback_) {
+        if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
+            throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+        }
+
+        RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+        char* slot = page_handle.get_slot(rid.slot_no);
+        if (slot == nullptr || !Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
+            return;
+        }
+        RmRecord current_record(file_hdr_.record_size, slot);
+        context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::DELETE_TUPLE);
+
+        return;
+    }
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+    // 检查记录位图，如果记录不存在，直接返回
+    if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
+        return;
+    }
+
     bool should_release = page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page;
 
     Bitmap::reset(page_handle.bitmap, rid.slot_no);
@@ -96,6 +150,31 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
     // Todo:
     // 1. 获取指定记录所在的page handle
     // 2. 更新记录
+
+    if (context->txn_ && context->txn_mgr_ && !context->is_rollback_ &&
+        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
+            throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+        }
+
+        if (!context->is_rollback_) {
+            auto version_link = context->txn_mgr_->GetVersionLink(rid);
+            bool need_create_undo = true;
+
+            if (version_link.has_value() && version_link->prev_.IsValid() &&
+                version_link->prev_.prev_txn_ == context->txn_->get_transaction_id()) {
+                need_create_undo = false;
+            }
+
+            if (need_create_undo) {
+                RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+                char* slot = page_handle.get_slot(rid.slot_no);
+                RmRecord current_record(file_hdr_.record_size, slot);
+                context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::UPDATE_TUPLE);
+            }
+        }
+    }
+
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     char* slot = page_handle.get_slot(rid.slot_no);
     memcpy(slot, buf, file_hdr_.record_size);
