@@ -57,5 +57,3 @@ static const std::string REPLACER_TYPE = "LRU";
 static const std::string DB_META_NAME = "db.meta";
 
 inline bool write_position_output = true;
-
-inline bool is_load = true;

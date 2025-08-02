@@ -93,4 +93,6 @@ class SmManager {
     void load_data(const std::string& tab_name, const std::string& path);
 
     void set_output_file(bool open_type);
+
+
 };
