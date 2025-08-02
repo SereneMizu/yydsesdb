@@ -30,6 +30,72 @@ See the Mulan PSL v2 for more details. */
 #include "record/rm.h"
 #include "record_printer.h"
 
+// 高性能浮点数解析函数
+static float fast_strtof(const char* p) {
+    double result = 0.0;
+    bool negative = false;
+    if (*p == '-') {
+        negative = true;
+        ++p;
+    }
+    
+    // 整数部分
+    while (*p >= '0' && *p <= '9') {
+        result = (result * 10.0) + (*p - '0');
+        ++p;
+    }
+    
+    // 小数部分
+    if (*p == '.') {
+        ++p;
+        double fraction = 0.0;
+        double scale = 0.1;
+        while (*p >= '0' && *p <= '9') {
+            fraction += (*p - '0') * scale;
+            scale *= 0.1;
+            ++p;
+        }
+        result += fraction;
+    }
+    
+    // 指数部分
+    if (*p == 'e' || *p == 'E') {
+        ++p;
+        bool exp_negative = false;
+        if (*p == '-') {
+            exp_negative = true;
+            ++p;
+        } else if (*p == '+') {
+            ++p;
+        }
+        
+        int exponent = 0;
+        while (*p >= '0' && *p <= '9') {
+            exponent = exponent * 10 + (*p - '0');
+            ++p;
+        }
+        
+        // 快速幂运算
+        double exp_value = 1.0;
+        double base = 10.0;
+        int abs_exp = exp_negative ? exponent : exponent;
+        
+        if (exp_negative) {
+            for (int i = 0; i < abs_exp; ++i) {
+                exp_value *= 0.1;
+            }
+        } else {
+            for (int i = 0; i < abs_exp; ++i) {
+                exp_value *= 10.0;
+            }
+        }
+        
+        result *= exp_value;
+    }
+    
+    return static_cast<float>(negative ? -result : result);
+}
+
 /**
  * @description: 判断是否为一个文件夹
  * @return {bool} 返回是否为一个文件夹
@@ -643,75 +709,13 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                         break;
                     }
                     
-                    // 超高速浮点数解析
-                    float value = 0.0f;
-                    bool negative = false;
-                    const char* p = src;
-                    const char* p_end = src + len;
+                    // 使用优化的fast_strtof函数进行浮点数解析
+                    char temp_buffer[64]; // 临时缓冲区，足够存储大部分浮点数
+                    size_t copy_len = std::min(len, sizeof(temp_buffer) - 1);
+                    memcpy(temp_buffer, src, copy_len);
+                    temp_buffer[copy_len] = '\0'; // 确保字符串以null结尾
                     
-                    if (p < p_end && *p == '-') {
-                        negative = true;
-                        ++p;
-                    } else if (p < p_end && *p == '+') {
-                        ++p;
-                    }
-                    
-                    // 解析整数部分
-                    while (p < p_end && *p >= '0' && *p <= '9') {
-                        value = value * 10.0f + (*p - '0');
-                        ++p;
-                    }
-                    
-                    // 解析小数部分
-                    if (p < p_end && *p == '.') {
-                        ++p;
-                        float decimal_place = 0.1f;
-                        while (p < p_end && *p >= '0' && *p <= '9') {
-                            value += (*p - '0') * decimal_place;
-                            decimal_place *= 0.1f;
-                            ++p;
-                        }
-                    }
-                    
-                    // 处理科学计数法
-                    if (p < p_end && (*p == 'e' || *p == 'E')) {
-                        ++p;
-                        bool exp_negative = false;
-                        if (p < p_end && *p == '-') {
-                            exp_negative = true;
-                            ++p;
-                        } else if (p < p_end && *p == '+') {
-                            ++p;
-                        }
-                        
-                        int exponent = 0;
-                        while (p < p_end && *p >= '0' && *p <= '9') {
-                            exponent = exponent * 10 + (*p - '0');
-                            ++p;
-                        }
-                        
-                        if (exp_negative) exponent = -exponent;
-                        
-                        // 快速幂运算
-                        float exp_value = 1.0f;
-                        float base = 10.0f;
-                        int abs_exp = exponent < 0 ? -exponent : exponent;
-                        
-                        while (abs_exp > 0) {
-                            if (abs_exp & 1) exp_value *= base;
-                            base *= base;
-                            abs_exp >>= 1;
-                        }
-                        
-                        if (exponent < 0) {
-                            value /= exp_value;
-                        } else {
-                            value *= exp_value;
-                        }
-                    }
-                    
-                    if (negative) value = -value;
-                    *reinterpret_cast<float*>(dest) = value;
+                    *reinterpret_cast<float*>(dest) = fast_strtof(temp_buffer);
                     break;
                 }
                 case TYPE_STRING: {
