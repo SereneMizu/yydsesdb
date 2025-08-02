@@ -25,7 +25,10 @@ enum LogType : int {
     DELETE,
     begin,
     commit,
-    ABORT
+    ABORT,
+    // Add new log types for index operations
+    APPLY_INSERT, // Represents an insert operation on an index
+    APPLY_DELETE  // Represents a delete operation on an index
 };
 static std::string LogTypeStr[] = {
     "UPDATE",
@@ -33,7 +36,10 @@ static std::string LogTypeStr[] = {
     "DELETE",
     "BEGIN",
     "COMMIT",
-    "ABORT"};
+    "ABORT",
+    "APPLY_INSERT",
+    "APPLY_DELETE"
+};
 
 class LogRecord {
    public:
@@ -364,8 +370,87 @@ class UpdateLogRecord : public LogRecord {
     size_t table_name_size_;  // 表名称的大小
 };
 
-/* 日志缓冲区，只有一个buffer，因此需要阻塞地去把日志写入缓冲区中 */
+class IndexLogRecord : public LogRecord {
+public:
+    Rid rid_;
+    char* table_name_;
+    size_t table_name_size_;
+    char* index_name_; // You need to store the index name!
+    size_t index_name_size_;
+    char* key_; // The key being modified
+    int key_size_; // The size of the key
 
+    // Default constructor
+    IndexLogRecord() = default;
+
+    // Constructor for creating a new log
+    IndexLogRecord(txn_id_t txn_id, const Rid& rid, const std::string& table_name,
+                   const std::string& index_name, const char* key, int key_size) {
+        log_tid_ = txn_id;
+        rid_ = rid;
+        table_name_size_ = table_name.length();
+        table_name_ = new char[table_name_size_];
+        memcpy(table_name_, table_name.c_str(), table_name_size_);
+
+        index_name_size_ = index_name.length();
+        index_name_ = new char[index_name_size_];
+        memcpy(index_name_, index_name.c_str(), index_name_size_);
+
+        key_size_ = key_size;
+        key_ = new char[key_size_];
+        memcpy(key_, key, key_size_);
+
+        log_tot_len_ = LOG_HEADER_SIZE + sizeof(Rid) + sizeof(size_t) + table_name_size_ +
+                       sizeof(size_t) + index_name_size_ + sizeof(int) + key_size_;
+    }
+
+    ~IndexLogRecord() {
+        delete[] table_name_;
+        delete[] index_name_;
+        delete[] key_;
+    }
+
+    void serialize(char* dest) const override {
+        LogRecord::serialize(dest);
+        int offset = OFFSET_LOG_DATA;
+        memcpy(dest + offset, &rid_, sizeof(Rid));
+        offset += sizeof(Rid);
+        memcpy(dest + offset, &table_name_size_, sizeof(size_t));
+        offset += sizeof(size_t);
+        memcpy(dest + offset, table_name_, table_name_size_);
+        offset += table_name_size_;
+        memcpy(dest + offset, &index_name_size_, sizeof(size_t));
+        offset += sizeof(size_t);
+        memcpy(dest + offset, index_name_, index_name_size_);
+        offset += index_name_size_;
+        memcpy(dest + offset, &key_size_, sizeof(int));
+        offset += sizeof(int);
+        memcpy(dest + offset, key_, key_size_);
+    }
+
+    void deserialize(const char* src) override {
+        LogRecord::deserialize(src);
+        int offset = OFFSET_LOG_DATA;
+        rid_ = *reinterpret_cast<const Rid*>(src + offset);
+        offset += sizeof(Rid);
+        table_name_size_ = *reinterpret_cast<const size_t*>(src + offset);
+        offset += sizeof(size_t);
+        table_name_ = new char[table_name_size_];
+        memcpy(table_name_, src + offset, table_name_size_);
+        offset += table_name_size_;
+        index_name_size_ = *reinterpret_cast<const size_t*>(src + offset);
+        offset += sizeof(size_t);
+        index_name_ = new char[index_name_size_];
+        memcpy(index_name_, src + offset, index_name_size_);
+        offset += index_name_size_;
+        key_size_ = *reinterpret_cast<const int*>(src + offset);
+        offset += sizeof(int);
+        key_ = new char[key_size_];
+        memcpy(key_, src + offset, key_size_);
+    }
+};
+
+/* 日志缓冲区，只有一个buffer，因此需要阻塞地去把日志写入缓冲区中 */
 class LogBuffer {
    public:
     LogBuffer() {

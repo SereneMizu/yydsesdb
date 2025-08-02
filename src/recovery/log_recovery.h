@@ -37,8 +37,8 @@ class RecoveryManager {
     void analyze();
     void redo();
     void undo();
-    void deleteIndex(const std::string& tabName, TabMeta& table, const char* record_data);
-    void insertIndex(const std::string& tabName, TabMeta& table, const char* record_data, const Rid& rid);
+    // void deleteIndex(const std::string& tabName, TabMeta& table, const char* record_data);
+    // void insertIndex(const std::string& tabName, TabMeta& table, const char* record_data, const Rid& rid);
 
    private:
     LogBuffer buffer_;                        // 读入日志

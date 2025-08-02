@@ -99,31 +99,69 @@ class UpdateExecutor : public AbstractExecutor {
                     }
                 }
             }
+            // // 确认无冲突后，删除旧索引项
+            // for (auto &indexItem : tab_.indexes) {
+            //     auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+            //     int length = indexItem.col_tot_len;
+            //     char key[length];
+            //     char *p = key;
+            //     for (int i = 0; i < indexItem.col_num; i++) {
+            //         const char *move = record->data + indexItem.cols[i].offset;
+            //         memcpy(p, move, indexItem.cols[i].len);
+            //         p += indexItem.cols[i].len;
+            //     }
+            //     indexHandler->delete_entry(key, context_->txn_);
+            // }
+            // for (auto &indexItem : tab_.indexes) {
+            //     auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+            //     int length = indexItem.col_tot_len;
+            //     char key[length];
+            //     char *p = key;
+            //     for (int i = 0; i < indexItem.col_num; i++) {
+            //         const char *move = newItem.get() + indexItem.cols[i].offset;
+            //         memcpy(p, move, indexItem.cols[i].len);
+            //         p += indexItem.cols[i].len;
+            //     }
+            //     indexHandler->insert_entry(key, it, context_->txn_);
+            // }
+            
+            // 【修改】这部分负责删除旧的索引项
             // 确认无冲突后，删除旧索引项
             for (auto &indexItem : tab_.indexes) {
-                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                // 为调用新函数准备 index_name
+                std::string index_name = sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols);
+                auto &indexHandler = sm_manager_->ihs_.at(index_name);
+                
                 int length = indexItem.col_tot_len;
                 char key[length];
                 char *p = key;
                 for (int i = 0; i < indexItem.col_num; i++) {
-                    const char *move = record->data + indexItem.cols[i].offset;
+                    const char *move = record->data + indexItem.cols[i].offset; // 使用旧记录 record->data
                     memcpy(p, move, indexItem.cols[i].len);
                     p += indexItem.cols[i].len;
                 }
-                indexHandler->delete_entry(key, context_->txn_);
+                // 【修改】调用新的4参数 delete_entry 函数
+                indexHandler->delete_entry(key, context_->txn_, tab_name_, index_name);
             }
+
+            // 【修改】这部分负责插入新的索引项
             for (auto &indexItem : tab_.indexes) {
-                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                // 为调用新函数准备 index_name
+                std::string index_name = sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols);
+                auto &indexHandler = sm_manager_->ihs_.at(index_name);
+                
                 int length = indexItem.col_tot_len;
                 char key[length];
                 char *p = key;
                 for (int i = 0; i < indexItem.col_num; i++) {
-                    const char *move = newItem.get() + indexItem.cols[i].offset;
+                    const char *move = newItem.get() + indexItem.cols[i].offset; // 使用新记录 newItem.get()
                     memcpy(p, move, indexItem.cols[i].len);
                     p += indexItem.cols[i].len;
                 }
-                indexHandler->insert_entry(key, it, context_->txn_);
+                // 【修改】调用新的5参数 insert_entry 函数
+                indexHandler->insert_entry(key, it, context_->txn_, tab_name_, index_name);
             }
+
             fh_->update_record(it, newItem.get(), context_);
             // 事务
             RmRecord newRecord(record->size);

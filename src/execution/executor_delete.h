@@ -37,14 +37,44 @@ class DeleteExecutor : public AbstractExecutor {
         context_ = context;
     }
 
+    // std::unique_ptr<RmRecord> Next() override {
+    //     for (auto it : rids_) {
+    //         auto ridRecord = fh_->get_record(it, context_);
+    //         RmRecord delete_record(ridRecord->size);
+            
+    //         memcpy(delete_record.data, ridRecord->data, ridRecord->size);
+    //         //留了加索引相关的位置
+    //         for (auto &indexItem : tab_.indexes) {
+    //             auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+    //             int length = indexItem.col_tot_len;
+    //             char key[length];
+    //             char *p = key;
+    //             for (int i = 0; i < indexItem.col_num; i++) {
+    //                 const char *move = ridRecord->data + indexItem.cols[i].offset;
+    //                 memcpy(p, move, indexItem.cols[i].len);
+    //                 p += indexItem.cols[i].len;
+    //             }
+    //             indexHandler->delete_entry(key, context_->txn_);
+    //         }
+    //         fh_->delete_record(it, context_);
+    //         // 事务
+    //         DeleteLogRecord* deleteLog = new DeleteLogRecord(context_->txn_->get_transaction_id(),delete_record,it,tab_name_);
+    //         deleteLog->prev_lsn_ = context_->txn_->get_prev_lsn();
+    //         context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(deleteLog));
+    //         context_->txn_->append_write_record(new WriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record));
+    //     }
+    //     return nullptr;
+    // }
     std::unique_ptr<RmRecord> Next() override {
         for (auto it : rids_) {
             auto ridRecord = fh_->get_record(it, context_);
             RmRecord delete_record(ridRecord->size);
-            
             memcpy(delete_record.data, ridRecord->data, ridRecord->size);
-            //留了加索引相关的位置
+            
+            // 【修改】调整操作顺序和日志记录逻辑
+            // 1. 先从所有索引中删除条目（让索引自己写日志）
             for (auto &indexItem : tab_.indexes) {
+                auto index_name = sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols);
                 auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
                 int length = indexItem.col_tot_len;
                 char key[length];
@@ -54,14 +84,18 @@ class DeleteExecutor : public AbstractExecutor {
                     memcpy(p, move, indexItem.cols[i].len);
                     p += indexItem.cols[i].len;
                 }
-                indexHandler->delete_entry(key, context_->txn_);
+                // 调用新的接口
+                indexHandler->delete_entry(key, context_->txn_, tab_name_, index_name);
             }
             fh_->delete_record(it, context_);
             // 事务
             DeleteLogRecord* deleteLog = new DeleteLogRecord(context_->txn_->get_transaction_id(),delete_record,it,tab_name_);
             deleteLog->prev_lsn_ = context_->txn_->get_prev_lsn();
             context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(deleteLog));
-            context_->txn_->append_write_record(new WriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record));
+            delete deleteLog;
+            
+            // 【删除】对事务 write_record 的追加
+            // context_->txn_->append_write_record(new WriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record));
         }
         return nullptr;
     }

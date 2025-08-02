@@ -109,6 +109,10 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
         WriteRecord* write_record = write_set->back();
         char* write_record_data = write_record->GetRecord().data;
         Context* context = new Context(lock_manager_, log_manager, txn);
+        
+        // 获取表名
+        std::string table_name = write_record->GetTableName();
+
         RmFileHandle* fh = sm_manager_->fhs_.at(write_record->GetTableName()).get();
         switch (write_record->GetWriteType()) {
             case WType::INSERT_TUPLE: {
@@ -116,23 +120,30 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                 fh->delete_record(write_record->GetRid(), context);
                 // 下面是索引
                 TabMeta& tab = sm_manager_->db_.get_table(write_record->GetTableName());
-                // for (auto index_it : tab.indexes) {
-                //     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
-                //     std::vector<char> key;
-                //     for (auto col_it : index_it.cols) {
-                //         key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                // for (auto& index : tab.indexes) {
+                //     auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(write_record->GetTableName(), index.cols)).get();
+                //     char* key = new char[index.col_tot_len];
+                //     size_t offset = 0;
+                //     for (size_t i = 0; i < index.col_num; ++i) {
+                //         memcpy(key + offset, write_record_data + index.cols[i].offset, index.cols[i].len);
+                //         offset += index.cols[i].len;
                 //     }
-                //     ih->delete_entry(key.data(), txn);
+                //     ih->delete_entry(key, nullptr);
+                //     delete[] key;
                 // }
-                for (auto& index : tab.indexes) {
-                    auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(write_record->GetTableName(), index.cols)).get();
+                 for (auto& index : tab.indexes) {
+                    // 【修改】为调用新版 delete_entry 准备参数
+                    std::string index_name = sm_manager_->get_ix_manager()->get_index_name(table_name, index.cols);
+                    auto ih = sm_manager_->ihs_.at(index_name).get();
+                    
                     char* key = new char[index.col_tot_len];
                     size_t offset = 0;
                     for (size_t i = 0; i < index.col_num; ++i) {
                         memcpy(key + offset, write_record_data + index.cols[i].offset, index.cols[i].len);
                         offset += index.cols[i].len;
                     }
-                    ih->delete_entry(key, nullptr);
+                    // 【修改】调用新的4参数 delete_entry 函数
+                    ih->delete_entry(key, txn, table_name, index_name);
                     delete[] key;
                 }
                 break;
@@ -142,13 +153,25 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                 Rid rid = fh->insert_record(write_record_data, context);
                 // 下面是索引
                 TabMeta& tab = sm_manager_->db_.get_table(write_record->GetTableName());
-                for (auto index_it : tab.indexes) {
-                    IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                // for (auto index_it : tab.indexes) {
+                //     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                //     std::vector<char> key;
+                //     for (auto col_it : index_it.cols) {
+                //         key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                //     }
+                //     ih->insert_entry(key.data(), rid, txn);
+                // }
+                for (auto& index_it : tab.indexes) {
+                    // 【修改】为调用新版 insert_entry 准备参数
+                    std::string index_name = sm_manager_->get_ix_manager()->get_index_name(table_name, index_it.cols);
+                    IxIndexHandle* ih = sm_manager_->ihs_.at(index_name).get();
+                    
                     std::vector<char> key;
-                    for (auto col_it : index_it.cols) {
+                    for (auto& col_it : index_it.cols) {
                         key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
                     }
-                    ih->insert_entry(key.data(), rid, txn);
+                    // 【修改】调用新的5参数 insert_entry 函数
+                    ih->insert_entry(key.data(), rid, txn, table_name, index_name);
                 }
                 break;
             }
@@ -159,20 +182,41 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
 
                 // // 下面是索引
                 TabMeta& tab = sm_manager_->db_.get_table(write_record->GetTableName());
-                for (auto index_it : tab.indexes) {
-                    IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
-                    std::vector<char> new_key;
+                // for (auto index_it : tab.indexes) {
+                //     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                //     std::vector<char> new_key;
 
-                    for (auto col_it : index_it.cols) {
+                //     for (auto col_it : index_it.cols) {
+                //         new_key.insert(new_key.end(), current_record_data + col_it.offset, current_record_data + col_it.offset + col_it.len);
+                //     }
+
+                //     std::vector<char> old_key;
+                //     for (auto col_it : index_it.cols) {
+                //         old_key.insert(old_key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                //     }
+                //     ih->delete_entry(new_key.data(), txn);
+                //     ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
+                // }
+                for (auto& index_it : tab.indexes) {
+                    // 【修改】为调用新版函数准备参数
+                    std::string index_name = sm_manager_->get_ix_manager()->get_index_name(table_name, index_it.cols);
+                    IxIndexHandle* ih = sm_manager_->ihs_.at(index_name).get();
+                    
+                    // 构造 new_key (更新后的key，需要被删除)
+                    std::vector<char> new_key;
+                    for (auto& col_it : index_it.cols) {
                         new_key.insert(new_key.end(), current_record_data + col_it.offset, current_record_data + col_it.offset + col_it.len);
                     }
+                    // 【修改】调用新的4参数 delete_entry 函数
+                    ih->delete_entry(new_key.data(), txn, table_name, index_name);
 
+                    // 构造 old_key (更新前的key，需要被重新插入)
                     std::vector<char> old_key;
-                    for (auto col_it : index_it.cols) {
+                    for (auto& col_it : index_it.cols) {
                         old_key.insert(old_key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
                     }
-                    ih->delete_entry(new_key.data(), txn);
-                    ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
+                    // 【修改】调用新的5参数 insert_entry 函数
+                    ih->insert_entry(old_key.data(), write_record->GetRid(), txn, table_name, index_name);
                 }
                 break;
             }

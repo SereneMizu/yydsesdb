@@ -81,6 +81,15 @@ void RecoveryManager::analyze() {
                     dirtyPage.emplace_back(newLog->lsn_);
                     break;
                 }
+                // 【新增】识别新的日志类型
+                case LogType::APPLY_INSERT:
+                case LogType::APPLY_DELETE: {
+                    newLog = new IndexLogRecord(); // 使用新定义的类
+                    processLogRecord(newLog, logType);
+                    activeTXN[newLog->log_tid_] = newLog->lsn_;
+                    dirtyPage.emplace_back(newLog->lsn_); // 索引修改也算脏页
+                    break;
+                }
                 default:
                     break;
             }
@@ -93,32 +102,33 @@ void RecoveryManager::analyze() {
 /**
  * @description: 重做所有未落盘的操作
  */
-void RecoveryManager::deleteIndex(const std::string& tabName, TabMeta& table, const char* recordData) {
-    for (auto& index : table.indexes) {
-        auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
-        char* key = new char[index.col_tot_len];
-        size_t offset = 0;
-        for (size_t i = 0; i < index.col_num; ++i) {
-            memcpy(key + offset, recordData + index.cols[i].offset, index.cols[i].len);
-            offset += index.cols[i].len;
-        }
-        ih->delete_entry(key, nullptr);
-        delete[] key;
-    }
-}
-void RecoveryManager::insertIndex(const std::string& tabName, TabMeta& table, const char* recordData, const Rid& rid) {
-    for (auto& index : table.indexes) {
-        auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
-        char* key = new char[index.col_tot_len];
-        size_t offset = 0;
-        for (size_t i = 0; i < index.col_num; ++i) {
-            memcpy(key + offset, recordData + index.cols[i].offset, index.cols[i].len);
-            offset += index.cols[i].len;
-        }
-        ih->insert_entry(key, rid, nullptr);
-        delete[] key;
-    }
-}
+// void RecoveryManager::deleteIndex(const std::string& tabName, TabMeta& table, const char* recordData) {
+//     for (auto& index : table.indexes) {
+//         auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
+//         char* key = new char[index.col_tot_len];
+//         size_t offset = 0;
+//         for (size_t i = 0; i < index.col_num; ++i) {
+//             memcpy(key + offset, recordData + index.cols[i].offset, index.cols[i].len);
+//             offset += index.cols[i].len;
+//         }
+//         ih->delete_entry(key, nullptr);
+//         delete[] key;
+//     }
+// }
+// void RecoveryManager::insertIndex(const std::string& tabName, TabMeta& table, const char* recordData, const Rid& rid) {
+//     for (auto& index : table.indexes) {
+//         auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
+//         char* key = new char[index.col_tot_len];
+//         size_t offset = 0;
+//         for (size_t i = 0; i < index.col_num; ++i) {
+//             memcpy(key + offset, recordData + index.cols[i].offset, index.cols[i].len);
+//             offset += index.cols[i].len;
+//         }
+//         ih->insert_entry(key, rid, nullptr);
+//         delete[] key;
+//     }
+// }
+
 void RecoveryManager::redo() {
     for (auto it : dirtyPage) {
         auto len = lsnLen[it];
@@ -134,8 +144,9 @@ void RecoveryManager::redo() {
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
                     auto &table = sm_manager_->db_.get_table(tabName);
+                    // 【修改】只插入数据记录，不操作索引
                     Rid rid = handler->insert_record(newLog->insert_value_.data, nullptr);
-                    insertIndex(tabName, table, newLog->insert_value_.data, rid);
+                    // insertIndex(tabName, table, newLog->insert_value_.data, rid);
                 }
                 clean(initbuffer, newLog);
                 break;
@@ -150,8 +161,9 @@ void RecoveryManager::redo() {
                     auto pageHandler = handler->fetch_page_handle(newLog->rid_.page_no);
                     if (pageHandler.page->get_page_lsn() < newLog->lsn_) {
                         auto record = handler->get_record(newLog->rid_, nullptr);
+                        // 【修改】只删除数据记录，不操作索引
                         handler->delete_record(newLog->rid_, nullptr);
-                        deleteIndex(tabName, table, newLog->delete_value_.data);
+                        // deleteIndex(tabName, table, newLog->delete_value_.data);
                     }
                     buffer_pool_manager_->unpin_page(pageHandler.page->get_page_id(), true);
                 }
@@ -168,11 +180,36 @@ void RecoveryManager::redo() {
                     auto pageHandler = handler->fetch_page_handle(newLog->rid_.page_no);
                     if (pageHandler.page->get_page_lsn() < newLog->lsn_) {
                         auto oldRecord = handler->get_record(newLog->rid_, nullptr);
+                        // 【修改】只更新数据记录，不操作索引
                         handler->update_record(newLog->rid_, newLog->new_value_.data, nullptr);
-                        deleteIndex(tabName, table, oldRecord->data);
-                        insertIndex(tabName, table, newLog->new_value_.data, newLog->rid_);
+                        // deleteIndex(tabName, table, oldRecord->data);
+                        // insertIndex(tabName, table, newLog->new_value_.data, newLog->rid_);
                     }
                     buffer_pool_manager_->unpin_page(pageHandler.page->get_page_id(), true);
+                }
+                clean(initbuffer, newLog);
+                break;
+            }
+            // 【新增】处理索引日志的REDO
+            case LogType::APPLY_INSERT: {
+                auto newLog = new IndexLogRecord();
+                newLog->deserialize(initbuffer);
+                if (undoList.find(newLog->log_tid_) == undoList.end()) {
+                    std::string indexName(newLog->index_name_, newLog->index_name_size_);
+                    auto ih = sm_manager_->ihs_.at(indexName).get();
+                    // 在恢复阶段，调用底层接口时 txn 传 nullptr，且不再需要写日志
+                    ih->insert_entry(newLog->key_, newLog->rid_, nullptr, "", ""); // 后两个参数在恢复时用不到
+                }
+                clean(initbuffer, newLog);
+                break;
+            }
+            case LogType::APPLY_DELETE: {
+                auto newLog = new IndexLogRecord();
+                newLog->deserialize(initbuffer);
+                if (undoList.find(newLog->log_tid_) == undoList.end()) {
+                    std::string indexName(newLog->index_name_, newLog->index_name_size_);
+                    auto ih = sm_manager_->ihs_.at(indexName).get();
+                    ih->delete_entry(newLog->key_, nullptr, "", "");
                 }
                 clean(initbuffer, newLog);
                 break;
@@ -210,17 +247,18 @@ void RecoveryManager::undo() {
                     auto handler = sm_manager_->fhs_[tabName].get();
                     auto &table = sm_manager_->db_.get_table(tabName);
                     auto rec = handler->get_record(newLog->rid_, nullptr);
+                    // 【修改】只回滚数据记录，不操作索引
                     handler->delete_record(newLog->rid_, nullptr);
-                    for (auto& index : table.indexes) {
-                        auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
-                        char* key = new char[index.col_tot_len];
-                        size_t offset = 0;
-                        for (size_t i = 0; i < index.col_num; ++i) {
-                            memcpy(key + offset, rec->data + index.cols[i].offset, index.cols[i].len);
-                            offset += index.cols[i].len;
-                        }
-                        ih->delete_entry(key, nullptr);
-                    }
+                    // for (auto& index : table.indexes) {
+                    //     auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
+                    //     char* key = new char[index.col_tot_len];
+                    //     size_t offset = 0;
+                    //     for (size_t i = 0; i < index.col_num; ++i) {
+                    //         memcpy(key + offset, rec->data + index.cols[i].offset, index.cols[i].len);
+                    //         offset += index.cols[i].len;
+                    //     }
+                    //     ih->delete_entry(key, nullptr);
+                    // }
                     it = newLog->prev_lsn_;
                     clean(initbuffer, newLog);
                     break;
@@ -231,17 +269,18 @@ void RecoveryManager::undo() {
                     std::string tabName(newLog->table_name_, newLog->table_name_size_);
                     auto handler = sm_manager_->fhs_[tabName].get();
                     auto &table = sm_manager_->db_.get_table(tabName);
+                    // 【修改】只回滚数据记录，不操作索引
                     handler->insert_record(newLog->delete_value_.data, nullptr);
-                    for (auto& index : table.indexes) {
-                        auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
-                        char* key = new char[index.col_tot_len];
-                        size_t offset = 0;
-                        for (size_t i = 0; i < index.col_num; ++i) {
-                            memcpy(key + offset, newLog->delete_value_.data + index.cols[i].offset, index.cols[i].len);
-                            offset += index.cols[i].len;
-                        }
-                        ih->insert_entry(key, newLog->rid_, nullptr);
-                    }
+                    // for (auto& index : table.indexes) {
+                    //     auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tabName, index.cols)).get();
+                    //     char* key = new char[index.col_tot_len];
+                    //     size_t offset = 0;
+                    //     for (size_t i = 0; i < index.col_num; ++i) {
+                    //         memcpy(key + offset, newLog->delete_value_.data + index.cols[i].offset, index.cols[i].len);
+                    //         offset += index.cols[i].len;
+                    //     }
+                    //     ih->insert_entry(key, newLog->rid_, nullptr);
+                    // }
                     it = newLog->prev_lsn_;
                     clean(initbuffer, newLog);
                     break;
@@ -253,10 +292,34 @@ void RecoveryManager::undo() {
                     auto handler = sm_manager_->fhs_[tabName].get();
                     auto &table = sm_manager_->db_.get_table(tabName);
                     auto oldRecord = handler->get_record(newLog->rid_, nullptr);
+                    // 【修改】只回滚数据记录，不操作索引
                     handler->update_record(newLog->rid_, newLog->old_value_.data, nullptr);
-                    deleteIndex(tabName, table, newLog->new_value_.data);
-                    insertIndex(tabName, table, newLog->old_value_.data, newLog->rid_);
+                    // deleteIndex(tabName, table, newLog->new_value_.data);
+                    // insertIndex(tabName, table, newLog->old_value_.data, newLog->rid_);
 
+                    it = newLog->prev_lsn_;
+                    clean(initbuffer, newLog);
+                    break;
+                }
+                // 【新增】处理索引日志的UNDO
+                case LogType::APPLY_INSERT: { // 撤销索引插入
+                    auto newLog = new IndexLogRecord();
+                    newLog->deserialize(initbuffer);
+                    std::string indexName(newLog->index_name_, newLog->index_name_size_);
+                    auto ih = sm_manager_->ihs_.at(indexName).get();
+                    // 撤销插入就是删除
+                    ih->delete_entry(newLog->key_, nullptr, "", "");
+                    it = newLog->prev_lsn_;
+                    clean(initbuffer, newLog);
+                    break;
+                }
+                case LogType::APPLY_DELETE: { // 撤销索引删除
+                    auto newLog = new IndexLogRecord();
+                    newLog->deserialize(initbuffer);
+                    std::string indexName(newLog->index_name_, newLog->index_name_size_);
+                    auto ih = sm_manager_->ihs_.at(indexName).get();
+                    // 撤销删除就是插入
+                    ih->insert_entry(newLog->key_, newLog->rid_, nullptr, "", "");
                     it = newLog->prev_lsn_;
                     clean(initbuffer, newLog);
                     break;

@@ -11,6 +11,7 @@ See the Mulan PSL v2 for more details. */
 #pragma once
 
 #include "ix_defs.h"
+#include "recovery/log_manager.h"
 #include "transaction/transaction.h"
 
 enum class Operation {
@@ -225,10 +226,14 @@ class IxIndexHandle {
     
     std::mutex root_latch_;  // 根节点操作锁
     IxFileHdr *file_hdr_;    // 存了root_page，但其初始化为2（第0页存FILE_HDR_PAGE，第1页存LEAF_HEADER_PAGE）
-
+    
+    // 【新增】让 IxIndexHandle 自己持有 LogManager 指针
+    LogManager *log_manager_;
    public:
 
-    IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd);
+    // IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd);
+    // 【修改】构造函数，增加 LogManager* 参数
+    IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, LogManager *log_manager, int fd);
 
     // for search
 
@@ -237,15 +242,22 @@ class IxIndexHandle {
     std::pair<IxNodeHandle *, bool> find_leaf_page(const char *key, Operation operation, Transaction *transaction,
                                                    bool find_first = false);
 
+    // ======================修改======================
+    page_id_t insert_entry(const char *key, const Rid &value, Transaction *transaction,
+                        const std::string& table_name, const std::string& index_name);
+    bool delete_entry(const char *key, Transaction *transaction,
+                        const std::string& table_name, const std::string& index_name);
+    // ===============================================
+
     // for insert
-    page_id_t insert_entry(const char *key, const Rid &value, Transaction *transaction);
+    // page_id_t insert_entry(const char *key, const Rid &value, Transaction *transaction);
 
     IxNodeHandle *split(IxNodeHandle *node);
 
     void insert_into_parent(IxNodeHandle *old_node, const char *key, IxNodeHandle *new_node, Transaction *transaction);
 
     // for delete
-    bool delete_entry(const char *key, Transaction *transaction);
+    // bool delete_entry(const char *key, Transaction *transaction);
 
     bool coalesce_or_redistribute(IxNodeHandle *node, Transaction *transaction = nullptr,
                                   bool *root_is_latched = nullptr);

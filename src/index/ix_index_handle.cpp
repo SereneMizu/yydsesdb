@@ -8,8 +8,8 @@
 // MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 // See the Mulan PSL v2 for more details. */
 
+#include "recovery/log_manager.h"
 #include "ix_index_handle.h"
-
 #include "ix_scan.h"
 
 /**
@@ -207,8 +207,23 @@ int IxNodeHandle::remove(const char *key) {
     return page_hdr->num_key;
 }
 
-IxIndexHandle::IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd)
-    : disk_manager_(disk_manager), buffer_pool_manager_(buffer_pool_manager), fd_(fd) {
+// IxIndexHandle::IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd)
+//     : disk_manager_(disk_manager), buffer_pool_manager_(buffer_pool_manager), fd_(fd) {
+//     // init file_hdr_
+//     disk_manager_->read_page(fd, IX_FILE_HDR_PAGE, (char *)&file_hdr_, sizeof(file_hdr_));
+//     char *buf = new char[PAGE_SIZE];
+//     memset(buf, 0, PAGE_SIZE);
+//     disk_manager_->read_page(fd, IX_FILE_HDR_PAGE, buf, PAGE_SIZE);
+//     file_hdr_ = new IxFileHdr();
+//     file_hdr_->deserialize(buf);
+
+//     // disk_manager管理的fd对应的文件中，设置从file_hdr_->num_pages开始分配page_no
+//     int now_page_no = disk_manager_->get_fd2pageno(fd);
+//     disk_manager_->set_fd2pageno(fd, now_page_no + 1);
+// }
+// 【修改】构造函数的实现
+IxIndexHandle::IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, LogManager *log_manager, int fd)
+    : disk_manager_(disk_manager), buffer_pool_manager_(buffer_pool_manager), log_manager_(log_manager), fd_(fd) {
     // init file_hdr_
     disk_manager_->read_page(fd, IX_FILE_HDR_PAGE, (char *)&file_hdr_, sizeof(file_hdr_));
     char *buf = new char[PAGE_SIZE];
@@ -221,7 +236,6 @@ IxIndexHandle::IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffe
     int now_page_no = disk_manager_->get_fd2pageno(fd);
     disk_manager_->set_fd2pageno(fd, now_page_no + 1);
 }
-
 /**
  * @brief 用于查找指定键所在的叶子结点
  * @param key 要查找的目标key值
@@ -363,13 +377,25 @@ void IxIndexHandle::insert_into_parent(IxNodeHandle *old_node, const char *key, 
  * @param transaction 事务指针
  * @return page_id_t 插入到的叶结点的page_no
  */
-page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transaction *transaction) {
-    // Todo:
-    // 1. 查找key值应该插入到哪个叶子节点
-    // 2. 在该叶子节点中插入键值对
-    // 3. 如果结点已满，分裂结点，并把新结点的相关信息插入父节点
-    // 提示：记得unpin page；若当前叶子节点是最右叶子节点，则需要更新file_hdr_.last_leaf；记得处理并发的上锁
+// ======================修改======================
+page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transaction *transaction,
+                                      const std::string& table_name, const std::string& index_name) {
+    
+    // 【新增】严格执行WAL，先写日志再修改页面
+    // 原因：这是保证操作可恢复性的关键。如果写日志前崩溃，物理页面没变，一切安好。
+    // 如果写日志后、修改页面前崩溃，恢复时可以根据日志进行REDO。
+    if (transaction != nullptr) { // 在恢复阶段调用时，transaction可能为nullptr，此时不写日志
+        auto log_record = new IndexLogRecord(transaction->get_transaction_id(), value, table_name,
+                                             index_name, key, file_hdr_->col_tot_len_);
+        log_record->log_type_ = LogType::APPLY_INSERT;
+        log_record->prev_lsn_ = transaction->get_prev_lsn();
+        // lsn_t current_lsn = transaction->get_log_manager()->add_log_to_buffer(log_record);
+        lsn_t current_lsn = log_manager_->add_log_to_buffer(log_record);
+        transaction->set_prev_lsn(current_lsn);
+        delete log_record;
+    }
 
+    // 【保留】您原有的B+树物理修改逻辑
     auto leafNode = find_leaf_page(key, Operation::INSERT, transaction).first;
     bool judge = leafNode->get_size() != leafNode->insert(key, value);
     maintain_parent(leafNode);
@@ -379,22 +405,50 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
             auto rightNode = split(leafNode);
             
             if (file_hdr_->last_leaf_ == leafNode->get_page_no()) file_hdr_->last_leaf_ = rightNode->get_page_no();
-           
+            
+            // 【修正】调用原始签名的 insert_into_parent，不再传递表名和索引名
             insert_into_parent(leafNode, rightNode->get_key(0), rightNode, transaction);
-             buffer_pool_manager_->unpin_page(rightNode->get_page_id(), true);
+
+            buffer_pool_manager_->unpin_page(rightNode->get_page_id(), true);
         }
     }
     buffer_pool_manager_->unpin_page(leafNode->get_page_id(), true);
     return leafNode->get_page_no();
 }
+// ===============================================
 
 /**
  * @brief 用于删除B+树中含有指定key的键值对
  * @param key 要删除的key值
  * @param transaction 事务指针
  */
-bool IxIndexHandle::delete_entry(const char *key, Transaction *transaction) {
+// ======================修改======================
+// 【修改】delete_entry 函数实现
+bool IxIndexHandle::delete_entry(const char *key, Transaction *transaction,
+                                 const std::string& table_name, const std::string& index_name) {
     auto [leaf, root_locked] = find_leaf_page(key, Operation::DELETE, transaction);
+    
+    // 为了写日志，需要知道被删除条目的确切Rid
+    Rid* rid_ptr = nullptr;
+    if(!leaf->leaf_lookup(key, &rid_ptr)) {
+        buffer_pool_manager_->unpin_page(leaf->get_page_id(), false);
+        return false; // Key不存在，无需删除
+    }
+    Rid value_copy = *rid_ptr; // 复制一份，因为rid_ptr可能在后续操作中失效
+
+    // 【新增】同样，先写日志
+    if (transaction != nullptr) {
+        auto log_record = new IndexLogRecord(transaction->get_transaction_id(), value_copy, table_name,
+                                             index_name, key, file_hdr_->col_tot_len_);
+        log_record->log_type_ = LogType::APPLY_DELETE;
+        log_record->prev_lsn_ = transaction->get_prev_lsn();
+        // lsn_t current_lsn = transaction->get_log_manager()->add_log_to_buffer(log_record);
+        lsn_t current_lsn = log_manager_->add_log_to_buffer(log_record);
+        transaction->set_prev_lsn(current_lsn);
+        delete log_record;
+    }
+
+    // 【保留】您原有的B+树物理删除逻辑
     int old_size = leaf->get_size();
     bool removed = leaf->remove(key)!=old_size;
     if (removed) {
@@ -405,6 +459,7 @@ bool IxIndexHandle::delete_entry(const char *key, Transaction *transaction) {
     buffer_pool_manager_->unpin_page(leaf->get_page_id(), false);
     return false;
 }
+// ===============================================
 
 /**
  * @brief 用于处理合并和重分配的逻辑，用于删除键值对后调用

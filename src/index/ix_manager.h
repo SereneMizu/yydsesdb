@@ -16,16 +16,25 @@ See the Mulan PSL v2 for more details. */
 #include "ix_defs.h"
 #include "ix_index_handle.h"
 #include "system/sm_meta.h"
+// 【新增】包含 LogManager 头文件
+#include "recovery/log_manager.h"
 
 class IxManager {
    private:
     DiskManager *disk_manager_;
     BufferPoolManager *buffer_pool_manager_;
+    // 【新增】让 IxManager 持有 LogManager 指针
+    LogManager *log_manager_;
 
    public:
-    IxManager(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager)
-        : disk_manager_(disk_manager), buffer_pool_manager_(buffer_pool_manager) {
+    // IxManager(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager)
+    //     : disk_manager_(disk_manager), buffer_pool_manager_(buffer_pool_manager) {
+    // }
+    // 【修改】修改构造函数以接收 LogManager 指针
+    IxManager(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, LogManager *log_manager)
+        : disk_manager_(disk_manager), buffer_pool_manager_(buffer_pool_manager), log_manager_(log_manager) {
     }
+
 
     std::string get_index_name(const std::string &filename, const std::vector<std::string> &index_cols) {
         std::string index_name = filename;
@@ -146,16 +155,31 @@ class IxManager {
     }
 
     // 注意这里打开文件，创建并返回了index file handle的指针
+    // std::unique_ptr<IxIndexHandle> open_index(const std::string &filename, const std::vector<ColMeta> &index_cols) {
+    //     std::string ix_name = get_index_name(filename, index_cols);
+    //     int fd = disk_manager_->open_file(ix_name);
+    //     return std::make_unique<IxIndexHandle>(disk_manager_, buffer_pool_manager_, fd);
+    // }
+
+    // std::unique_ptr<IxIndexHandle> open_index(const std::string &filename, const std::vector<std::string> &index_cols) {
+    //     std::string ix_name = get_index_name(filename, index_cols);
+    //     int fd = disk_manager_->open_file(ix_name);
+    //     return std::make_unique<IxIndexHandle>(disk_manager_, buffer_pool_manager_, fd);
+    // }
+
+    // 【修改】open_index 函数，在创建 IxIndexHandle 时传入 log_manager_
     std::unique_ptr<IxIndexHandle> open_index(const std::string &filename, const std::vector<ColMeta> &index_cols) {
         std::string ix_name = get_index_name(filename, index_cols);
         int fd = disk_manager_->open_file(ix_name);
-        return std::make_unique<IxIndexHandle>(disk_manager_, buffer_pool_manager_, fd);
+        // 将 this->log_manager_ 传递给 IxIndexHandle 的构造函数
+        return std::make_unique<IxIndexHandle>(disk_manager_, buffer_pool_manager_, log_manager_, fd);
     }
 
+    // 【修改】重载的 open_index 函数也做同样修改
     std::unique_ptr<IxIndexHandle> open_index(const std::string &filename, const std::vector<std::string> &index_cols) {
         std::string ix_name = get_index_name(filename, index_cols);
         int fd = disk_manager_->open_file(ix_name);
-        return std::make_unique<IxIndexHandle>(disk_manager_, buffer_pool_manager_, fd);
+        return std::make_unique<IxIndexHandle>(disk_manager_, buffer_pool_manager_, log_manager_, fd);
     }
 
     void close_index(const IxIndexHandle *ih) {

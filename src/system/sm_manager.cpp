@@ -271,6 +271,10 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
     auto fileHanlder = fhs_.at(tab_name).get();
     auto indexScan = RmScan(fileHanlder);
     std::unique_ptr<char[]> key(new char[curIndex.col_tot_len]);
+
+    // 【新增】在循环外获取 index_name，避免重复构造
+    std::string index_name = ix_manager_->get_index_name(tab_name, ColomnMetas);
+
     for (; !indexScan.is_end(); indexScan.next()) {
         auto curRecord = fileHanlder->get_record(indexScan.rid(), context);
         int indexOffset = 0;
@@ -278,7 +282,12 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
             memcpy(key.get() + indexOffset, curRecord->data + curIndex.cols[i].offset, curIndex.cols[i].len);
             indexOffset += curIndex.cols[i].len;
         }
-        indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
+        // indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
+        // 【修改】调用新的5参数 insert_entry 函数
+        // 第1、2、3个参数是你原有的
+        // 第4个参数是 tab_name，函数入参里已经有了
+        // 第5个参数是 index_name，我们刚刚构造好了
+        indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_, tab_name, index_name);
     }
     ihs_.emplace(ix_manager_->get_index_name(tab_name, ColomnMetas), std::move(indexHandler));
     flush_meta();
@@ -327,7 +336,7 @@ void SmManager::show_index(const std::string &tab_name, Context *context) {
         printer.print_separator(context);
         auto middle = "| " + tab_name + " | unique | (";
         std::string cmd = "(";
-        for (auto i = 0; i < entry.cols.size() - 1; i++) {
+        for (size_t  i = 0; i < entry.cols.size() - 1; i++) {
             middle += entry.cols[i].name + ",";
             cmd += entry.cols[i].name + ",";
         }

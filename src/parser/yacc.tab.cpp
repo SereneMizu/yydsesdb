@@ -67,7 +67,7 @@
 
 
 /* First part of user prologue.  */
-#line 1 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 1 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
 
 #include "ast.h"
 #include "yacc.tab.h"
@@ -84,7 +84,7 @@ static std::vector<std::shared_ptr<ast::JoinExpr>> current_jointree;
 
 using namespace ast;
 
-#line 88 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 88 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
 
 # ifndef YY_CAST
 #  ifdef __cplusplus
@@ -1720,281 +1720,281 @@ yyreduce:
   switch (yyn)
     {
   case 2: /* start: stmt ';'  */
-#line 71 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 71 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         parse_tree = (yyvsp[-1].sv_node);
         YYACCEPT;
     }
-#line 1729 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1729 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 3: /* start: HELP  */
-#line 76 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 76 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         parse_tree = std::make_shared<Help>();
         YYACCEPT;
     }
-#line 1738 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1738 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 4: /* start: EXIT  */
-#line 81 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 81 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         parse_tree = nullptr;
         YYACCEPT;
     }
-#line 1747 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1747 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 5: /* start: T_EOF  */
-#line 86 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 86 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         parse_tree = nullptr;
         YYACCEPT;
     }
-#line 1756 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1756 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 7: /* limit_clause_opt: %empty  */
-#line 95 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 95 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_limit) = nullptr;
     }
-#line 1764 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1764 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 8: /* limit_clause: LIMIT VALUE_INT  */
-#line 102 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 102 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_limit) = std::make_shared<ast::LimitClause>((yyvsp[0].sv_int));
     }
-#line 1772 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1772 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 9: /* agg_type: SUM  */
-#line 109 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 109 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_aggType) = AggType::SUM;
     }
-#line 1780 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1780 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 10: /* agg_type: COUNT  */
-#line 113 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 113 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_aggType) = AggType::COUNT;
     }
-#line 1788 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1788 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 11: /* agg_type: MIN  */
-#line 117 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 117 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_aggType) = AggType::MIN;
     }
-#line 1796 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1796 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 12: /* agg_type: MAX  */
-#line 121 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 121 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_aggType) = AggType::MAX;
     }
-#line 1804 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1804 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 13: /* agg_type: AVG  */
-#line 125 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 125 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_aggType) = AggType::AVG;
     }
-#line 1812 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1812 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 14: /* opt_group_clause: %empty  */
-#line 131 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 131 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
                   { /* ignore*/ }
-#line 1818 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1818 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 15: /* opt_group_clause: GROUP BY group_col_list  */
-#line 134 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 134 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
        (yyval.sv_groupBy) =  std::make_shared<GroupBy>((yyvsp[0].sv_cols));
     }
-#line 1826 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1826 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 16: /* opt_group_clause: GROUP BY group_col_list having_clause  */
-#line 139 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 139 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_groupBy) = std::make_shared<GroupBy>((yyvsp[-1].sv_cols), (yyvsp[0].sv_conds));
     }
-#line 1834 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1834 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 17: /* group_col_list: col  */
-#line 146 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 146 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_cols) = std::vector<std::shared_ptr<Col>>{(yyvsp[0].sv_col)};
     }
-#line 1842 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1842 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 18: /* group_col_list: group_col_list ',' col  */
-#line 150 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 150 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_cols).push_back((yyvsp[0].sv_col));
     }
-#line 1850 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1850 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 19: /* having_clause: HAVING condition  */
-#line 157 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 157 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_conds) = std::vector<std::shared_ptr<BinaryExpr>>{(yyvsp[0].sv_cond)};
     }
-#line 1858 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1858 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 20: /* having_clause: having_clause AND condition  */
-#line 162 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 162 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_conds).push_back((yyvsp[0].sv_cond));
     }
-#line 1866 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1866 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 26: /* txnStmt: TXN_BEGIN  */
-#line 177 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 177 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<TxnBegin>();
     }
-#line 1874 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1874 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 27: /* txnStmt: TXN_COMMIT  */
-#line 181 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 181 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<TxnCommit>();
     }
-#line 1882 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1882 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 28: /* txnStmt: TXN_ABORT  */
-#line 185 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 185 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<TxnAbort>();
     }
-#line 1890 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1890 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 29: /* txnStmt: CREATE STATIC_CHECKPOINT  */
-#line 189 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 189 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<StaticCheckpoint>();
     }
-#line 1898 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1898 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 30: /* txnStmt: TXN_ROLLBACK  */
-#line 193 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 193 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<TxnRollback>();
     }
-#line 1906 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1906 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 31: /* dbStmt: SHOW TABLES  */
-#line 200 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 200 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<ShowTables>();
     }
-#line 1914 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1914 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 32: /* setStmt: SET set_knob_type '=' VALUE_BOOL  */
-#line 207 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 207 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<SetStmt>((yyvsp[-2].sv_setKnobType), (yyvsp[0].sv_bool));
     }
-#line 1922 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1922 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 33: /* ddl: CREATE TABLE tbName '(' fieldList ')'  */
-#line 214 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 214 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<CreateTable>((yyvsp[-3].sv_str), (yyvsp[-1].sv_fields));
     }
-#line 1930 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1930 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 34: /* ddl: DROP TABLE tbName  */
-#line 218 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 218 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<DropTable>((yyvsp[0].sv_str));
     }
-#line 1938 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1938 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 35: /* ddl: DESC tbName  */
-#line 222 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 222 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<DescTable>((yyvsp[0].sv_str));
     }
-#line 1946 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1946 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 36: /* ddl: CREATE INDEX tbName '(' colNameList ')'  */
-#line 226 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 226 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<CreateIndex>((yyvsp[-3].sv_str), (yyvsp[-1].sv_strs));
     }
-#line 1954 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1954 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 37: /* ddl: SHOW INDEX FROM tbName  */
-#line 230 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 230 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<ShowIndex>((yyvsp[0].sv_str));
     }
-#line 1962 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1962 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 38: /* ddl: DROP INDEX tbName '(' colNameList ')'  */
-#line 234 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 234 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<DropIndex>((yyvsp[-3].sv_str), (yyvsp[-1].sv_strs));
     }
-#line 1970 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1970 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 39: /* dml: INSERT INTO tbName VALUES '(' valueList ')'  */
-#line 241 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 241 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<InsertStmt>((yyvsp[-4].sv_str), (yyvsp[-1].sv_vals));
     }
-#line 1978 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1978 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 40: /* dml: DELETE FROM tbName optWhereClause  */
-#line 245 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 245 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<DeleteStmt>((yyvsp[-1].sv_str), (yyvsp[0].sv_conds));
     }
-#line 1986 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1986 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 41: /* dml: UPDATE tbName SET setClauses optWhereClause  */
-#line 249 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 249 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<UpdateStmt>((yyvsp[-3].sv_str), (yyvsp[-1].sv_set_clauses), (yyvsp[0].sv_conds));
     }
-#line 1994 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 1994 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 42: /* dml: SELECT selector FROM tableList optWhereClause opt_order_clause opt_group_clause limit_clause_opt  */
-#line 253 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 253 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_node) = std::make_shared<SelectStmt>(
             std::move((yyvsp[-6].sv_cols)),
@@ -2006,397 +2006,397 @@ yyreduce:
             std::move((yyvsp[0].sv_limit))
         );
     }
-#line 2010 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2010 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 43: /* dml: EXPLAIN SELECT selector FROM from_clause optWhereClause opt_order_clause  */
-#line 265 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 265 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         auto select_ast = std::make_shared<SelectStmt>((yyvsp[-4].sv_cols), (yyvsp[-2].sv_tab_refs), current_jointree, (yyvsp[-1].sv_conds), (yyvsp[0].orderby_clause_ptr)); 
         select_ast->is_explain_ = true;
         (yyval.sv_node) = select_ast;
     }
-#line 2020 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2020 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 44: /* fieldList: field  */
-#line 274 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 274 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_fields) = std::vector<std::shared_ptr<Field>>{(yyvsp[0].sv_field)};
     }
-#line 2028 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2028 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 45: /* fieldList: fieldList ',' field  */
-#line 278 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 278 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_fields).push_back((yyvsp[0].sv_field));
     }
-#line 2036 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2036 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 46: /* colNameList: colName  */
-#line 285 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 285 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_strs) = std::vector<std::string>{(yyvsp[0].sv_str)};
     }
-#line 2044 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2044 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 47: /* colNameList: colNameList ',' colName  */
-#line 289 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 289 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_strs).push_back((yyvsp[0].sv_str));
     }
-#line 2052 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2052 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 48: /* field: colName type  */
-#line 296 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 296 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_field) = std::make_shared<ColDef>((yyvsp[-1].sv_str), (yyvsp[0].sv_type_len));
     }
-#line 2060 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2060 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 49: /* type: INT  */
-#line 303 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 303 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_type_len) = std::make_shared<TypeLen>(SV_TYPE_INT, sizeof(int));
     }
-#line 2068 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2068 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 50: /* type: CHAR '(' VALUE_INT ')'  */
-#line 307 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 307 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_type_len) = std::make_shared<TypeLen>(SV_TYPE_STRING, (yyvsp[-1].sv_int));
     }
-#line 2076 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2076 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 51: /* type: FLOAT  */
-#line 311 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 311 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_type_len) = std::make_shared<TypeLen>(SV_TYPE_FLOAT, sizeof(float));
     }
-#line 2084 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2084 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 52: /* valueList: value  */
-#line 318 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 318 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_vals) = std::vector<std::shared_ptr<Value>>{(yyvsp[0].sv_val)};
     }
-#line 2092 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2092 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 53: /* valueList: valueList ',' value  */
-#line 322 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 322 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_vals).push_back((yyvsp[0].sv_val));
     }
-#line 2100 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2100 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 54: /* value: VALUE_INT  */
-#line 329 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 329 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_val) = std::make_shared<IntLit>((yyvsp[0].sv_int));
     }
-#line 2108 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2108 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 55: /* value: VALUE_FLOAT  */
-#line 333 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 333 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_val) = std::make_shared<FloatLit>((yyvsp[0].sv_float));
     }
-#line 2116 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2116 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 56: /* value: VALUE_STRING  */
-#line 337 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 337 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_val) = std::make_shared<StringLit>((yyvsp[0].sv_str));
     }
-#line 2124 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2124 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 57: /* value: VALUE_BOOL  */
-#line 341 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 341 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_val) = std::make_shared<BoolLit>((yyvsp[0].sv_bool));
     }
-#line 2132 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2132 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 58: /* condition: col op expr  */
-#line 348 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 348 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_cond) = std::make_shared<BinaryExpr>((yyvsp[-2].sv_col), (yyvsp[-1].sv_comp_op), (yyvsp[0].sv_expr));
     }
-#line 2140 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2140 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 59: /* optWhereClause: %empty  */
-#line 354 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 354 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
                       { /* ignore*/ }
-#line 2146 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2146 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 60: /* optWhereClause: WHERE whereClause  */
-#line 356 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 356 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_conds) = (yyvsp[0].sv_conds);
     }
-#line 2154 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2154 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 61: /* whereClause: condition  */
-#line 363 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 363 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_conds) = std::vector<std::shared_ptr<BinaryExpr>>{(yyvsp[0].sv_cond)};
     }
-#line 2162 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2162 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 62: /* whereClause: whereClause AND condition  */
-#line 367 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 367 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_conds).push_back((yyvsp[0].sv_cond));
     }
-#line 2170 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2170 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 63: /* col: tbName '.' colName  */
-#line 374 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 374 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>((yyvsp[-2].sv_str), (yyvsp[0].sv_str));
     }
-#line 2178 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2178 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 64: /* col: colName  */
-#line 378 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 378 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>("", (yyvsp[0].sv_str));
     }
-#line 2186 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2186 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 65: /* col: agg_type '(' colName ')'  */
-#line 382 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 382 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>("", (yyvsp[-1].sv_str));
         (yyval.sv_col)->is_agg = true;
         (yyval.sv_col)->agg_type = (yyvsp[-3].sv_aggType);
     }
-#line 2196 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2196 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 66: /* col: agg_type '(' tbName '.' colName ')'  */
-#line 388 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 388 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>((yyvsp[-3].sv_str), (yyvsp[-1].sv_str));
         (yyval.sv_col)->is_agg = true;
         (yyval.sv_col)->agg_type = (yyvsp[-5].sv_aggType);
     }
-#line 2206 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2206 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 67: /* col: agg_type '(' '*' ')'  */
-#line 394 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 394 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_col) = std::make_shared<Col>("", "*");
         (yyval.sv_col)->is_agg = true;
         (yyval.sv_col)->agg_type = ast::AggType::COUNT_ALL;
     }
-#line 2216 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2216 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 68: /* colList: col  */
-#line 403 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 403 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_cols) = std::vector<std::shared_ptr<Col>>{(yyvsp[0].sv_col)};
     }
-#line 2224 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2224 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 69: /* colList: colList ',' col  */
-#line 407 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 407 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_cols).push_back((yyvsp[0].sv_col));
     }
-#line 2232 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2232 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 70: /* colList: col AS colName  */
-#line 411 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 411 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyvsp[-2].sv_col)->alias = (yyvsp[0].sv_str);
         (yyval.sv_cols) = std::vector<std::shared_ptr<Col>>{(yyvsp[-2].sv_col)};
     }
-#line 2241 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2241 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 71: /* colList: colList ',' col AS colName  */
-#line 416 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 416 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyvsp[-2].sv_col)->alias = (yyvsp[0].sv_str);
         (yyval.sv_cols).push_back((yyvsp[-2].sv_col));
     }
-#line 2250 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2250 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 72: /* op: '='  */
-#line 424 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 424 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_comp_op) = SV_OP_EQ;
     }
-#line 2258 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2258 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 73: /* op: '<'  */
-#line 428 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 428 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_comp_op) = SV_OP_LT;
     }
-#line 2266 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2266 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 74: /* op: '>'  */
-#line 432 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 432 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_comp_op) = SV_OP_GT;
     }
-#line 2274 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2274 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 75: /* op: NEQ  */
-#line 436 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 436 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_comp_op) = SV_OP_NE;
     }
-#line 2282 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2282 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 76: /* op: LEQ  */
-#line 440 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 440 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_comp_op) = SV_OP_LE;
     }
-#line 2290 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2290 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 77: /* op: GEQ  */
-#line 444 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 444 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_comp_op) = SV_OP_GE;
     }
-#line 2298 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2298 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 78: /* expr: value  */
-#line 451 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 451 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_expr) = std::static_pointer_cast<Expr>((yyvsp[0].sv_val));
     }
-#line 2306 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2306 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 79: /* expr: col  */
-#line 455 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 455 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_expr) = std::static_pointer_cast<Expr>((yyvsp[0].sv_col));
         (yyval.sv_expr)->is_agg = (yyvsp[0].sv_col)->is_agg;
     }
-#line 2315 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2315 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 80: /* setClauses: setClause  */
-#line 463 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 463 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_set_clauses) = std::vector<std::shared_ptr<SetClause>>{(yyvsp[0].sv_set_clause)};
     }
-#line 2323 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2323 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 81: /* setClauses: setClauses ',' setClause  */
-#line 467 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 467 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_set_clauses).push_back((yyvsp[0].sv_set_clause));
     }
-#line 2331 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2331 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 82: /* setClause: colName '=' value  */
-#line 474 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 474 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_set_clause) = std::make_shared<SetClause>((yyvsp[-2].sv_str), (yyvsp[0].sv_val), false);
     }
-#line 2339 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2339 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 83: /* setClause: colName '=' colName value  */
-#line 479 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 479 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_set_clause) = std::make_shared<SetClause>((yyvsp[-3].sv_str), (yyvsp[0].sv_val), true);
     }
-#line 2347 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2347 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 84: /* selector: '*'  */
-#line 486 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 486 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_cols) = std::vector<std::shared_ptr<Col>>();
     }
-#line 2355 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2355 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 85: /* selector: colList  */
-#line 490 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 490 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_cols) = (yyvsp[0].sv_cols);
     }
-#line 2363 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2363 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 86: /* table_ref: tbName  */
-#line 497 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 497 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_tab_ref) = std::make_shared<TabRef>((yyvsp[0].sv_str), "");
     }
-#line 2371 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2371 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 87: /* table_ref: tbName AS IDENTIFIER  */
-#line 501 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 501 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_tab_ref) = std::make_shared<TabRef>((yyvsp[-2].sv_str), (yyvsp[0].sv_str));
     }
-#line 2379 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2379 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 88: /* table_ref: tbName IDENTIFIER  */
-#line 505 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 505 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_tab_ref) = std::make_shared<TabRef>((yyvsp[-1].sv_str), (yyvsp[0].sv_str));
     }
-#line 2387 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2387 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 89: /* from_clause: table_ref  */
-#line 512 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 512 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_tab_refs) = { (yyvsp[0].sv_tab_ref) };
         current_jointree.clear();
     }
-#line 2396 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2396 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 90: /* from_clause: from_clause ',' table_ref  */
-#line 517 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 517 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         // This is a CROSS JOIN
         (yyval.sv_tab_refs) = std::move((yyvsp[-2].sv_tab_refs));
@@ -2404,163 +2404,163 @@ yyreduce:
         (yyval.sv_tab_refs).push_back((yyvsp[0].sv_tab_ref));
         current_jointree.push_back(join);
     }
-#line 2408 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2408 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 91: /* from_clause: from_clause JOIN table_ref opt_on_clause  */
-#line 525 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 525 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_tab_refs) = std::move((yyvsp[-3].sv_tab_refs));
         auto join = std::make_shared<JoinExpr>((yyval.sv_tab_refs).back()->get_name(), (yyvsp[-1].sv_tab_ref)->get_name(), (yyvsp[0].sv_conds), INNER_JOIN);
         (yyval.sv_tab_refs).push_back((yyvsp[-1].sv_tab_ref));
         current_jointree.push_back(join);
     }
-#line 2419 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2419 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 92: /* from_clause: from_clause SEMI JOIN table_ref opt_on_clause  */
-#line 532 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 532 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_tab_refs) = std::move((yyvsp[-4].sv_tab_refs));
         auto join = std::make_shared<JoinExpr>((yyval.sv_tab_refs).back()->get_name(), (yyvsp[-1].sv_tab_ref)->get_name(), (yyvsp[0].sv_conds), SEMI_JOIN);
         (yyval.sv_tab_refs).push_back((yyvsp[-1].sv_tab_ref));
         current_jointree.push_back(join);
     }
-#line 2430 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2430 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 93: /* tableList: tbName  */
-#line 542 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 542 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_strs) = std::vector<std::string>{(yyvsp[0].sv_str)};
         current_jointree.clear();
     }
-#line 2439 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2439 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 94: /* tableList: tableList ',' tbName  */
-#line 547 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 547 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_strs) = std::move((yyvsp[-2].sv_strs));
         auto join = std::make_shared<JoinExpr>((yyval.sv_strs).back(), (yyvsp[0].sv_str), std::vector<std::shared_ptr<BinaryExpr> >(), INNER_JOIN);
         (yyval.sv_strs).push_back((yyvsp[0].sv_str));
         current_jointree.push_back(join);
     }
-#line 2450 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2450 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 95: /* tableList: tableList JOIN tbName opt_on_clause  */
-#line 554 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 554 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_strs) = std::move((yyvsp[-3].sv_strs));
         auto join = std::make_shared<JoinExpr>((yyval.sv_strs).back(), (yyvsp[-1].sv_str), (yyvsp[0].sv_conds), INNER_JOIN);
         (yyval.sv_strs).push_back((yyvsp[-1].sv_str));
         current_jointree.push_back(join);
     }
-#line 2461 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2461 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 96: /* tableList: tableList SEMI JOIN tbName opt_on_clause  */
-#line 561 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 561 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_strs) = std::move((yyvsp[-4].sv_strs));
         auto join = std::make_shared<JoinExpr>((yyval.sv_strs).back(), (yyvsp[-1].sv_str), (yyvsp[0].sv_conds), SEMI_JOIN);
         (yyval.sv_strs).push_back((yyvsp[-1].sv_str));
         current_jointree.push_back(join);
     }
-#line 2472 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2472 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 97: /* opt_on_clause: %empty  */
-#line 571 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 571 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
         { /* ignore*/ }
-#line 2478 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2478 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 98: /* opt_on_clause: ON whereClause  */
-#line 573 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 573 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.sv_conds) = (yyvsp[0].sv_conds);
     }
-#line 2486 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2486 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 99: /* opt_order_clause: ORDER BY order_item_list  */
-#line 580 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 580 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     { 
         (yyval.orderby_clause_ptr) = std::make_shared<OrderBy>(std::move(*(yyvsp[0].orderby_item_vec_ptr))); 
     }
-#line 2494 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2494 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 100: /* opt_order_clause: %empty  */
-#line 584 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 584 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     { 
         /* ignore*/ 
         (yyval.orderby_clause_ptr) = nullptr;
     }
-#line 2503 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2503 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 101: /* order_single_item: col opt_asc_desc  */
-#line 592 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 592 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     { 
         (yyval.orderby_item_ptr) = std::make_shared<OrderByItem>((yyvsp[-1].sv_col), (yyvsp[0].sv_orderby_dir));
     }
-#line 2511 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2511 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 102: /* order_item_list: order_single_item  */
-#line 599 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 599 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyval.orderby_item_vec_ptr) = std::make_shared<std::vector<std::shared_ptr<OrderByItem>>>(
             std::vector<std::shared_ptr<OrderByItem>>{ (yyvsp[0].orderby_item_ptr) }
         ); 
     }
-#line 2521 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2521 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 103: /* order_item_list: order_item_list ',' order_single_item  */
-#line 605 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 605 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
     {
         (yyvsp[-2].orderby_item_vec_ptr)->push_back((yyvsp[0].orderby_item_ptr)); 
         (yyval.orderby_item_vec_ptr) = (yyvsp[-2].orderby_item_vec_ptr);
     }
-#line 2530 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2530 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 104: /* opt_asc_desc: ASC  */
-#line 619 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 619 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
                  { (yyval.sv_orderby_dir) = OrderBy_ASC;     }
-#line 2536 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2536 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 105: /* opt_asc_desc: DESC  */
-#line 620 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 620 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
                  { (yyval.sv_orderby_dir) = OrderBy_DESC;    }
-#line 2542 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2542 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 106: /* opt_asc_desc: %empty  */
-#line 621 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 621 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
             { (yyval.sv_orderby_dir) = OrderBy_DEFAULT; }
-#line 2548 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2548 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 107: /* set_knob_type: ENABLE_NESTLOOP  */
-#line 625 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 625 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
                     { (yyval.sv_setKnobType) = EnableNestLoop; }
-#line 2554 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2554 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
   case 108: /* set_knob_type: ENABLE_SORTMERGE  */
-#line 626 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 626 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
                          { (yyval.sv_setKnobType) = EnableSortMerge; }
-#line 2560 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2560 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
     break;
 
 
-#line 2564 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
+#line 2564 "/home/birliigant/new_t9/db2025/src/parser/yacc.tab.cpp"
 
       default: break;
     }
@@ -2789,5 +2789,5 @@ yyreturnlab:
   return yyresult;
 }
 
-#line 632 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 632 "/home/birliigant/new_t9/db2025/src/parser/yacc.y"
 
