@@ -124,6 +124,11 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
         RmRecord current_record(file_hdr_.record_size, slot);
         context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::DELETE_TUPLE);
 
+        bool should_release = page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page;
+        Bitmap::reset(page_handle.bitmap, rid.slot_no);
+        page_handle.page_hdr->num_records--;
+        if (should_release) release_page_handle(page_handle);
+        
         return;
     }
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
