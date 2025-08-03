@@ -594,14 +594,15 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         record_size += col.len;
     }
     
-    // 高性能内存池预分配，减少内存分配开销
+    // 高性能线程安全内存池，减少内存分配开销
     const size_t POOL_SIZE = BATCH_SIZE * MAX_CONCURRENT_BATCHES * 2;  // 基于并发数动态计算池大小
-    std::vector<std::unique_ptr<char[]>> record_pool;
-    record_pool.reserve(POOL_SIZE);
+    std::queue<std::unique_ptr<char[]>> record_pool;
+    std::mutex pool_mutex;
+    
+    // 预填充内存池
     for (size_t i = 0; i < POOL_SIZE; ++i) {
-        record_pool.emplace_back(std::make_unique<char[]>(record_size));
+        record_pool.emplace(std::make_unique<char[]>(record_size));
     }
-    std::atomic<size_t> pool_index{0};  // 使用原子变量支持多线程访问
     
     // 预先获取所有索引句柄，避免重复查找
     std::vector<IxIndexHandle*> index_handles;
@@ -719,6 +720,16 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
             std::lock_guard<std::mutex> lock(queue_mutex);
             error_message = "Unknown error in async batch insert";
             queue_cv.notify_all();
+        }
+        
+        // 归还内存缓冲区到池中
+        {
+            std::lock_guard<std::mutex> lock(pool_mutex);
+            for (auto& record : batch->records) {
+                if (record) {
+                    record_pool.emplace(std::move(record));
+                }
+            }
         }
         
         active_tasks.fetch_sub(1);
@@ -847,10 +858,14 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         
         // 获取记录缓冲区
         std::unique_ptr<char[]> record_buf;
-        size_t current_index = pool_index.fetch_add(1);
-        if (current_index < record_pool.size()) {
-            record_buf = std::move(record_pool[current_index]);
-        } else {
+        {
+            std::lock_guard<std::mutex> lock(pool_mutex);
+            if (!record_pool.empty()) {
+                record_buf = std::move(record_pool.front());
+                record_pool.pop();
+            }
+        }
+        if (!record_buf) {
             // 池用完了，动态分配
             record_buf = std::make_unique<char[]>(record_size);
         }
@@ -1021,6 +1036,16 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                             index_handles[j]->insert_entry(current_batch->index_keys[i][j].get(), current_batch->rids[i], nullptr);
                         }
                     }
+                    
+                    // 归还内存缓冲区到池中
+                    {
+                        std::lock_guard<std::mutex> lock(pool_mutex);
+                        for (auto& record : current_batch->records) {
+                            if (record) {
+                                record_pool.emplace(std::move(record));
+                            }
+                        }
+                    }
                 } catch (const std::exception& e) {
                     munmap(file_data, file_size);
                     throw std::runtime_error("Sync insertion error: " + std::string(e.what()));
@@ -1064,6 +1089,16 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                      // 更新索引
                      for (size_t j = 0; j < index_handles.size(); ++j) {
                          index_handles[j]->insert_entry(current_batch->index_keys[i][j].get(), current_batch->rids[i], nullptr);
+                     }
+                 }
+                 
+                 // 归还内存缓冲区到池中
+                 {
+                     std::lock_guard<std::mutex> lock(pool_mutex);
+                     for (auto& record : current_batch->records) {
+                         if (record) {
+                             record_pool.emplace(std::move(record));
+                         }
                      }
                  }
             } catch (const std::exception& e) {

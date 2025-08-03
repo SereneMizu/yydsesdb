@@ -252,13 +252,22 @@ RmPageHandle RmFileHandle::create_new_page_handle() {
     // ===============================================
 
     // RmPageHandle page_handle(&file_hdr_, page);
-    page_handle.page_hdr->num_records = 0;
-    page_handle.page_hdr->next_free_page_no = file_hdr_.first_free_page_no;
+    
+    // 初始化页面头信息
+    RmPageHdr page_hdr;
+    page_hdr.num_records = 0;
+    page_hdr.next_free_page_no = file_hdr_.first_free_page_no;
+    
+    // 将页面头写入到页面数据的正确位置（偏移量4）
+    memcpy(page->get_data() + Page::OFFSET_PAGE_HDR, &page_hdr, sizeof(RmPageHdr));
+    
+    // 更新文件头信息
     file_hdr_.num_pages++;
     file_hdr_.first_free_page_no = page->get_page_id().page_no;
     
     // 初始化页面的bitmap，确保所有位都是0（空闲）
     memset(page_handle.bitmap, 0, file_hdr_.bitmap_size);
+    
     return page_handle;
 }
 
@@ -277,9 +286,12 @@ RmPageHandle RmFileHandle::create_page_handle() {
 
     // return RmPageHandle(&file_hdr_, nullptr);
 
-    if (file_hdr_.first_free_page_no != RM_NO_PAGE) {
+    // 检查first_free_page_no是否是有效的页面号
+    // 只有当它是非负数且小于总页数时才认为是有效的空闲页面
+    if (file_hdr_.first_free_page_no >= 0 && file_hdr_.first_free_page_no < file_hdr_.num_pages) {
         return fetch_page_handle(file_hdr_.first_free_page_no);
     } else {
+        // 没有有效的空闲页面，创建新页面
         return create_new_page_handle();
     }
 }
