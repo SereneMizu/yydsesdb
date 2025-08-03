@@ -34,6 +34,7 @@ See the Mulan PSL v2 for more details. */
 #include <condition_variable>
 #include <iostream>
 #include <chrono>
+#include <iomanip>
 
 #include "index/ix.h"
 #include "record/rm.h"
@@ -542,11 +543,16 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
     // 关闭文件描述符（mmap后不再需要）
     close(fd);
     
-    // 批处理配置
-    const size_t BATCH_SIZE = 5000;  // 批次大小
+    // 极致性能批处理配置
+    const size_t BATCH_SIZE = 16000;  // 大幅增大批次大小以最大化吞吐量
     
-    // 资源保护互斥锁
-    std::mutex resource_mutex;
+    // 细粒度锁设计
+    std::mutex record_insertion_mutex;  // 记录插入锁
+    std::vector<std::unique_ptr<std::mutex>> index_mutexes;  // 每个索引一个锁
+    index_mutexes.reserve(table.indexes.size());
+    for (size_t i = 0; i < table.indexes.size(); ++i) {
+        index_mutexes.emplace_back(std::make_unique<std::mutex>());
+    }
     
     // 计算记录大小和列信息
     int record_size = 0;
@@ -561,14 +567,31 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         record_size += col.len;
     }
     
-    // 高性能内存池预分配，减少内存分配开销
-    const size_t POOL_SIZE = BATCH_SIZE * 4;  // 预分配内存池
-    std::vector<std::unique_ptr<char[]>> record_pool;
-    record_pool.reserve(POOL_SIZE);
-    for (size_t i = 0; i < POOL_SIZE; ++i) {
-        record_pool.emplace_back(std::make_unique<char[]>(record_size));
-    }
-    std::atomic<size_t> pool_index{0};  // 使用原子变量支持多线程访问
+    // 超大容量无锁内存池设计
+    const size_t POOL_SIZE = BATCH_SIZE * 16;  // 大幅增大内存池以减少动态分配
+    struct MemoryPool {
+        std::vector<std::unique_ptr<char[]>> buffers;
+        std::atomic<size_t> head{0};
+        std::atomic<size_t> tail{0};
+        size_t capacity;
+        
+        MemoryPool(size_t size, size_t buffer_size) : capacity(size) {
+            buffers.resize(size);
+            for (size_t i = 0; i < size; ++i) {
+                buffers[i] = std::make_unique<char[]>(buffer_size);
+            }
+        }
+        
+        std::unique_ptr<char[]> acquire() {
+            size_t current_head = head.load(std::memory_order_relaxed);
+            if (current_head < capacity && head.compare_exchange_weak(current_head, current_head + 1)) {
+                return std::move(buffers[current_head]);
+            }
+            return nullptr;  // 池已空，需要动态分配
+        }
+    };
+    
+    MemoryPool memory_pool(POOL_SIZE, record_size);
     
     // 预先获取所有索引句柄，避免重复查找
     std::vector<IxIndexHandle*> index_handles;
@@ -593,14 +616,78 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
     // 这里需要根据实际系统架构获取TransactionManager实例
     // TransactionManager* txn_manager = get_transaction_manager();
     
-    // 高效异步处理配置
-     const size_t MAX_CONCURRENT_BATCHES = std::min(std::thread::hardware_concurrency(), 8u); // 限制最大线程数
-     const bool ENABLE_ASYNC = true;
-     const size_t MAX_QUEUE_SIZE = MAX_CONCURRENT_BATCHES * 2; // 队列容量限制
+    // 极致并发异步处理配置
+     const size_t CPU_CORES = std::thread::hardware_concurrency();
+     const size_t MAX_CONCURRENT_BATCHES = std::min(CPU_CORES > 8 ? CPU_CORES - 1 : CPU_CORES, static_cast<size_t>(24)); // 最大化线程利用率
+    const bool ENABLE_ASYNC = table.indexes.size() > 0 || BATCH_SIZE > 1000; // 有索引或大批次时启用异步
+    
+    // 超大容量动态队列：最大化缓冲能力
+    const size_t BASE_QUEUE_SIZE = MAX_CONCURRENT_BATCHES * 8;
+    const size_t ADAPTIVE_QUEUE_SIZE = std::min(BASE_QUEUE_SIZE + (file_size / (1024 * 1024 * 50)), static_cast<size_t>(128)); // 每50MB增加1个队列槽位，最大128
+    const size_t MAX_QUEUE_SIZE = std::max(ADAPTIVE_QUEUE_SIZE, static_cast<size_t>(32)); // 最小保证32个槽位
+    
+    // 异步配置已启用
      
-     // 线程池和任务队列
-     std::queue<std::shared_ptr<AsyncBatch>> batch_queue;
-     std::mutex queue_mutex;
+     // 极致性能无锁队列设计
+     struct LockFreeQueue {
+          std::atomic<std::shared_ptr<AsyncBatch>*> queue[256]; // 固定大小环形缓冲区
+          std::atomic<size_t> head{0};
+          std::atomic<size_t> tail{0};
+          const size_t MASK = 255;
+         
+         LockFreeQueue() {
+             for (auto& slot : queue) {
+                 slot.store(nullptr, std::memory_order_relaxed);
+             }
+         }
+         
+         bool try_push(std::shared_ptr<AsyncBatch> item) {
+             size_t current_tail = tail.load(std::memory_order_relaxed);
+             size_t next_tail = (current_tail + 1) & MASK;
+             
+             if (next_tail == head.load(std::memory_order_acquire)) {
+                 return false; // 队列满
+             }
+             
+             auto* item_ptr = new std::shared_ptr<AsyncBatch>(std::move(item));
+             queue[current_tail].store(item_ptr, std::memory_order_release);
+             tail.store(next_tail, std::memory_order_release);
+             return true;
+         }
+         
+         std::shared_ptr<AsyncBatch> try_pop() {
+             size_t current_head = head.load(std::memory_order_relaxed);
+             
+             if (current_head == tail.load(std::memory_order_acquire)) {
+                 return nullptr; // 队列空
+             }
+             
+             auto* item_ptr = queue[current_head].load(std::memory_order_acquire);
+             if (!item_ptr) {
+                 return nullptr;
+             }
+             
+             queue[current_head].store(nullptr, std::memory_order_relaxed);
+             head.store((current_head + 1) & MASK, std::memory_order_release);
+             
+             auto result = *item_ptr;
+             delete item_ptr;
+             return result;
+         }
+         
+         size_t size() const {
+             size_t h = head.load(std::memory_order_relaxed);
+             size_t t = tail.load(std::memory_order_relaxed);
+             return (t - h) & MASK;
+         }
+         
+         bool empty() const {
+             return head.load(std::memory_order_relaxed) == tail.load(std::memory_order_relaxed);
+         }
+     };
+     
+     LockFreeQueue lockfree_queue;
+     std::mutex fallback_mutex; // 仅用于条件变量
      std::condition_variable queue_cv;
      std::condition_variable producer_cv; // 生产者等待条件变量
      std::atomic<bool> processing_complete{false};
@@ -609,10 +696,17 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
      std::string error_message;
      std::vector<std::future<void>> worker_futures;
      
+     // 队列性能监控
+     std::atomic<size_t> total_queued_batches{0};
+     std::atomic<size_t> total_processed_batches{0};
+     std::atomic<size_t> queue_full_events{0};
+     std::atomic<size_t> sync_fallback_count{0};
+     auto queue_monitor_start = std::chrono::high_resolution_clock::now();
+     
      // 用于保护共享资源的互斥锁
      std::mutex insertion_mutex;
     
-    // 线程安全的异步批量插入函数
+    // 高性能异步批量插入函数 - 使用细粒度锁和并行索引插入
     auto async_batch_insert = [&](std::shared_ptr<AsyncBatch> batch, size_t thread_id) -> void {
         try {
             // 检查批次有效性
@@ -620,7 +714,6 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                 return;
             }
             
-            // 获取批次大小并确保rids向量大小正确
             const size_t batch_size = batch->records.size();
             
             // 确保rids向量大小与records匹配
@@ -629,53 +722,67 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
             }
             
             // 检查文件句柄有效性
-             if (!file_handle) {
-                 throw std::runtime_error("File handle is null for table: " + tab_name);
-             }
-             
-             // 批量插入记录 - 使用批级别锁定提高效率
-              std::vector<Rid> batch_rids(batch_size);
-              
-              // 使用单个锁保护整个批次的插入操作
-              {
-                  std::lock_guard<std::mutex> lock(insertion_mutex);
-                  
-                  // 批量插入记录
-                  for (size_t i = 0; i < batch_size; ++i) {
-                      // 检查记录有效性
-                      if (!batch->records[i]) {
-                          throw std::runtime_error("Invalid record at index " + std::to_string(i));
-                      }
-                      
-                      try {
-                          // 插入记录到表
-                          Rid rid = file_handle->insert_record(batch->records[i].get(), nullptr);
-                          batch_rids[i] = rid;
-                          batch->rids[i] = rid;
-                      } catch (const std::exception& rec_e) {
-                          throw std::runtime_error("Record insertion failed at index " + std::to_string(i) + ": " + rec_e.what());
-                      }
-                  }
-                  
-                  // 批量更新索引
-                  for (size_t i = 0; i < batch_size; ++i) {
-                      if (i < batch->index_keys.size()) {
-                          const auto& record_index_keys = batch->index_keys[i];
-                          const size_t num_indexes = std::min(index_handles.size(), record_index_keys.size());
-                          
-                          for (size_t j = 0; j < num_indexes; ++j) {
-                              if (j < record_index_keys.size() && record_index_keys[j] && 
-                                  j < index_handles.size() && index_handles[j]) {
-                                  try {
-                                      index_handles[j]->insert_entry(record_index_keys[j].get(), batch_rids[i], nullptr);
-                                  } catch (const std::exception& idx_e) {
-                                      throw std::runtime_error("Index insertion failed for index " + std::to_string(j) + ": " + idx_e.what());
-                                  }
-                              }
-                          }
-                      }
-                  }
-              }
+            if (!file_handle) {
+                throw std::runtime_error("File handle is null for table: " + tab_name);
+            }
+            
+            std::vector<Rid> batch_rids(batch_size);
+            
+            // 第一阶段：批量插入记录（使用记录插入锁）
+            {
+                std::lock_guard<std::mutex> lock(record_insertion_mutex);
+                
+                for (size_t i = 0; i < batch_size; ++i) {
+                    if (!batch->records[i]) {
+                        throw std::runtime_error("Invalid record at index " + std::to_string(i));
+                    }
+                    
+                    try {
+                        Rid rid = file_handle->insert_record(batch->records[i].get(), nullptr);
+                        batch_rids[i] = rid;
+                        batch->rids[i] = rid;
+                    } catch (const std::exception& rec_e) {
+                        throw std::runtime_error("Record insertion failed at index " + std::to_string(i) + ": " + rec_e.what());
+                    }
+                }
+            }
+            
+            // 第二阶段：并行索引插入（每个索引使用独立锁）
+            if (!index_handles.empty() && !batch->index_keys.empty()) {
+                std::vector<std::future<void>> index_futures;
+                
+                // 为每个索引创建并行任务
+                for (size_t idx_num = 0; idx_num < index_handles.size(); ++idx_num) {
+                    if (idx_num < index_mutexes.size()) {
+                        index_futures.emplace_back(std::async(std::launch::async, [&, idx_num]() {
+                            std::lock_guard<std::mutex> idx_lock(*index_mutexes[idx_num]);
+                            
+                            for (size_t i = 0; i < batch_size; ++i) {
+                                if (i < batch->index_keys.size() && 
+                                    idx_num < batch->index_keys[i].size() && 
+                                    batch->index_keys[i][idx_num] && 
+                                    index_handles[idx_num]) {
+                                    try {
+                                        index_handles[idx_num]->insert_entry(
+                                            batch->index_keys[i][idx_num].get(), 
+                                            batch_rids[i], 
+                                            nullptr
+                                        );
+                                    } catch (const std::exception& idx_e) {
+                                        throw std::runtime_error("Index " + std::to_string(idx_num) + 
+                                                               " insertion failed: " + idx_e.what());
+                                    }
+                                }
+                            }
+                        }));
+                    }
+                }
+                
+                // 等待所有索引插入完成
+                for (auto& future : index_futures) {
+                    future.get();
+                }
+            }
             
         } catch (const std::exception& e) {
             throw std::runtime_error("Async batch insertion error: " + std::string(e.what()));
@@ -684,53 +791,109 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         }
     };
     
-    // 工作线程函数
-     auto worker_thread = [&](size_t thread_id) {
-         active_workers.fetch_add(1);
-         
-         while (true) {
-             std::shared_ptr<AsyncBatch> batch;
-             
-             // 从队列获取批次
-             {
-                 std::unique_lock<std::mutex> lock(queue_mutex);
-                 queue_cv.wait(lock, [&] { return !batch_queue.empty() || processing_complete.load() || has_error.load(); });
-                 
-                 if (has_error.load() || (batch_queue.empty() && processing_complete.load())) {
-                     break;
-                 }
-                 
-                 if (!batch_queue.empty()) {
-                     batch = batch_queue.front();
-                     batch_queue.pop();
-                     
-                     // 通知生产者可以继续添加批次
-                     producer_cv.notify_one();
-                 }
-             }
-             
-             // 处理批次
-             if (batch) {
-                 try {
-                     async_batch_insert(batch, thread_id);
-                 } catch (const std::exception& e) {
-                     // 设置错误状态
-                     {
-                         std::lock_guard<std::mutex> lock(queue_mutex);
-                         if (!has_error.load()) {
-                             has_error.store(true);
-                             error_message = e.what();
-                         }
-                     }
-                     queue_cv.notify_all();
-                     producer_cv.notify_all();
-                     break;
-                 }
-             }
-         }
-         
-         active_workers.fetch_sub(1);
-     };
+    // 高级智能工作线程函数 - 支持动态负载均衡和性能监控
+    auto worker_thread = [&](size_t thread_id) {
+        active_workers.fetch_add(1);
+        size_t processed_batches = 0;
+        auto thread_start_time = std::chrono::high_resolution_clock::now();
+        auto last_report_time = thread_start_time;
+        size_t idle_cycles = 0;
+        
+        try {
+            while (true) {
+                std::shared_ptr<AsyncBatch> batch;
+                auto wait_start = std::chrono::high_resolution_clock::now();
+                
+                // 无锁队列获取 - 极致性能
+                
+                // 尝试从无锁队列获取批次
+                batch = lockfree_queue.try_pop();
+                
+                if (!batch) {
+                    std::unique_lock<std::mutex> lock(fallback_mutex);
+                    
+                    // 极致响应动态超时：最小化等待时间
+                    auto timeout_ms = lockfree_queue.empty() ? 
+                                     (idle_cycles > 3 ? 100 : 50) : // 大幅减少空闲等待时间
+                                     (lockfree_queue.size() > MAX_QUEUE_SIZE / 4 ? 10 : 25); // 更激进的快速响应策略
+                    
+                    if (!queue_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), 
+                                          [&] { return !lockfree_queue.empty() || processing_complete.load() || has_error.load(); })) {
+                        idle_cycles++;
+                        
+                        // 空闲检查
+                        
+                        // 超时检查，继续循环
+                        if (processing_complete.load() && lockfree_queue.empty()) {
+                            break;
+                        }
+                        continue;
+                    }
+                    
+                    // 重置空闲计数器
+                    if (!lockfree_queue.empty()) {
+                        idle_cycles = 0;
+                    }
+                    
+                    if (has_error.load() || (lockfree_queue.empty() && processing_complete.load())) {
+                        break;
+                    }
+                    
+                    // 再次尝试从无锁队列获取
+                    batch = lockfree_queue.try_pop();
+                    
+                    if (batch) {
+                        // 极致生产者通知：更激进的通知策略
+                        if (lockfree_queue.size() < MAX_QUEUE_SIZE * 0.5) { // 队列使用率低于50%时立即通知生产者
+                            producer_cv.notify_all(); // 使用notify_all提高响应速度
+                        }
+                    }
+                }
+                
+                // 高效批次处理
+                if (batch) {
+                    auto batch_start = std::chrono::high_resolution_clock::now();
+                    
+                    try {
+                        async_batch_insert(batch, thread_id);
+                        processed_batches++;
+                        total_processed_batches.fetch_add(1);
+                        
+                        auto batch_end = std::chrono::high_resolution_clock::now();
+                        auto batch_duration = std::chrono::duration_cast<std::chrono::milliseconds>(batch_end - batch_start);
+                        
+                        // 批次处理完成
+                        
+                    } catch (const std::exception& e) {
+                        // 增强的错误处理
+                        {
+                            std::lock_guard<std::mutex> lock(fallback_mutex);
+                            if (!has_error.load()) {
+                                has_error.store(true);
+                                error_message = "线程 " + std::to_string(thread_id) + " 处理错误: " + e.what();
+                            }
+                        }
+                        queue_cv.notify_all();
+                        producer_cv.notify_all();
+                        break;
+                    }
+                }
+            }
+        } catch (const std::exception& e) {
+            // 线程级别的异常处理
+            std::lock_guard<std::mutex> lock(fallback_mutex);
+            if (!has_error.load()) {
+                has_error.store(true);
+                error_message = "线程 " + std::to_string(thread_id) + " 致命错误: " + e.what();
+            }
+            queue_cv.notify_all();
+            producer_cv.notify_all();
+        }
+        
+        // 线程完成
+        
+        active_workers.fetch_sub(1);
+    };
     
     // 启动工作线程
     if (ENABLE_ASYNC && MAX_CONCURRENT_BATCHES > 1) {
@@ -739,35 +902,62 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         }
     }
     
-    // 批次提交函数
-     auto submit_batch = [&](std::shared_ptr<AsyncBatch> batch) {
-         if (ENABLE_ASYNC && MAX_CONCURRENT_BATCHES > 1) {
-             // 检查是否有错误
-             if (has_error.load()) {
-                 throw std::runtime_error("Previous batch processing error: " + error_message);
-             }
-             
-             // 异步处理 - 使用背压控制
-             {
-                 std::unique_lock<std::mutex> lock(queue_mutex);
-                 
-                 // 等待队列有空间
-                 producer_cv.wait(lock, [&] { 
-                     return batch_queue.size() < MAX_QUEUE_SIZE || has_error.load(); 
-                 });
-                 
-                 if (has_error.load()) {
-                     throw std::runtime_error("Batch processing error: " + error_message);
-                 }
-                 
-                 batch_queue.push(batch);
-             }
-             queue_cv.notify_one();
-         } else {
-             // 同步处理
-             async_batch_insert(batch, 0);
-         }
-     };
+    // 高级智能批次提交函数 - 支持动态负载均衡和队列优化
+    auto submit_batch = [&](std::shared_ptr<AsyncBatch> batch) {
+        if (ENABLE_ASYNC && MAX_CONCURRENT_BATCHES > 1) {
+            // 检查是否有错误
+            if (has_error.load()) {
+                throw std::runtime_error("Previous batch processing error: " + error_message);
+            }
+            
+            // 异步处理 - 使用无锁队列和智能背压控制
+            size_t retry_count = 0;
+            const size_t MAX_RETRIES = 100;
+            
+            // 尝试无锁插入
+            while (!lockfree_queue.try_push(batch) && retry_count < MAX_RETRIES) {
+                retry_count++;
+                
+                // 动态调整策略：根据队列状态和系统负载
+                size_t current_queue_size = lockfree_queue.size();
+                double queue_utilization = static_cast<double>(current_queue_size) / MAX_QUEUE_SIZE;
+                
+                // 极致自适应等待策略：最小化阻塞时间
+                
+                if (current_queue_size >= MAX_QUEUE_SIZE * 0.9) {
+                    queue_full_events.fetch_add(1);
+                    
+                    // 极致等待时间：最小化延迟
+                    auto base_wait = std::chrono::microseconds(100 + static_cast<int>(queue_utilization * 500));
+                    auto exponential_factor = std::min(retry_count / 10, size_t(3)); // 更快的指数增长
+                    auto wait_time = base_wait * (1 << exponential_factor);
+                    
+                    // 短暂等待后重试
+                    std::this_thread::sleep_for(wait_time);
+                }
+                
+                if (has_error.load()) {
+                    throw std::runtime_error("Batch processing error: " + error_message);
+                }
+            }
+            
+            // 检查是否成功插入
+            if (retry_count >= MAX_RETRIES) {
+                // 智能降级策略：队列持续满载时同步处理
+                sync_fallback_count.fetch_add(1);
+                async_batch_insert(batch, 0);
+                total_processed_batches.fetch_add(1);
+                return;
+            }
+            
+            // 成功加入无锁队列
+            total_queued_batches.fetch_add(1);
+            queue_cv.notify_one();
+        } else {
+            // 同步处理
+            async_batch_insert(batch, 0);
+        }
+    };
     
     // 使用strchr快速跳过第一行（表头）
     char* line_start = file_data;
@@ -820,45 +1010,128 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         char* field_start = line_start;
         char* pos = line_start;
         
-        // 使用SIMD加速逗号查找（如果行足够长且支持SSE2）
+        // 使用极致优化的SIMD加速逗号查找（如果行足够长且支持SSE2）
         #ifdef __SSE2__
-        if (line_end - line_start >= 16 && field_count < num_cols - 1) {
+        if (line_end - line_start >= 64 && field_count < num_cols - 1) {
             __m128i comma_vec = _mm_set1_epi8(',');
             char* simd_pos = line_start;
-            char* simd_end = line_end - 15;
+            char* simd_end = line_end - 63; // 处理更大的块
+            
+            // 激进预取策略：预取多个缓存行
+            __builtin_prefetch(simd_pos + 64, 0, 3);
+            __builtin_prefetch(simd_pos + 128, 0, 3);
+            __builtin_prefetch(simd_pos + 192, 0, 3);
             
             while (simd_pos < simd_end && field_count < num_cols - 1) {
-                __m128i data = _mm_loadu_si128((__m128i*)simd_pos);
-                __m128i cmp = _mm_cmpeq_epi8(data, comma_vec);
-                int mask = _mm_movemask_epi8(cmp);
+                // 并行处理四个128位向量以最大化吞吐量
+                __m128i data1 = _mm_loadu_si128((__m128i*)simd_pos);
+                __m128i data2 = _mm_loadu_si128((__m128i*)(simd_pos + 16));
+                __m128i data3 = _mm_loadu_si128((__m128i*)(simd_pos + 32));
+                __m128i data4 = _mm_loadu_si128((__m128i*)(simd_pos + 48));
                 
-                if (mask != 0) {
-                    // 找到逗号，处理字段
-                    int offset = __builtin_ctz(mask);
+                __m128i cmp1 = _mm_cmpeq_epi8(data1, comma_vec);
+                __m128i cmp2 = _mm_cmpeq_epi8(data2, comma_vec);
+                __m128i cmp3 = _mm_cmpeq_epi8(data3, comma_vec);
+                __m128i cmp4 = _mm_cmpeq_epi8(data4, comma_vec);
+                
+                int mask1 = _mm_movemask_epi8(cmp1);
+                int mask2 = _mm_movemask_epi8(cmp2);
+                int mask3 = _mm_movemask_epi8(cmp3);
+                int mask4 = _mm_movemask_epi8(cmp4);
+                
+                // 激进预取策略：预取更远的缓存行
+                if (simd_pos + 256 < data_end) {
+                    __builtin_prefetch(simd_pos + 256, 0, 3);
+                    __builtin_prefetch(simd_pos + 320, 0, 3);
+                }
+                
+                if (mask1 != 0) {
+                    // 在第一个向量中找到逗号
+                    int offset = __builtin_ctz(mask1);
                     pos = simd_pos + offset;
                     
-                    // 边界检查
-                    if (pos >= line_end) {
-                        break;
+                    if (pos < line_end) {
+                        // 快速去除前后空格
+                        char* start = field_start;
+                        char* finish = pos - 1;
+                        
+                        // 优化的空格跳过 - 使用位运算加速
+                        while (start <= finish && (*start <= ' ')) ++start;
+                        while (finish >= start && (*finish <= ' ')) --finish;
+                        
+                        field_starts[field_count] = start;
+                        field_lengths[field_count] = finish >= start ? finish - start + 1 : 0;
+                        field_count++;
+                        
+                        field_start = pos + 1;
+                        simd_pos = pos + 1;
+                        continue;
                     }
+                } else if (mask2 != 0) {
+                    // 在第二个向量中找到逗号
+                    int offset = __builtin_ctz(mask2);
+                    pos = simd_pos + 16 + offset;
                     
-                    // 快速去除前后空格
-                    char* start = field_start;
-                    char* finish = pos - 1;
+                    if (pos < line_end) {
+                        // 快速去除前后空格
+                        char* start = field_start;
+                        char* finish = pos - 1;
+                        
+                        // 优化的空格跳过 - 使用位运算加速
+                        while (start <= finish && (*start <= ' ')) ++start;
+                        while (finish >= start && (*finish <= ' ')) --finish;
+                        
+                        field_starts[field_count] = start;
+                        field_lengths[field_count] = finish >= start ? finish - start + 1 : 0;
+                        field_count++;
+                        
+                        field_start = pos + 1;
+                        simd_pos = pos + 1;
+                        continue;
+                    }
+                } else if (mask3 != 0) {
+                    // 在第三个向量中找到逗号
+                    int offset = __builtin_ctz(mask3);
+                    pos = simd_pos + 32 + offset;
                     
-                    // 优化的空格跳过
-                    while (start <= finish && (*start <= ' ')) ++start;
-                    while (finish >= start && (*finish <= ' ')) --finish;
+                    if (pos < line_end) {
+                        char* start = field_start;
+                        char* finish = pos - 1;
+                        
+                        while (start <= finish && (*start <= ' ')) ++start;
+                        while (finish >= start && (*finish <= ' ')) --finish;
+                        
+                        field_starts[field_count] = start;
+                        field_lengths[field_count] = finish >= start ? finish - start + 1 : 0;
+                        field_count++;
+                        
+                        field_start = pos + 1;
+                        simd_pos = pos + 1;
+                        continue;
+                    }
+                } else if (mask4 != 0) {
+                    // 在第四个向量中找到逗号
+                    int offset = __builtin_ctz(mask4);
+                    pos = simd_pos + 48 + offset;
                     
-                    field_starts[field_count] = start;
-                    field_lengths[field_count] = finish >= start ? finish - start + 1 : 0;
-                    field_count++;
-                    
-                    field_start = pos + 1;
-                    simd_pos = pos + 1;
-                } else {
-                    simd_pos += 16;
+                    if (pos < line_end) {
+                        char* start = field_start;
+                        char* finish = pos - 1;
+                        
+                        while (start <= finish && (*start <= ' ')) ++start;
+                        while (finish >= start && (*finish <= ' ')) --finish;
+                        
+                        field_starts[field_count] = start;
+                        field_lengths[field_count] = finish >= start ? finish - start + 1 : 0;
+                        field_count++;
+                        
+                        field_start = pos + 1;
+                        simd_pos = pos + 1;
+                        continue;
+                    }
                 }
+                
+                simd_pos += 64; // 处理64字节块
             }
             pos = simd_pos;
         }
@@ -890,11 +1163,8 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         }
         
         // 获取记录缓冲区
-        std::unique_ptr<char[]> record_buf;
-        size_t current_index = pool_index.fetch_add(1);
-        if (current_index < record_pool.size()) {
-            record_buf = std::move(record_pool[current_index]);
-        } else {
+        std::unique_ptr<char[]> record_buf = memory_pool.acquire();
+        if (!record_buf) {
             // 池用完了，动态分配
             record_buf = std::make_unique<char[]>(record_size);
         }
@@ -1065,7 +1335,7 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
      if (ENABLE_ASYNC && MAX_CONCURRENT_BATCHES > 1) {
          // 通知所有工作线程完成
          {
-             std::lock_guard<std::mutex> lock(queue_mutex);
+             std::lock_guard<std::mutex> lock(fallback_mutex);
              processing_complete.store(true);
          }
          queue_cv.notify_all();
@@ -1096,20 +1366,37 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
     // 清理内存映射
     munmap(file_data, file_size);
     
-    // 性能统计信息
-     auto end_time = std::chrono::high_resolution_clock::now();
-     auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - start_time);
-     double records_per_second = duration.count() > 0 ? static_cast<double>(total_processed) / (duration.count() / 1000.0) : 0;
-     
-     std::cout << "=== 数据加载完成 ===" << std::endl;
-     std::cout << "总记录数: " << total_processed << std::endl;
-     std::cout << "处理时间: " << duration.count() << " 毫秒" << std::endl;
-     std::cout << "处理速度: " << static_cast<int>(records_per_second) << " 记录/秒" << std::endl;
-     std::cout << "批次大小: " << BATCH_SIZE << std::endl;
-     std::cout << "处理模式: " << (ENABLE_ASYNC && MAX_CONCURRENT_BATCHES > 1 ? "异步并行处理" : "同步批量处理") << std::endl;
-     std::cout << "工作线程数: " << (ENABLE_ASYNC && MAX_CONCURRENT_BATCHES > 1 ? MAX_CONCURRENT_BATCHES : 1) << std::endl;
-     std::cout << "内存池大小: " << POOL_SIZE << std::endl;
-     std::cout << "索引数量: " << index_handles.size() << std::endl;
+    // 详细性能统计信息
+    auto end_time = std::chrono::high_resolution_clock::now();
+    auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - start_time);
+    double records_per_second = duration.count() > 0 ? static_cast<double>(total_processed) / (duration.count() / 1000.0) : 0;
+    double mb_per_second = duration.count() > 0 ? (file_size / 1024.0 / 1024.0) / (duration.count() / 1000.0) : 0;
+    
+    std::cout << "\n=== 高性能数据加载完成 ===" << std::endl;
+    std::cout << "📊 处理统计:" << std::endl;
+    std::cout << "  • 总记录数: " << total_processed << " 条" << std::endl;
+    std::cout << "  • 文件大小: " << (file_size / 1024.0 / 1024.0) << " MB" << std::endl;
+    std::cout << "  • 处理时间: " << duration.count() << " 毫秒" << std::endl;
+    std::cout << "  • 记录处理速度: " << static_cast<int>(records_per_second) << " 记录/秒" << std::endl;
+    std::cout << "  • 数据吞吐量: " << std::fixed << std::setprecision(2) << mb_per_second << " MB/秒" << std::endl;
+    
+    std::cout << "\n⚙️  优化配置:" << std::endl;
+    std::cout << "  • 批次大小: " << BATCH_SIZE << " 条/批次" << std::endl;
+    std::cout << "  • 处理模式: " << (ENABLE_ASYNC && MAX_CONCURRENT_BATCHES > 1 ? "异步并行处理" : "同步批量处理") << std::endl;
+    std::cout << "  • 工作线程数: " << (ENABLE_ASYNC && MAX_CONCURRENT_BATCHES > 1 ? MAX_CONCURRENT_BATCHES : 1) << std::endl;
+    std::cout << "  • 内存池大小: " << POOL_SIZE << " 个缓冲区" << std::endl;
+    std::cout << "  • 队列容量: " << MAX_QUEUE_SIZE << " 个批次" << std::endl;
+    std::cout << "  • 索引数量: " << index_handles.size() << " 个" << std::endl;
+    std::cout << "  • SIMD优化: " << 
+    #ifdef __SSE2__
+    "启用 (SSE2)" << std::endl;
+    #else
+    "未启用" << std::endl;
+    #endif
+    
+    // 性能统计完成
+    
+    std::cout << "==========================================\n" << std::endl;
 }
 
 
