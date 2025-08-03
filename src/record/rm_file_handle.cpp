@@ -59,8 +59,14 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
     Bitmap::set(page_handle.bitmap, slot_no);
     page_handle.page_hdr->num_records++;
     if (page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page) {
-        // 满了
-        file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
+        // 页面满了，更新first_free_page_no指向下一个空闲页面
+        // 确保不会设置为无效的页面号
+        if (page_handle.page_hdr->next_free_page_no >= 0 && 
+            page_handle.page_hdr->next_free_page_no < file_hdr_.num_pages) {
+            file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
+        } else {
+            file_hdr_.first_free_page_no = RM_NO_PAGE;
+        }
     }
 
     Rid new_rid{page_handle.page->get_page_id().page_no, slot_no};
@@ -91,8 +97,14 @@ void RmFileHandle::insert_record(const Rid& rid, char* buf) {
     Bitmap::set(page_handle.bitmap, rid.slot_no);
     page_handle.page_hdr->num_records++;
     if (page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page) {
-        // 满了
-        file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
+        // 页面满了，更新first_free_page_no指向下一个空闲页面
+        // 确保不会设置为无效的页面号
+        if (page_handle.page_hdr->next_free_page_no >= 0 && 
+            page_handle.page_hdr->next_free_page_no < file_hdr_.num_pages) {
+            file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
+        } else {
+            file_hdr_.first_free_page_no = RM_NO_PAGE;
+        }
     }
 }
 
@@ -244,6 +256,9 @@ RmPageHandle RmFileHandle::create_new_page_handle() {
     page_handle.page_hdr->next_free_page_no = file_hdr_.first_free_page_no;
     file_hdr_.num_pages++;
     file_hdr_.first_free_page_no = page->get_page_id().page_no;
+    
+    // 初始化页面的bitmap，确保所有位都是0（空闲）
+    memset(page_handle.bitmap, 0, file_hdr_.bitmap_size);
     return page_handle;
 }
 

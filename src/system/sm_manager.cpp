@@ -39,6 +39,7 @@ See the Mulan PSL v2 for more details. */
 #include "record/rm.h"
 #include "record_printer.h"
 #include "transaction/transaction_manager.h"
+#include "common/config.h"  // 添加这个头文件以使用INVALID_PAGE_ID
 
 // 高性能浮点数解析函数
 static float fast_strtof(const char* p) {
@@ -490,6 +491,19 @@ struct AsyncBatch {
         rids.reserve(size);
         index_keys.reserve(size);
     }
+    
+    // 确保向量大小与批次大小匹配的方法
+    void ensure_size() {
+        if (rids.size() != records.size()) {
+            Rid default_rid;
+            default_rid.page_no = INVALID_PAGE_ID;
+            default_rid.slot_no = -1;
+            rids.resize(records.size(), default_rid);
+        }
+        if (index_keys.size() != records.size()) {
+            index_keys.resize(records.size());
+        }
+    }
 };
 
 void SmManager::load_data(const std::string &tab_name, const std::string &path) {
@@ -622,6 +636,9 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                 return;
             }
             
+            // 确保批次向量大小一致
+            batch->ensure_size();
+            
             // 快速获取资源句柄的本地副本，减少锁持有时间
             RmFileHandle* local_file_handle = nullptr;
             std::vector<IxIndexHandle*> local_index_handles;
@@ -643,18 +660,29 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
             // 高效批量插入记录
             const size_t batch_size = batch->records.size();
             
-            // 预分配RID向量以提高性能
-            batch->rids.reserve(batch_size);
+            // 确保RID向量大小与记录数量匹配
+            if (batch->rids.size() != batch_size) {
+                Rid default_rid;
+                default_rid.page_no = INVALID_PAGE_ID;
+                default_rid.slot_no = -1;
+                batch->rids.resize(batch_size, default_rid);
+            }
             
             for (size_t i = 0; i < batch_size; ++i) {
                 // 检查记录有效性
-                if (!batch->records[i] || i >= batch->rids.size()) {
-                    throw std::runtime_error("Invalid record or RID array access at index " + std::to_string(i));
+                if (!batch->records[i]) {
+                    throw std::runtime_error("Invalid record at index " + std::to_string(i));
                 }
                 
                 try {
                     // 插入记录到表
                     Rid rid = local_file_handle->insert_record(batch->records[i].get(), nullptr);
+                    
+                    // 验证返回的RID是否有效
+                    if (rid.page_no == INVALID_PAGE_ID || rid.page_no < 0) {
+                        throw std::runtime_error("Invalid page number returned: " + std::to_string(rid.page_no));
+                    }
+                    
                     batch->rids[i] = rid;
                     
                     // 高效批量更新索引
@@ -951,7 +979,10 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         // 添加到当前批次
         current_batch->records.push_back(std::move(record_buf));
         current_batch->index_keys.push_back(std::move(record_index_keys));
-        current_batch->rids.emplace_back();  // 占位符，将在插入时填充
+        Rid default_rid;
+        default_rid.page_no = INVALID_PAGE_ID;
+        default_rid.slot_no = -1;
+        current_batch->rids.push_back(default_rid);  // 使用有效的初始值而不是默认构造
         batch_record_count++;
         total_processed++;
         
