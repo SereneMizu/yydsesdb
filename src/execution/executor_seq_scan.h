@@ -73,10 +73,6 @@ class SeqScanExecutor : public AbstractExecutor {
             bool judge = true;
             rid_ = scan_->rid();
             auto RecordPtr = fh_->get_record(rid_, context_);
-            if (RecordPtr == nullptr) {
-                scan_->next();
-                continue;
-            }
             for (auto &it : fed_conds_) {
                 if (!mainJudge(it, RecordPtr.get())) {
                     judge = false;
@@ -100,10 +96,6 @@ class SeqScanExecutor : public AbstractExecutor {
             bool judge = true;
             rid_ = scan_->rid();
             auto RecordPtr = fh_->get_record(rid_, context_);
-            if (RecordPtr == nullptr) {
-                scan_->next();
-                continue;
-            }
             for (auto &it : fed_conds_) {
                 if (!mainJudge(it, RecordPtr.get())) {
                     judge = false;
@@ -117,15 +109,7 @@ class SeqScanExecutor : public AbstractExecutor {
         }
     }
     std::unique_ptr<RmRecord> Next() override {
-        auto record = fh_->get_record(rid_, context_);
-        if (record == nullptr) {
-            nextTuple();
-            if (is_end()) {
-                return nullptr;
-            }
-            return fh_->get_record(rid_, context_);
-        }
-        return record;
+        return fh_->get_record(rid_, context_);
     }
     size_t tupleLen() const {
         return len_;
