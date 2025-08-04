@@ -66,13 +66,16 @@ class SemiJoinExecutor : public AbstractExecutor {
                 }
             }
             if (matched) {
+
                 return;
             }
         }
+
         nextTuple();
     }
 
     void nextTuple() override {
+
         if (isend) {
             return;
         }

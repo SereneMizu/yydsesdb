@@ -124,6 +124,10 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
                 sm_manager_->set_output_file(x->write_type_);
                 break;
             }
+            // case T_Static_point:{
+            //     sm_manager_->createStaticPoint();
+            //     break;
+            // }
             default:
                 throw InternalError("Unexpected field type");
                 break;

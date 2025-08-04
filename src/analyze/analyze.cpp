@@ -169,12 +169,12 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
             if ((!query->jointree.empty()) && query->jointree.at(0).get()->type == SEMI_JOIN) {
                 for (auto &sel_col : query->cols) {
                     if (sel_col.tab_name.empty()) {
-                        //表名为空
+                        // 表名为空
                         sel_col.tab_name = query->jointree.at(0)->left;
                     }
                 }
             } else {
-                //不是半连接
+                // 不是半连接
                 for (auto &sel_col : query->cols) {
                     // count(*), 直接放行
                     if (sel_col.col_name == "*") {
@@ -207,7 +207,8 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
         for (auto &clause : x->set_clauses) {
             SetClause clauseIt{
                 .lhs = {.tab_name = "", .col_name = clause->col_name},
-                .rhs = convert_sv_value(clause->val)};
+                .rhs = convert_sv_value(clause->val),
+                .isColomn = clause->isColomn};
             auto lhsColomn = tableMata.get_col(clauseIt.lhs.col_name);
             if (lhsColomn->type != clauseIt.rhs.type) {
                 throw IncompatibleTypeError(coltype2str(lhsColomn->type), coltype2str(clauseIt.rhs.type));
@@ -255,8 +256,8 @@ TabCol Analyze::check_column(const std::vector<ColMeta> &all_cols, TabCol target
     } else {
         /** TODO: Make sure target column exists */
         bool judge = false;
-        for (const auto &col : all_cols) {
-            if (col.tab_name == target.tab_name && col.name == target.col_name) {
+        for (const auto &colIt : all_cols) {
+            if (colIt.tab_name == target.tab_name && colIt.name == target.col_name) {
                 judge = true;
                 break;
             }
@@ -330,7 +331,11 @@ void Analyze::check_clause(const std::vector<std::string> &tab_names, std::vecto
         auto lhs_col = lhs_tab.get_col(cond.lhs_col.col_name);
         ColType lhs_type = lhs_col->type;
         ColType rhs_type;
-        if (cond.is_rhs_val && cond.values.empty()) {
+        if (cond.is_rhs_val) {
+            if (lhs_type == TYPE_FLOAT && cond.rhs_val.type == TYPE_INT) {
+                cond.rhs_val.type = TYPE_FLOAT;
+                cond.rhs_val.set_float(cond.rhs_val.int_val);
+            }
             cond.rhs_val.init_raw(lhs_col->len);
             rhs_type = cond.rhs_val.type;
         } else if(cond.query == nullptr && cond.values.empty()){//否则就来表里找有没有这个字段,前提不是子查询

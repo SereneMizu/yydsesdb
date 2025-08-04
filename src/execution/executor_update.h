@@ -122,9 +122,13 @@ class UpdateExecutor : public AbstractExecutor {
                 indexHandler->insert_entry(key, it, context_->txn_);
             }
             fh_->update_record(it, newItem.get(), context_);
+            // 事务
             RmRecord newRecord(record->size);
             memcpy(newRecord.data, newItem.get(), record->size);
             context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
+            UpdateLogRecord* updateLog = new UpdateLogRecord(context_->txn_->get_transaction_id(), updateRecord, newRecord, it, tab_name_);
+            updateLog->prev_lsn_ = context_->txn_->get_prev_lsn();
+            context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(updateLog));
         }
         return nullptr;
     }

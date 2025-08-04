@@ -23,7 +23,7 @@ using namespace ast;
 %define parse.error verbose
 
 // keywords
-%token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC ORDER BY 
+%token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC ORDER BY STATIC_CHECKPOINT
 WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE LOAD output_file DATETIME
 // non-keywords
 %token LEQ NEQ GEQ T_EOF
@@ -191,6 +191,10 @@ txnStmt:
     |   TXN_ABORT
     {
         $$ = std::make_shared<TxnAbort>();
+    }
+    |   CREATE STATIC_CHECKPOINT
+    {
+        $$ = std::make_shared<StaticCheckpoint>();
     }
     | TXN_ROLLBACK
     {
@@ -492,7 +496,12 @@ setClauses:
 setClause:
         colName '=' value
     {
-        $$ = std::make_shared<SetClause>($1, $3);
+        $$ = std::make_shared<SetClause>($1, $3, false);
+    }
+    |
+        colName '=' colName value
+    {
+        $$ = std::make_shared<SetClause>($1, $4, true);
     }
     ;
 

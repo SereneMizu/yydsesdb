@@ -36,6 +36,11 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
         txn->set_start_ts(next_timestamp_.fetch_add(1));
     }
     txn_map[txn->get_transaction_id()] = txn;
+    auto newLog = new BeginLogRecord(txn->get_transaction_id());
+    newLog->prev_lsn_ = txn->get_prev_lsn();
+    txn->set_prev_lsn(log_manager->add_log_to_buffer(newLog));
+    log_manager->flush_log_to_disk();
+    delete newLog;
     return txn;
 }
 
@@ -79,7 +84,9 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         lock_manager_->unlock(txn, lock_set_it);
     }
     lock_set->clear();
-
+    auto newLog = new CommitLogRecord(txn->get_transaction_id());
+    newLog->prev_lsn_ = txn->get_prev_lsn();
+    txn->set_prev_lsn(log_manager->add_log_to_buffer(newLog));
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::COMMITTED);
 }
@@ -110,23 +117,33 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                 // 回滚插入
                 fh->delete_record(write_record->GetRid(), context);
                 // 下面是索引
-                TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
-                for (auto index_it : tab.indexes) {
-                    IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
-                    std::vector<char> key;
-                    for (auto col_it : index_it.cols) {
-                        key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                TabMeta& tab = sm_manager_->db_.get_table(write_record->GetTableName());
+                // for (auto index_it : tab.indexes) {
+                //     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                //     std::vector<char> key;
+                //     for (auto col_it : index_it.cols) {
+                //         key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                //     }
+                //     ih->delete_entry(key.data(), txn);
+                // }
+                for (auto& index : tab.indexes) {
+                    auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(write_record->GetTableName(), index.cols)).get();
+                    char* key = new char[index.col_tot_len];
+                    size_t offset = 0;
+                    for (size_t i = 0; i < index.col_num; ++i) {
+                        memcpy(key + offset, write_record_data + index.cols[i].offset, index.cols[i].len);
+                        offset += index.cols[i].len;
                     }
-                    ih->delete_entry(key.data(), txn);
+                    ih->delete_entry(key, nullptr);
+                    delete[] key;
                 }
-                delete context;  // 释放Context对象内存
                 break;
             }
             case WType::DELETE_TUPLE: {
                 // 回滚删除
                 Rid rid = fh->insert_record(write_record_data, context);
                 // 下面是索引
-                TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
+                TabMeta& tab = sm_manager_->db_.get_table(write_record->GetTableName());
                 for (auto index_it : tab.indexes) {
                     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
                     std::vector<char> key;
@@ -140,27 +157,26 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             }
             case WType::UPDATE_TUPLE: {
                 // 回滚更新
-                // char* current_record_data = fh->get_record(write_record->GetRid(), context).get()->data;
+                char* current_record_data = fh->get_record(write_record->GetRid(), context).get()->data;
                 fh->update_record(write_record->GetRid(), write_record_data, context);
 
                 // // 下面是索引
-                // TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
-                // for (auto index_it : tab.indexes) {
-                //     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
-                //     std::vector<char> new_key;
+                TabMeta& tab = sm_manager_->db_.get_table(write_record->GetTableName());
+                for (auto index_it : tab.indexes) {
+                    IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                    std::vector<char> new_key;
 
-                //     for (auto col_it : index_it.cols) {
-                //         new_key.insert(new_key.end(), current_record_data + col_it.offset, current_record_data + col_it.offset + col_it.len);
-                //     }
+                    for (auto col_it : index_it.cols) {
+                        new_key.insert(new_key.end(), current_record_data + col_it.offset, current_record_data + col_it.offset + col_it.len);
+                    }
 
-                //     std::vector<char> old_key;
-                //     for (auto col_it : index_it.cols) {
-                //         old_key.insert(old_key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
-                //     }
-                //     ih->delete_entry(new_key.data(), txn);
-                //     ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
-                // }
-                delete context;  // 释放Context对象内存
+                    std::vector<char> old_key;
+                    for (auto col_it : index_it.cols) {
+                        old_key.insert(old_key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                    }
+                    ih->delete_entry(new_key.data(), txn);
+                    ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
+                }
                 break;
             }
         }
@@ -173,7 +189,9 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
         lock_manager_->unlock(txn, lock_set_it);
     }
     lock_set->clear();
-
+    auto newLog = new AbortLogRecord(txn->get_transaction_id());
+    newLog->prev_lsn_ = txn->get_prev_lsn();
+    txn->set_prev_lsn(log_manager->add_log_to_buffer(newLog));
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::ABORTED);
 }

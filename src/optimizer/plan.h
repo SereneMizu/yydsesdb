@@ -38,6 +38,7 @@ typedef enum PlanTag {
     T_Transaction_commit,
     T_Transaction_abort,
     T_Transaction_rollback,
+    T_Static_point,
     T_SeqScan,
     T_IndexScan,
     T_NestLoop,
@@ -219,6 +220,13 @@ class DDLPlan : public Plan {
     std::vector<ColDef> cols_;
 };
 
+class StaticPointPlan : public Plan {
+   public:
+   StaticPointPlan(PlanTag tag) {
+        Plan::tag = tag;
+    }
+
+};
 // help; show tables; desc tables; begin; abort; commit; rollback语句对应的plan
 class OtherPlan : public Plan {
    public:

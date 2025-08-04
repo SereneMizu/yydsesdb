@@ -13,6 +13,7 @@ See the Mulan PSL v2 for more details. */
 #include "execution_manager.h"
 #include "executor_abstract.h"
 #include "index/ix.h"
+#include "recovery/log_manager.h"
 #include "system/sm.h"
 
 class DeleteExecutor : public AbstractExecutor {
@@ -40,6 +41,7 @@ class DeleteExecutor : public AbstractExecutor {
         for (auto it : rids_) {
             auto ridRecord = fh_->get_record(it, context_);
             RmRecord delete_record(ridRecord->size);
+            
             memcpy(delete_record.data, ridRecord->data, ridRecord->size);
             //留了加索引相关的位置
             for (auto &indexItem : tab_.indexes) {
@@ -56,6 +58,9 @@ class DeleteExecutor : public AbstractExecutor {
             }
             fh_->delete_record(it, context_);
             // 事务
+            DeleteLogRecord* deleteLog = new DeleteLogRecord(context_->txn_->get_transaction_id(),delete_record,it,tab_name_);
+            deleteLog->prev_lsn_ = context_->txn_->get_prev_lsn();
+            context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(deleteLog));
             context_->txn_->append_write_record(new WriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record));
         }
         return nullptr;

@@ -402,8 +402,8 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
             isBetween = true;
             isNotPosition++;
         }
-        if (curPosition > max) {
-            max = curPosition;
+        if (curPosition + isNotPosition > max) {
+            max = curPosition + isNotPosition;
             index_col_names = std::move(middleColomnNames);
             left_conds.clear();
             if (isBetween) {
@@ -411,7 +411,11 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
                     left_conds.push_back(curr_conds[isEqual[i].condId]);
                 }
                 for (unsigned long i = 0; i < isNotPosition; i++) {
-                    left_conds.push_back(curr_conds[isNotEqual[i + curPosition].condId]);
+                    for(auto it:curr_conds){
+                        if(it.lhs_col.col_name == index_col_names[i+curPosition]){
+                            left_conds.push_back(it);
+                        }
+                    }  
                 }
             } else {
                 for (unsigned long i = 0; i < curPosition; i++) {
@@ -762,7 +766,10 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
                                                 query->values, std::vector<Condition>(), std::vector<SetClause>());
     } else if (auto x = std::dynamic_pointer_cast<ast::ShowIndex>(query->parse)) {
         plannerRoot = std::make_shared<DDLPlan>(T_ShowIndex, x->tab_name, std::vector<std::string>(), std::vector<ColDef>());
-    } else if (auto x = std::dynamic_pointer_cast<ast::DeleteStmt>(query->parse)) {
+    } else if(auto x = std::dynamic_pointer_cast<ast::StaticCheckpoint>(query->parse)){
+        plannerRoot = std::make_shared<StaticPointPlan>(T_Static_point);
+    }
+    else if (auto x = std::dynamic_pointer_cast<ast::DeleteStmt>(query->parse)) {
         // delete;
         // 生成表扫描方式
         std::shared_ptr<Plan> table_scan_executors;

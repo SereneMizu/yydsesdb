@@ -171,12 +171,21 @@ void SmManager::open_db(const std::string &db_name) {
     std::ifstream fs(DB_META_NAME);
     fs >> db_;
     fs.close();
-    for (auto &tableTab : db_.tabs_) {
-        const std::string &tab_name = tableTab.first;
+    for (auto &table_entry : db_.tabs_) {
+        const std::string &tab_name = table_entry.first;
         fhs_.emplace(tab_name, rm_manager_->open_file(tab_name));
-        for (auto &index : tableTab.second.indexes) {
-            std::cout << ix_manager_->get_index_name(index.tab_name, index.cols) << std::endl;
-            ihs_.emplace(ix_manager_->get_index_name(index.tab_name, index.cols), ix_manager_->open_index(index.tab_name, index.cols));
+
+        // Make a copy of the indexes to iterate over, to avoid iterator invalidation
+        auto indexes_copy = table_entry.second.indexes;
+        for (auto &index : indexes_copy) {
+            ihs_.emplace(ix_manager_->get_index_name(index.tab_name, index.cols),
+                         ix_manager_->open_index(index.tab_name, index.cols));
+            std::vector<std::string> col_names;
+            for (auto &col : index.cols) {
+                col_names.emplace_back(col.name);
+            }
+            drop_index(tab_name, col_names, nullptr);
+            create_index(tab_name, col_names, nullptr);
         }
     }
 }
@@ -375,6 +384,7 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
         indexHandler->insert_entry(key.get(), indexScan.rid(), context->txn_);
     }
     ihs_.emplace(ix_manager_->get_index_name(tab_name, ColomnMetas), std::move(indexHandler));
+    flush_meta();
 }
 /**
  * @description: 删除索引
@@ -406,6 +416,7 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<ColMet
         col_names.emplace_back(colomnMeta.name);
     }
     drop_index(tab_name, col_names, context);
+    flush_meta();
 }
 void SmManager::show_index(const std::string &tab_name, Context *context) {
     if (write_position_output) {
