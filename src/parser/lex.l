@@ -90,6 +90,16 @@ path        ("./"|"../"|"/")({alpha}|{digit}|[_\-./])*
 "BY" {  return BY;  }
 "ASC" { return ASC; }
 "STATIC_CHECKPOINT" { return STATIC_CHECKPOINT; }
+"EXPLAIN" { return EXPLAIN;}
+"SUM" { return SUM; }
+"COUNT" { return COUNT; }
+"AVG" { return AVG; }
+"MIN" { return MIN; }
+"MAX" { return MAX; }
+"AS"  { return AS;  }
+"GROUP" {return GROUP;}
+"HAVING" {return HAVING;}
+"LIMIT" { return LIMIT;}
 "SET" {return SET;}
 "output_file" {return output_file;}
 "LOAD" { return LOAD; }
