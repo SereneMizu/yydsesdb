@@ -24,7 +24,7 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     auto current_record = std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
 
-    if (context->txn_ && context->txn_mgr_ &&
+    if (context && context->txn_ && context->txn_mgr_ &&
         context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
         auto visible_record = context->txn_mgr_->GetVisibleVersion(context->txn_, rid, *current_record);
         if (visible_record.has_value()) {
@@ -126,7 +126,7 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
 
         // MVCC模式下的逻辑删除：只创建undo log，不修改bitmap和记录数量
         // 记录的可见性通过GetVisibleVersion方法来判断
-        
+
         return;
     }
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
@@ -154,7 +154,7 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
     // 1. 获取指定记录所在的page handle
     // 2. 更新记录
 
-    if (context->txn_ && context->txn_mgr_ && !context->is_rollback_ &&
+    if (context && context->txn_ && context->txn_mgr_ && !context->is_rollback_ &&
         context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
         if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
             throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
@@ -206,7 +206,7 @@ RmPageHandle RmFileHandle::fetch_page_handle(int page_no) const {
 
     // ======================修改======================
     if (page == nullptr) {
-        throw OutOfBufferError(); // 或者其他合适的错误
+        throw OutOfBufferError();  // 或者其他合适的错误
     }
     // 将 buffer_pool_manager_ 传递给 RmPageHandle
     return RmPageHandle(&file_hdr_, page, buffer_pool_manager_);
