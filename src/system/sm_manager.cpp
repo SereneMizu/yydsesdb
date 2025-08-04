@@ -662,8 +662,10 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
             
             switch (col_types[i]) {
                 case TYPE_INT: {
+                    // 先初始化为0，确保即使解析失败也有默认值
+                    *reinterpret_cast<int*>(dest) = 0;
+                    
                     if (len == 0) {
-                        *reinterpret_cast<int*>(dest) = 0;
                         break;
                     }
                     
@@ -697,13 +699,18 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                         ++p;
                     }
                     
-                    if (negative) value = -value;
-                    *reinterpret_cast<int*>(dest) = value;
+                    // 只有在没有错误的情况下才设置值
+                    if (!conversion_error) {
+                        if (negative) value = -value;
+                        *reinterpret_cast<int*>(dest) = value;
+                    }
                     break;
                 }
                 case TYPE_FLOAT: {
+                    // 先初始化为0.0f，确保即使解析失败也有默认值
+                    *reinterpret_cast<float*>(dest) = 0.0f;
+                    
                     if (len == 0) {
-                        *reinterpret_cast<float*>(dest) = 0.0f;
                         break;
                     }
                     
@@ -713,10 +720,18 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                     memcpy(temp_buffer, src, copy_len);
                     temp_buffer[copy_len] = '\0'; // 确保字符串以null结尾
                     
-                    *reinterpret_cast<float*>(dest) = fast_strtof(temp_buffer);
+                    try {
+                        *reinterpret_cast<float*>(dest) = fast_strtof(temp_buffer);
+                    } catch (...) {
+                        // 如果解析失败，保持默认值0.0f
+                        conversion_error = true;
+                    }
                     break;
                 }
                 case TYPE_STRING: {
+                    // 先清零整个字符串字段，确保没有垃圾数据
+                    memset(dest, 0, col_lens[i]);
+                    
                     size_t copy_len = std::min(len, static_cast<size_t>(col_lens[i]));
                     if (copy_len > 0) {
                         // 使用更快的字符串拷贝
