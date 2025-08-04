@@ -126,7 +126,7 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
 
         // MVCC模式下的逻辑删除：只创建undo log，不修改bitmap和记录数量
         // 记录的可见性通过GetVisibleVersion方法来判断
-        
+
         return;
     }
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
@@ -204,15 +204,7 @@ RmPageHandle RmFileHandle::fetch_page_handle(int page_no) const {
     PageId page_id = {fd_, page_no};
     Page* page = buffer_pool_manager_->fetch_page(page_id);
 
-    // ======================修改======================
-    if (page == nullptr) {
-        throw OutOfBufferError(); // 或者其他合适的错误
-    }
-    // 将 buffer_pool_manager_ 传递给 RmPageHandle
-    return RmPageHandle(&file_hdr_, page, buffer_pool_manager_);
-    // ===============================================
-
-    // return RmPageHandle(&file_hdr_, page);
+    return RmPageHandle(&file_hdr_, page);
 }
 
 /**
@@ -231,15 +223,12 @@ RmPageHandle RmFileHandle::create_new_page_handle() {
     page_id.fd = fd_;
     Page* page = buffer_pool_manager_->new_page(&page_id);
 
-    // ======================修改======================
+    // 检查缓冲池是否已满，无法分配新页面
     if (page == nullptr) {
-        throw OutOfBufferError();
+        throw InternalError("Buffer pool is full, cannot allocate new page for record insertion");
     }
-    // 将 buffer_pool_manager_ 传递给 RmPageHandle
-    RmPageHandle page_handle(&file_hdr_, page, buffer_pool_manager_);
-    // ===============================================
 
-    // RmPageHandle page_handle(&file_hdr_, page);
+    RmPageHandle page_handle(&file_hdr_, page);
     page_handle.page_hdr->num_records = 0;
     page_handle.page_hdr->next_free_page_no = file_hdr_.first_free_page_no;
     file_hdr_.num_pages++;
