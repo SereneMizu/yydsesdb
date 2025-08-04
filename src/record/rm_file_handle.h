@@ -17,28 +17,71 @@ See the Mulan PSL v2 for more details. */
 #include "bitmap.h"
 #include "common/context.h"
 #include "rm_defs.h"
+#include "storage/buffer_pool_manager.h"
 
 class RmManager;
 
 /* 对表数据文件中的页面进行封装 */
-struct RmPageHandle {
-    const RmFileHdr *file_hdr;  // 当前页面所在文件的文件头指针
-    Page *page;                 // 页面的实际数据，包括页面存储的数据、元信息等
-    RmPageHdr *page_hdr;        // page->data的第一部分，存储页面元信息，指针指向首地址，长度为sizeof(RmPageHdr)
-    char *bitmap;               // page->data的第二部分，存储页面的bitmap，指针指向首地址，长度为file_hdr->bitmap_size
-    char *slots;                // page->data的第三部分，存储表的记录，指针指向首地址，每个slot的长度为file_hdr->record_size
+// ======================修改======================
+class RmPageHandle { // 2. 从 struct 改为 class
+public: // 3. 成员变为 public
+    const RmFileHdr *file_hdr;
+    Page *page;
+    RmPageHdr *page_hdr;
+    char *bitmap;
+    char *slots;
+    
+    // ====================== 关键修改 ======================
+private:
+    // 4. 添加 bpm 指针，用于在析构时 unpin 页面
+    BufferPoolManager* buffer_pool_manager_;
+    // ====================================================
 
-    RmPageHandle(const RmFileHdr *fhdr_, Page *page_) : file_hdr(fhdr_), page(page_) {
-        page_hdr = reinterpret_cast<RmPageHdr *>(page->get_data() + page->OFFSET_PAGE_HDR);
-        bitmap = page->get_data() + sizeof(RmPageHdr) + page->OFFSET_PAGE_HDR;
-        slots = bitmap + file_hdr->bitmap_size;
+public:
+    // 5. 修改构造函数，接收 BufferPoolManager*
+    RmPageHandle(const RmFileHdr *fhdr, Page *page, BufferPoolManager *bpm) 
+        : file_hdr(fhdr), page(page), buffer_pool_manager_(bpm) {
+        if (page != nullptr) {
+            page_hdr = reinterpret_cast<RmPageHdr *>(page->get_data() + page->OFFSET_PAGE_HDR);
+            bitmap = page->get_data() + sizeof(RmPageHdr) + page->OFFSET_PAGE_HDR;
+            slots = bitmap + file_hdr->bitmap_size;
+        }
     }
 
-    // 返回指定slot_no的slot存储收地址
+    // 6. 添加析构函数，实现自动 unpin
+    ~RmPageHandle() {
+        if (page != nullptr && buffer_pool_manager_ != nullptr) {
+            // 每次插入都是脏页
+            buffer_pool_manager_->unpin_page(page->get_page_id(), true);
+        }
+    }
+    // ====================================================
+
     char* get_slot(int slot_no) const {
-        return slots + slot_no * file_hdr->record_size;  // slots的首地址 + slot个数 * 每个slot的大小(每个record的大小)
+        return slots + slot_no * file_hdr->record_size;
     }
 };
+// ===============================================
+
+/* 对表数据文件中的页面进行封装 */
+// struct RmPageHandle {
+//     const RmFileHdr *file_hdr;  // 当前页面所在文件的文件头指针
+//     Page *page;                 // 页面的实际数据，包括页面存储的数据、元信息等
+//     RmPageHdr *page_hdr;        // page->data的第一部分，存储页面元信息，指针指向首地址，长度为sizeof(RmPageHdr)
+//     char *bitmap;               // page->data的第二部分，存储页面的bitmap，指针指向首地址，长度为file_hdr->bitmap_size
+//     char *slots;                // page->data的第三部分，存储表的记录，指针指向首地址，每个slot的长度为file_hdr->record_size
+
+//     RmPageHandle(const RmFileHdr *fhdr_, Page *page_) : file_hdr(fhdr_), page(page_) {
+//         page_hdr = reinterpret_cast<RmPageHdr *>(page->get_data() + page->OFFSET_PAGE_HDR);
+//         bitmap = page->get_data() + sizeof(RmPageHdr) + page->OFFSET_PAGE_HDR;
+//         slots = bitmap + file_hdr->bitmap_size;
+//     }
+
+//     // 返回指定slot_no的slot存储收地址
+//     char* get_slot(int slot_no) const {
+//         return slots + slot_no * file_hdr->record_size;  // slots的首地址 + slot个数 * 每个slot的大小(每个record的大小)
+//     }
+// };
 
 /* 每个RmFileHandle对应一个表的数据文件，里面有多个page，每个page的数据封装在RmPageHandle中 */
 class RmFileHandle {      
