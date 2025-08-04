@@ -13,6 +13,7 @@ See the Mulan PSL v2 for more details. */
 #include "execution_manager.h"
 #include "executor_abstract.h"
 #include "index/ix.h"
+#include "recovery/log_manager.h"
 #include "system/sm.h"
 
 class DeleteExecutor : public AbstractExecutor {
@@ -37,53 +38,27 @@ class DeleteExecutor : public AbstractExecutor {
     }
 
     std::unique_ptr<RmRecord> Next() override {
-        if (context_->txn_ && context_->txn_mgr_ &&
-            context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
-            // 检查是否有其他事务对同一表有删除意图
-            if (context_->txn_mgr_->CheckDeleteIntentConflict(context_->txn_, tab_name_)) {
-                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-            }
-            
-            // 创建一个虚拟的Rid来表示删除意图
-            Rid intent_rid;
-            intent_rid.page_no = -1;  // 使用特殊值表示这是删除意图
-            intent_rid.slot_no = -1;
-
-            // 检查插入冲突
-            if (context_->txn_mgr_->CheckInsertConflict(context_->txn_, tab_name_)) {
-                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-            }
-
-            // 创建删除意图记录
-            context_->txn_->append_write_record(new WriteRecord(WType::DELETE_INTENT, tab_name_, intent_rid));
-        }
-
-        if (rids_.empty()) {
-            return nullptr;
-        }
-
         for (auto it : rids_) {
             auto ridRecord = fh_->get_record(it, context_);
             RmRecord delete_record(ridRecord->size);
-
+            
             memcpy(delete_record.data, ridRecord->data, ridRecord->size);
-            // 删除索引项
+            //留了加索引相关的位置
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-                char *key = new char[indexItem.col_tot_len];
-                size_t offset = 0;
+                int length = indexItem.col_tot_len;
+                char key[length];
+                char *p = key;
                 for (int i = 0; i < indexItem.col_num; i++) {
-                    memcpy(key + offset, ridRecord->data + indexItem.cols[i].offset, indexItem.cols[i].len);
-                    offset += indexItem.cols[i].len;
+                    const char *move = ridRecord->data + indexItem.cols[i].offset;
+                    memcpy(p, move, indexItem.cols[i].len);
+                    p += indexItem.cols[i].len;
                 }
                 indexHandler->delete_entry(key, context_->txn_);
-                // 记录索引写入操作到事务中，用于回滚
-                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record, key, indexItem.col_tot_len));
-                delete[] key;  // 立即释放临时key内存
             }
             fh_->delete_record(it, context_);
             // 事务
-            DeleteLogRecord *deleteLog = new DeleteLogRecord(context_->txn_->get_transaction_id(), delete_record, it, tab_name_);
+            DeleteLogRecord* deleteLog = new DeleteLogRecord(context_->txn_->get_transaction_id(),delete_record,it,tab_name_);
             deleteLog->prev_lsn_ = context_->txn_->get_prev_lsn();
             context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(deleteLog));
             context_->txn_->append_write_record(new WriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record));
