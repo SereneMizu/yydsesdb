@@ -59,7 +59,11 @@ class Optimizer {
         } else if (auto x = std::dynamic_pointer_cast<ast::Output>(query->parse)) {
             // output;
             return std::make_shared<OtherPlan>(T_WRITE_OUTPUT, x->type_);
-        } else if (auto x = std::dynamic_pointer_cast<ast::SetStmt>(query->parse)) {
+        }
+        else if(auto x = std::dynamic_pointer_cast<ast::StaticCheckpoint>(query->parse)){
+            return std::make_shared<OtherPlan>(T_Static_point, std::string());;
+        }
+        else if (auto x = std::dynamic_pointer_cast<ast::SetStmt>(query->parse)) {
             // Set Knob Plan
             return std::make_shared<SetKnobPlan>(x->set_knob_type_, x->bool_val_);
         } else {
