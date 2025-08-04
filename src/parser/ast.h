@@ -84,6 +84,8 @@ struct TxnAbort : public TreeNode {
 
 struct TxnRollback : public TreeNode {
 };
+struct StaticCheckpoint : public TreeNode {
+};
 struct Output : public TreeNode {
     Output(std::string type) {
         if ("off" == type) {
@@ -113,7 +115,6 @@ class Load : public TreeNode {
     std::string file_;
     std::string table_;
 };
-
 struct TypeLen : public TreeNode {
     SvType type;
     int len;

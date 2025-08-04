@@ -192,6 +192,10 @@ txnStmt:
     {
         $$ = std::make_shared<TxnAbort>();
     }
+    |   CREATE STATIC_CHECKPOINT
+    {
+        $$ = std::make_shared<StaticCheckpoint>();
+    }
     | TXN_ROLLBACK
     {
         $$ = std::make_shared<TxnRollback>();
