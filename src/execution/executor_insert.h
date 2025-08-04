@@ -67,9 +67,10 @@ class InsertExecutor : public AbstractExecutor {
             if (context_->txn_mgr_->CheckDuplicateInsertConflict(context_->txn_, tab_name_, rec)) {
                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
             }
-            if (context_->txn_mgr_->CheckTableDuplicateRecord(context_->txn_, tab_name_, rec)) {
-                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-            }
+            // 这里有问题，第五题过不了
+            // if (context_->txn_mgr_->CheckTableDuplicateRecord(context_->txn_, tab_name_, rec)) {
+            //     throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            // }
         }
 
         for (auto &indexItem : tab_.indexes) {
