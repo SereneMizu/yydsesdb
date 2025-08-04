@@ -20,6 +20,7 @@ See the Mulan PSL v2 for more details. */
 #include "executor_update.h"
 #include "index/ix.h"
 #include "record_printer.h"
+#include "common/exception.h"
 
 const char *help_info =
     "Supported SQL syntax:\n"
@@ -119,7 +120,16 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
             }
             case T_LOADDATA: {
                 context->txn_ = txn_mgr_->get_transaction(*txn_id);
-                sm_manager_->load_data(x->tab_name_, x->path_);
+                try {
+                    sm_manager_->load_data(x->tab_name_, x->path_);
+                } catch (const InternalError& e) {
+                    // 捕获缓冲池满的异常，提供更友好的错误信息
+                    throw InternalError("Load data failed: " + std::string(e.what()) + 
+                                      ". Consider increasing buffer pool size or reducing data batch size.");
+                } catch (const std::exception& e) {
+                    // 捕获其他异常
+                    throw InternalError("Load data failed: " + std::string(e.what()));
+                }
                 break;
             }
             case T_WRITE_OUTPUT: {

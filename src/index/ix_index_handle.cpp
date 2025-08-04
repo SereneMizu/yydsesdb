@@ -11,6 +11,7 @@
 #include "ix_index_handle.h"
 
 #include "ix_scan.h"
+#include "common/exception.h"
 
 /**
  * @brief 在当前node中查找第一个>=target的key_idx
@@ -679,6 +680,13 @@ IxNodeHandle *IxIndexHandle::create_node() {
     PageId new_page_id = {.fd = fd_, .page_no = INVALID_PAGE_ID};
     // 从3开始分配page_no，第一次分配之后，new_page_id.page_no=3，file_hdr_.num_pages=4
     Page *page = buffer_pool_manager_->new_page(&new_page_id);
+    
+    // 检查缓冲池是否已满，无法分配新页面
+    if (page == nullptr) {
+        file_hdr_->num_pages_--; // 回滚页面计数
+        throw InternalError("Buffer pool is full, cannot allocate new page for index node creation");
+    }
+    
     node = new IxNodeHandle(file_hdr_, page);
     return node;
 }

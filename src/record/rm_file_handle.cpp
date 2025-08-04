@@ -8,6 +8,7 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 #include "rm_file_handle.h"
+#include "common/exception.h"
 
 /**
  * @description: 获取当前表中记录号为rid的记录
@@ -140,6 +141,11 @@ RmPageHandle RmFileHandle::create_new_page_handle() {
     PageId page_id;
     page_id.fd = fd_;
     Page* page = buffer_pool_manager_->new_page(&page_id);
+    
+    // 检查缓冲池是否已满，无法分配新页面
+    if (page == nullptr) {
+        throw InternalError("Buffer pool is full, cannot allocate new page for record insertion");
+    }
 
     RmPageHandle page_handle(&file_hdr_, page);
     page_handle.page_hdr->num_records = 0;
