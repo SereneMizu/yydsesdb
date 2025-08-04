@@ -667,7 +667,7 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                         break;
                     }
                     
-                    // 超快整数解析
+                    // 修复整数解析逻辑
                     int value = 0;
                     bool negative = false;
                     const char* p = src;
@@ -676,25 +676,23 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                     if (p < p_end && *p == '-') {
                         negative = true;
                         ++p;
+                    } else if (p < p_end && *p == '+') {
+                        ++p;
                     }
                     
-                    // 展开循环提高性能
-                    while (p + 3 < p_end) {
-                        if (p[0] < '0' || p[0] > '9' || p[1] < '0' || p[1] > '9' ||
-                            p[2] < '0' || p[2] > '9' || p[3] < '0' || p[3] > '9') {
-                            conversion_error = true;
-                            break;
-                        }
-                        value = value * 10000 + (p[0] - '0') * 1000 + (p[1] - '0') * 100 + 
-                               (p[2] - '0') * 10 + (p[3] - '0');
-                        p += 4;
-                    }
-                    
+                    // 简化的整数解析，避免复杂的优化导致错误
                     while (p < p_end && !conversion_error) {
                         if (*p < '0' || *p > '9') {
                             conversion_error = true;
                             break;
                         }
+                        
+                        // 检查溢出
+                        if (value > (INT_MAX - (*p - '0')) / 10) {
+                            conversion_error = true;
+                            break;
+                        }
+                        
                         value = value * 10 + (*p - '0');
                         ++p;
                     }

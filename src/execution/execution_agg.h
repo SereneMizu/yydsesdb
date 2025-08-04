@@ -277,12 +277,32 @@ class AggExecutor : public AbstractExecutor {
         map[cond.agg_col.col.name] = tuple->data + cond.agg_col.col.offset;
       }
       if (group_res.find(key) == group_res.end()) {
-        group_res[key] = std::vector<AggrValue>(agg_metas.size());
+        std::vector<AggrValue> agg_vals(agg_metas.size());
+        // 正确初始化每个聚合值的类型
+        for (size_t i = 0; i < agg_metas.size(); i++) {
+          agg_vals[i].type = agg_metas[i].col.type;
+          agg_vals[i].int_val = 0;
+          agg_vals[i].float_val = 0.0f;
+          agg_vals[i].count_val = 0;
+          agg_vals[i].min_flag = false;
+          agg_vals[i].max_flag = false;
+        }
+        group_res[key] = std::move(agg_vals);
         res_keys.push_back(key);
       }
       if(!having_conds.empty()) {
         if(having_results.find(key) == having_results.end()) {
-          having_results[key] = std::vector<AggrValue>(having_conds.size());
+          std::vector<AggrValue> having_vals(having_conds.size());
+          // 正确初始化每个having聚合值的类型
+          for (size_t i = 0; i < having_conds.size(); i++) {
+            having_vals[i].type = having_conds[i].agg_col.col.type;
+            having_vals[i].int_val = 0;
+            having_vals[i].float_val = 0.0f;
+            having_vals[i].count_val = 0;
+            having_vals[i].min_flag = false;
+            having_vals[i].max_flag = false;
+          }
+          having_results[key] = std::move(having_vals);
         }
       }
 
@@ -305,9 +325,23 @@ class AggExecutor : public AbstractExecutor {
       } else if (agg_meta.agg_type == ast::AggType::SUM) {
         res.type = agg_meta.col.type;
         if (agg_meta.col.type == TYPE_INT) {
-          res.int_val += *(int *)data;
+          // 确保初始化为0，避免累加到垃圾值
+          if (res.count_val == 0) {
+            res.int_val = *(int *)data;
+            res.count_val = 1;
+          } else {
+            res.int_val += *(int *)data;
+            res.count_val++;
+          }
         } else if (agg_meta.col.type == TYPE_FLOAT) {
-          res.float_val += *(float *)data;
+          // 确保初始化为0.0，避免累加到垃圾值
+          if (res.count_val == 0) {
+            res.float_val = *(float *)data;
+            res.count_val = 1;
+          } else {
+            res.float_val += *(float *)data;
+            res.count_val++;
+          }
         }
       }else if(agg_meta.agg_type == ast::AggType::MAX){
         res.type = agg_meta.col.type;
@@ -449,7 +483,35 @@ class AggExecutor : public AbstractExecutor {
                 current_agg_res.set_float(0.0f);
             }
           }
-          
+          else if (current_agg_meta.agg_type == ast::AggType::SUM) {
+            // SUM类型不需要额外处理，值已经在Calculate中正确累加
+            // 但需要确保类型正确设置
+            if (current_agg_meta.col.type == TYPE_INT) {
+              current_agg_res.set_int(current_agg_res.int_val);
+            } else if (current_agg_meta.col.type == TYPE_FLOAT) {
+              current_agg_res.set_float(current_agg_res.float_val);
+            }
+          }
+          else if (current_agg_meta.agg_type == ast::AggType::MAX) {
+            // MAX类型确保类型正确设置
+            if (current_agg_meta.col.type == TYPE_INT) {
+              current_agg_res.set_int(current_agg_res.int_val);
+            } else if (current_agg_meta.col.type == TYPE_FLOAT) {
+              current_agg_res.set_float(current_agg_res.float_val);
+            } else if (current_agg_meta.col.type == TYPE_STRING) {
+              current_agg_res.set_str(current_agg_res.str_val);
+            }
+          }
+          else if (current_agg_meta.agg_type == ast::AggType::MIN) {
+            // MIN类型确保类型正确设置
+            if (current_agg_meta.col.type == TYPE_INT) {
+              current_agg_res.set_int(current_agg_res.int_val);
+            } else if (current_agg_meta.col.type == TYPE_FLOAT) {
+              current_agg_res.set_float(current_agg_res.float_val);
+            } else if (current_agg_meta.col.type == TYPE_STRING) {
+              current_agg_res.set_str(current_agg_res.str_val);
+            }
+          }
           else if (current_agg_meta.agg_type == ast::AggType::COUNT ||
               current_agg_meta.agg_type == ast::AggType::COUNT_ALL) {
             current_agg_res.int_val = current_agg_res.count_val;
@@ -465,6 +527,34 @@ class AggExecutor : public AbstractExecutor {
               current_having_res.set_float(current_having_res.float_val / current_having_res.count_val);
             } else {
               current_having_res.set_float(0.0f);
+            }
+          }
+          else if (having_conds[i].agg_col.agg_type == ast::AggType::SUM) {
+            // SUM类型确保类型正确设置
+            if (having_conds[i].agg_col.col.type == TYPE_INT) {
+              current_having_res.set_int(current_having_res.int_val);
+            } else if (having_conds[i].agg_col.col.type == TYPE_FLOAT) {
+              current_having_res.set_float(current_having_res.float_val);
+            }
+          }
+          else if (having_conds[i].agg_col.agg_type == ast::AggType::MAX) {
+            // MAX类型确保类型正确设置
+            if (having_conds[i].agg_col.col.type == TYPE_INT) {
+              current_having_res.set_int(current_having_res.int_val);
+            } else if (having_conds[i].agg_col.col.type == TYPE_FLOAT) {
+              current_having_res.set_float(current_having_res.float_val);
+            } else if (having_conds[i].agg_col.col.type == TYPE_STRING) {
+              current_having_res.set_str(current_having_res.str_val);
+            }
+          }
+          else if (having_conds[i].agg_col.agg_type == ast::AggType::MIN) {
+            // MIN类型确保类型正确设置
+            if (having_conds[i].agg_col.col.type == TYPE_INT) {
+              current_having_res.set_int(current_having_res.int_val);
+            } else if (having_conds[i].agg_col.col.type == TYPE_FLOAT) {
+              current_having_res.set_float(current_having_res.float_val);
+            } else if (having_conds[i].agg_col.col.type == TYPE_STRING) {
+              current_having_res.set_str(current_having_res.str_val);
             }
           }
           else if (having_conds[i].agg_col.agg_type == ast::AggType::COUNT ||
