@@ -193,6 +193,9 @@ void *client_handler(void *sock_fd) {
                 // 不是EXPLAIN
                 if (!is_explain_query) {
                     try {
+
+                        // analyze and rewrite
+                        //main：构造语义树
                         std::shared_ptr<Query> query = analyze->do_analyze(ast::parse_tree);
                         yy_delete_buffer(buf);
                         finish_analyze = true;
@@ -272,8 +275,6 @@ void *client_handler(void *sock_fd) {
             break;
         }
         // 如果是单挑语句，需要按照一个完整的事务来执行，所以执行完当前语句后，自动提交事务
-        // 下面的部分写完事务后解开.
-        //************************************************************************************************************************************************************ */
         if (context->txn_->get_txn_mode() == false) {
             txn_manager->commit(context->txn_, context->log_mgr_);
             txn_id = INVALID_TXN_ID;

@@ -53,8 +53,11 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
 
     std::unique_lock<std::mutex> lock(latch_);
     txn_map[txn->get_transaction_id()] = txn;
-    lock.unlock();
-
+    auto newLog = new BeginLogRecord(txn->get_transaction_id());
+    newLog->prev_lsn_ = txn->get_prev_lsn();
+    txn->set_prev_lsn(log_manager->add_log_to_buffer(newLog));
+    log_manager->flush_log_to_disk();
+    delete newLog;
     return txn;
 }
 
@@ -167,7 +170,9 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         lock_manager_->unlock(txn, lock_set_it);
     }
     lock_set->clear();
-
+    auto newLog = new CommitLogRecord(txn->get_transaction_id());
+    newLog->prev_lsn_ = txn->get_prev_lsn();
+    txn->set_prev_lsn(log_manager->add_log_to_buffer(newLog));
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::COMMITTED);
 
@@ -241,17 +246,66 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             case WType::INSERT_TUPLE: {
                 // 回滚插入：删除记录
                 fh->delete_record(write_record->GetRid(), context);
+                // 下面是索引
+                TabMeta& tab = sm_manager_->db_.get_table(write_record->GetTableName());
+                // for (auto index_it : tab.indexes) {
+                //     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                //     std::vector<char> key;
+                //     for (auto col_it : index_it.cols) {
+                //         key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                //     }
+                //     ih->delete_entry(key.data(), txn);
+                // }
+                for (auto& index : tab.indexes) {
+                    auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(write_record->GetTableName(), index.cols)).get();
+                    char* key = new char[index.col_tot_len];
+                    size_t offset = 0;
+                    for (size_t i = 0; i < index.col_num; ++i) {
+                        memcpy(key + offset, write_record_data + index.cols[i].offset, index.cols[i].len);
+                        offset += index.cols[i].len;
+                    }
+                    ih->delete_entry(key, nullptr);
+                    delete[] key;
+                }
                 break;
             }
             case WType::DELETE_TUPLE: {
-                // 回滚删除：在MVCC模式下，删除是逻辑删除，原记录仍存在
-                // 只需要移除undo log，不需要插入新记录
-                // fh->insert_record(write_record_data, context); // 注释掉，避免重复记录
+                // 回滚删除
+                Rid rid = fh->insert_record(write_record_data, context);
+                // 下面是索引
+                TabMeta& tab = sm_manager_->db_.get_table(write_record->GetTableName());
+                for (auto index_it : tab.indexes) {
+                    IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                    std::vector<char> key;
+                    for (auto col_it : index_it.cols) {
+                        key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                    }
+                    ih->insert_entry(key.data(), rid, txn);
+                }
                 break;
             }
             case WType::UPDATE_TUPLE: {
-                // 回滚更新：恢复旧记录
+                // 回滚更新
+                char* current_record_data = fh->get_record(write_record->GetRid(), context).get()->data;
                 fh->update_record(write_record->GetRid(), write_record_data, context);
+
+                // // 下面是索引
+                TabMeta& tab = sm_manager_->db_.get_table(write_record->GetTableName());
+                for (auto index_it : tab.indexes) {
+                    IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                    std::vector<char> new_key;
+
+                    for (auto col_it : index_it.cols) {
+                        new_key.insert(new_key.end(), current_record_data + col_it.offset, current_record_data + col_it.offset + col_it.len);
+                    }
+
+                    std::vector<char> old_key;
+                    for (auto col_it : index_it.cols) {
+                        old_key.insert(old_key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                    }
+                    ih->delete_entry(new_key.data(), txn);
+                    ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
+                }
                 break;
             }
             case WType::DELETE_INTENT:
@@ -267,26 +321,9 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
         lock_manager_->unlock(txn, lock_set_it);
     }
     lock_set->clear();
-
-    if (concurrency_mode_ == ConcurrencyMode::MVCC) {
-        std::unique_lock<std::shared_mutex> version_lock(version_info_mutex_);
-        for (auto& page_pair : version_info_) {
-            auto page_version_info = page_pair.second;
-            std::unique_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
-
-            for (auto& slot_pair : page_version_info->prev_version_) {
-                auto& version_link = slot_pair.second;
-                if (version_link.prev_.IsValid() &&
-                    version_link.prev_.prev_txn_ == txn->get_transaction_id()) {
-                    version_link.in_progress_ = false;
-                }
-            }
-        }
-        version_lock.unlock();
-
-        running_txns_.RemoveTxn(txn->get_read_ts());
-    }
-
+    auto newLog = new AbortLogRecord(txn->get_transaction_id());
+    newLog->prev_lsn_ = txn->get_prev_lsn();
+    txn->set_prev_lsn(log_manager->add_log_to_buffer(newLog));
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::ABORTED);
 

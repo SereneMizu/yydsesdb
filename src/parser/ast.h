@@ -84,6 +84,8 @@ struct TxnAbort : public TreeNode {
 
 struct TxnRollback : public TreeNode {
 };
+struct StaticCheckpoint : public TreeNode {
+};
 struct Output : public TreeNode {
     Output(std::string type) {
         if ("off" == type) {

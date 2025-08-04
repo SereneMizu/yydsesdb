@@ -766,7 +766,10 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
                                                 query->values, std::vector<Condition>(), std::vector<SetClause>());
     } else if (auto x = std::dynamic_pointer_cast<ast::ShowIndex>(query->parse)) {
         plannerRoot = std::make_shared<DDLPlan>(T_ShowIndex, x->tab_name, std::vector<std::string>(), std::vector<ColDef>());
-    } else if (auto x = std::dynamic_pointer_cast<ast::DeleteStmt>(query->parse)) {
+    } else if(auto x = std::dynamic_pointer_cast<ast::StaticCheckpoint>(query->parse)){
+        plannerRoot = std::make_shared<StaticPointPlan>(T_Static_point);
+    }
+    else if (auto x = std::dynamic_pointer_cast<ast::DeleteStmt>(query->parse)) {
         // delete;
         // 生成表扫描方式
         std::shared_ptr<Plan> table_scan_executors;
