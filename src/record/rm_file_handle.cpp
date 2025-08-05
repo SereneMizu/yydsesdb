@@ -106,28 +106,28 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
     // 1. 获取指定记录所在的page handle
     // 2. 更新page_handle.page_hdr中的数据结构
     // 注意考虑删除一条记录后页面未满的情况，需要调用release_page_handle()
-    bool is_physical_delete = (context != nullptr && context->force_physical_delete_) ||
-                              (context != nullptr && context->txn_mgr_ && context->txn_mgr_->get_concurrency_mode() != ConcurrencyMode::MVCC) ||
-                              (context != nullptr && context->is_rollback_);
+    // bool is_physical_delete = (context != nullptr && context->force_physical_delete_) ||
+    //                           (context != nullptr && context->txn_mgr_ && context->txn_mgr_->get_concurrency_mode() != ConcurrencyMode::MVCC) ||
+    //                           (context != nullptr && context->is_rollback_);
 
-    if (!is_physical_delete && context && context->txn_ && !context->is_rollback_) {
-        if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
-            throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-        }
+    // if (!is_physical_delete && context && context->txn_ && !context->is_rollback_) {
+    //     if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
+    //         throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+    //     }
 
-        RmPageHandle page_handle = fetch_page_handle(rid.page_no);
-        char* slot = page_handle.get_slot(rid.slot_no);
-        if (slot == nullptr || !Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
-            return;
-        }
-        RmRecord current_record(file_hdr_.record_size, slot);
-        context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::DELETE_TUPLE);
+    //     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+    //     char* slot = page_handle.get_slot(rid.slot_no);
+    //     if (slot == nullptr || !Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
+    //         return;
+    //     }
+    //     RmRecord current_record(file_hdr_.record_size, slot);
+    //     context->txn_mgr_->CreateUndoLog(context->txn_, rid, current_record, WType::DELETE_TUPLE);
 
-        // MVCC模式下的逻辑删除：只创建undo log，不修改bitmap和记录数量
-        // 记录的可见性通过GetVisibleVersion方法来判断
+    //     // MVCC模式下的逻辑删除：只创建undo log，不修改bitmap和记录数量
+    //     // 记录的可见性通过GetVisibleVersion方法来判断
 
-        return;
-    }
+    //     return;
+    // }
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     // 检查记录位图，如果记录不存在，直接返回
     if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
