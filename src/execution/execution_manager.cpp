@@ -50,41 +50,32 @@ const char *help_info =
     "  {* | column [, column ...]}\n";
 
 // 主要负责执行DDL语句
-void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context)
-{
-
-    if (auto x = std::dynamic_pointer_cast<DDLPlan>(plan))
-    {
-        switch (x->tag)
-        {
-        case T_CreateTable:
-        {
-            sm_manager_->create_table(x->tab_name_, x->cols_, context);
-            break;
-        }
-        case T_DropTable:
-        {
-            sm_manager_->drop_table(x->tab_name_, context);
-            break;
-        }
-        case T_CreateIndex:
-        {
-            sm_manager_->create_index(x->tab_name_, x->tab_col_names_, context);
-            break;
-        }
-        case T_DropIndex:
-        {
-            sm_manager_->drop_index(x->tab_name_, x->tab_col_names_, context);
-            break;
-        }
-        case T_ShowIndex:
-        {
-            sm_manager_->show_index(x->tab_name_, context);
-            break;
-        }
-        default:
-            throw InternalError("Unexpected field type");
-            break;
+void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context) {
+    if (auto x = std::dynamic_pointer_cast<DDLPlan>(plan)) {
+        switch (x->tag) {
+            case T_CreateTable: {
+                sm_manager_->create_table(x->tab_name_, x->cols_, context);
+                break;
+            }
+            case T_DropTable: {
+                sm_manager_->drop_table(x->tab_name_, context);
+                break;
+            }
+            case T_CreateIndex: {
+                sm_manager_->create_index(x->tab_name_, x->tab_col_names_, context);
+                break;
+            }
+            case T_DropIndex: {
+                sm_manager_->drop_index(x->tab_name_, x->tab_col_names_, context);
+                break;
+            }
+            case T_ShowIndex: {
+                sm_manager_->show_index(x->tab_name_, context);
+                break;
+            }
+            default:
+                throw InternalError("Unexpected field type");
+                break;
         }
     }
 }
@@ -155,10 +146,9 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     captions.reserve(sel_cols.size());
     // 输出别名
     for (auto &sel_col : sel_cols) {
-        if(sel_col.alias.empty()){
+        if (sel_col.alias.empty()) {
             captions.push_back(sel_col.col_name);
-        }
-        else{
+        } else {
             captions.push_back(sel_col.alias);
         }
     }
@@ -168,14 +158,16 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     rec_printer.print_record(captions, context);
     rec_printer.print_separator(context);
     // print header into file
-    std::fstream outfile;
-    outfile.open("output.txt", std::ios::out | std::ios::app);
+
     if (g_enable_output) {
+        std::fstream outfile;
+        outfile.open("output.txt", std::ios::out | std::ios::app);
         outfile << "|";
         for (int i = 0; i < captions.size(); ++i) {
             outfile << " " << captions[i] << " |";
         }
         outfile << "\n";
+        outfile.close();
     }
 
     // Print records
@@ -205,15 +197,18 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
         // print record into file
         if (g_enable_output) {
             // print record into file
+            std::fstream outfile;
+            outfile.open("output.txt", std::ios::out | std::ios::app);
             outfile << "|";
             for (int i = 0; i < columns.size(); ++i) {
                 outfile << " " << columns[i] << " |";
             }
             outfile << "\n";
-        }        
+            outfile.close();
+        }
         num_rec++;
     }
-    outfile.close();
+    
     // Print footer into buffer
     rec_printer.print_separator(context);
     // Print record count into buffer

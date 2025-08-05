@@ -32,7 +32,7 @@ See the Mulan PSL v2 for more details. */
 #define MAX_CONN_LIMIT 8
 
 // 用于控制是否输出到文件的全局原子标志
-std::atomic<bool> g_enable_output{true};
+
 static bool should_exit = false;
 
 // 构建全局所需的管理器对象
@@ -119,7 +119,7 @@ void *client_handler(void *sock_fd) {
     std::cout << output;
 
     while (true) {
-        std::cout << "Waiting for request..." << std::endl;
+        // std::cout << "Waiting for request..." << std::endl;
         memset(data_recv, 0, BUFFER_LENGTH);
 
         i_recvBytes = read(fd, data_recv, BUFFER_LENGTH);
@@ -153,7 +153,7 @@ void *client_handler(void *sock_fd) {
             exit(1);
         }
 
-        std::cout << "Read from client " << fd << ": " << data_recv << std::endl;
+        // std::cout << "Read from client " << fd << ": " << data_recv << std::endl;
 
         memset(data_send, '\0', BUFFER_LENGTH);
         offset = 0;

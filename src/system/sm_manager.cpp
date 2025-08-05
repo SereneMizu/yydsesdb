@@ -138,20 +138,22 @@ void SmManager::close_db() {
  * @param {Context*} context
  */
 void SmManager::show_tables(Context *context) {
-    std::fstream outfile;
-    outfile.open("output.txt", std::ios::out | std::ios::app);
-    outfile << "| Tables |\n";
-    RecordPrinter printer(1);
-    printer.print_separator(context);
-    printer.print_record({"Tables"}, context);
-    printer.print_separator(context);
-    for (auto &entry : db_.tabs_) {
-        auto &tab = entry.second;
-        printer.print_record({tab.name}, context);
-        outfile << "| " << tab.name << " |\n";
+    if (g_enable_output) {
+        std::fstream outfile;
+        outfile.open("output.txt", std::ios::out | std::ios::app);
+        outfile << "| Tables |\n";
+        RecordPrinter printer(1);
+        printer.print_separator(context);
+        printer.print_record({"Tables"}, context);
+        printer.print_separator(context);
+        for (auto &entry : db_.tabs_) {
+            auto &tab = entry.second;
+            printer.print_record({tab.name}, context);
+            outfile << "| " << tab.name << " |\n";
+        }
+        printer.print_separator(context);
+        outfile.close();
     }
-    printer.print_separator(context);
-    outfile.close();
 }
 
 /**
@@ -309,47 +311,49 @@ void SmManager::drop_index(const std::string &tab_name, const std::vector<ColMet
     drop_index(tab_name, col_names, context);
 }
 void SmManager::show_index(const std::string &tab_name, Context *context) {
-    std::fstream outfile;
-    outfile.open("output.txt", std::ios::out | std::ios::app);
-    RecordPrinter printer(3);
-    for (auto &entry : db_.get_table(tab_name).indexes) {
-        printer.print_separator(context);
-        auto middle = "| " + tab_name + " | unique | (";
-        std::string cmd = "(";
-        for (auto i = 0; i < entry.cols.size() - 1; i++) {
-            middle += entry.cols[i].name + ",";
-            cmd += entry.cols[i].name + ",";
+    if (g_enable_output) {
+        std::fstream outfile;
+        outfile.open("output.txt", std::ios::out | std::ios::app);
+        RecordPrinter printer(3);
+        for (auto &entry : db_.get_table(tab_name).indexes) {
+            printer.print_separator(context);
+            auto middle = "| " + tab_name + " | unique | (";
+            std::string cmd = "(";
+            for (auto i = 0; i < entry.cols.size() - 1; i++) {
+                middle += entry.cols[i].name + ",";
+                cmd += entry.cols[i].name + ",";
+            }
+            middle += entry.cols[entry.cols.size() - 1].name + ") |\n";
+            cmd += entry.cols[entry.cols.size() - 1].name + ")";
+            printer.print_record({tab_name, "unique", cmd}, context);
+            outfile << middle;
         }
-        middle += entry.cols[entry.cols.size() - 1].name + ") |\n";
-        cmd += entry.cols[entry.cols.size() - 1].name + ")";
-        printer.print_record({tab_name, "unique", cmd}, context);
-        outfile << middle;
+        printer.print_separator(context);
+        outfile.close();
     }
-    printer.print_separator(context);
-    outfile.close();
 }
 
-int SmManager::get_table_cardinality(const std::string& tab_name) {
+int SmManager::get_table_cardinality(const std::string &tab_name) {
     if (db_.tabs_.find(tab_name) == db_.tabs_.end()) {
         throw TableNotFoundError(tab_name);
     }
-    
+
     auto it = fhs_.find(tab_name);
     if (it == fhs_.end()) {
         throw InternalError("File handle for table " + tab_name + " not found in cache.");
     }
-    RmFileHandle* file_handle = it->second.get();
-    
+    RmFileHandle *file_handle = it->second.get();
+
     RmFileHdr file_hdr = file_handle->get_file_hdr();
 
     int total_records = 0;
     for (int page_no = RM_FIRST_RECORD_PAGE; page_no < file_hdr.num_pages; ++page_no) {
         RmPageHandle page_handle = file_handle->fetch_page_handle(page_no);
-        
+
         total_records += page_handle.page_hdr->num_records;
 
         buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
     }
-    
+
     return total_records;
 }
