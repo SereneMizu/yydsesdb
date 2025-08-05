@@ -3,4 +3,5 @@
 **/*.swp
 **/*.pdf
 .DS_Store
-
+.trae
+.cache
