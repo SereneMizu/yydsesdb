@@ -219,11 +219,6 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         delete txn;
     }
 
-    // 对于单条语句事务（txn_mode为false），需要释放事务对象内存
-    if (!txn->get_txn_mode()) {
-        delete txn;
-    }
-
     GarbageCollection();
 }
 
