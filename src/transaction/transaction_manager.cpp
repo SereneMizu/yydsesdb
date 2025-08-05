@@ -147,18 +147,6 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     while (!(write_set->empty())) {
         // XXX: 这部分需要吗？不需要
         WriteRecord* write_record = write_set->front();
-        Context* context = new Context(lock_manager_, log_manager, txn);
-        RmFileHandle* fh_ = sm_manager_->fhs_.at(write_record->GetTableName()).get();
-        switch (write_record->GetWriteType()) {
-            case WType::DELETE_TUPLE: {
-                Context physical_delete_context(nullptr, nullptr, nullptr);
-                physical_delete_context.force_physical_delete_ = true;
-                fh_->delete_record(write_record->GetRid(), &physical_delete_context);
-                break;
-            }
-            default:
-                break;
-        }
         write_set->pop_front();
         delete write_record;  // 释放WriteRecord对象内存
     }
