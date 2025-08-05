@@ -528,13 +528,21 @@ bool TransactionManager::CheckDeleteIntentConflict(Transaction* current_txn, con
 
     std::unique_lock<std::mutex> lock(latch_);
     for (auto& txn_pair : txn_map) {
-        if (txn_pair.first != current_txn->get_transaction_id()) {
-            auto write_set = txn_pair.second->get_write_set();
-            for (auto& write_record : *write_set) {
-                if ((write_record->GetWriteType() == WType::DELETE_INTENT ||
-                     write_record->GetWriteType() == WType::DELETE_TUPLE) &&
-                    write_record->GetTableName() == table_name) {
-                    return true;
+        // 跳过当前事务和已提交/中止的事务
+        if (txn_pair.first != current_txn->get_transaction_id() && 
+            txn_pair.second->get_state() != TransactionState::COMMITTED && 
+            txn_pair.second->get_state() != TransactionState::ABORTED) {
+            
+            // 时间戳检查：只考虑开始时间戳早于当前事务的事务
+            // 这样可以确保按照事务开始的顺序处理冲突
+            if (txn_pair.second->get_start_ts() < current_txn->get_start_ts()) {
+                auto write_set = txn_pair.second->get_write_set();
+                for (auto& write_record : *write_set) {
+                    if ((write_record->GetWriteType() == WType::DELETE_INTENT ||
+                         write_record->GetWriteType() == WType::DELETE_TUPLE) &&
+                        write_record->GetTableName() == table_name) {
+                        return true;
+                    }
                 }
             }
         }
@@ -549,12 +557,20 @@ bool TransactionManager::CheckInsertConflict(Transaction* current_txn, const std
 
     std::unique_lock<std::mutex> lock(latch_);
     for (auto& txn_pair : txn_map) {
-        if (txn_pair.first != current_txn->get_transaction_id()) {
-            auto write_set = txn_pair.second->get_write_set();
-            for (auto& write_record : *write_set) {
-                if (write_record->GetWriteType() == WType::INSERT_TUPLE &&
-                    write_record->GetTableName() == table_name) {
-                    return true;
+        // 跳过当前事务和已提交/中止的事务
+        if (txn_pair.first != current_txn->get_transaction_id() && 
+            txn_pair.second->get_state() != TransactionState::COMMITTED && 
+            txn_pair.second->get_state() != TransactionState::ABORTED) {
+            
+            // 时间戳检查：只考虑开始时间戳早于当前事务的事务
+            // 这样可以确保按照事务开始的顺序处理冲突
+            if (txn_pair.second->get_start_ts() < current_txn->get_start_ts()) {
+                auto write_set = txn_pair.second->get_write_set();
+                for (auto& write_record : *write_set) {
+                    if (write_record->GetWriteType() == WType::INSERT_TUPLE &&
+                        write_record->GetTableName() == table_name) {
+                        return true;
+                    }
                 }
             }
         }
@@ -569,15 +585,23 @@ bool TransactionManager::CheckDuplicateInsertConflict(Transaction* current_txn, 
 
     std::unique_lock<std::mutex> lock(latch_);
     for (auto& txn_pair : txn_map) {
-        if (txn_pair.first != current_txn->get_transaction_id()) {
-            auto write_set = txn_pair.second->get_write_set();
-            for (auto& write_record : *write_set) {
-                if (write_record->GetWriteType() == WType::INSERT_TUPLE &&
-                    write_record->GetTableName() == table_name) {
-                    const auto& other_record = write_record->GetRecord();
-                    if (record.size == other_record.size &&
-                        memcmp(record.data, other_record.data, record.size) == 0) {
-                        return true;
+        // 跳过当前事务和已提交/中止的事务
+        if (txn_pair.first != current_txn->get_transaction_id() && 
+            txn_pair.second->get_state() != TransactionState::COMMITTED && 
+            txn_pair.second->get_state() != TransactionState::ABORTED) {
+            
+            // 时间戳检查：只考虑开始时间戳早于当前事务的事务
+            // 这样可以确保按照事务开始的顺序处理冲突
+            if (txn_pair.second->get_start_ts() < current_txn->get_start_ts()) {
+                auto write_set = txn_pair.second->get_write_set();
+                for (auto& write_record : *write_set) {
+                    if (write_record->GetWriteType() == WType::INSERT_TUPLE &&
+                        write_record->GetTableName() == table_name) {
+                        const auto& other_record = write_record->GetRecord();
+                        if (record.size == other_record.size &&
+                            memcmp(record.data, other_record.data, record.size) == 0) {
+                            return true;
+                        }
                     }
                 }
             }
