@@ -41,18 +41,18 @@ class DeleteExecutor : public AbstractExecutor {
             context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
             // 检查是否有其他事务对同一表有删除意图
             if (context_->txn_mgr_->CheckDeleteIntentConflict(context_->txn_, tab_name_)) {
-                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DELETE_CONFLICT);
             }
-            
+
             // 创建一个虚拟的Rid来表示删除意图
             Rid intent_rid;
             intent_rid.page_no = -1;  // 使用特殊值表示这是删除意图
             intent_rid.slot_no = -1;
 
             // 检查插入冲突
-            if (context_->txn_mgr_->CheckInsertConflict(context_->txn_, tab_name_)) {
-                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-            }
+            // if (context_->txn_mgr_->CheckInsertConflict(context_->txn_, tab_name_)) {
+            //     throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            // }
 
             // 创建删除意图记录
             context_->txn_->append_write_record(new WriteRecord(WType::DELETE_INTENT, tab_name_, intent_rid));
