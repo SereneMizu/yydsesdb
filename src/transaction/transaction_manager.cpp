@@ -105,32 +105,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         running_txns_.UpdateCommitTs(commit_ts);
     }
 
-    if (concurrency_mode_ == ConcurrencyMode::MVCC && txn->get_txn_mode()) {
-        // 处理显式事务的延迟索引删除操作
-        // 在MVCC模式下，只对显式事务执行延迟的索引删除操作
-        auto index_write_set = txn->get_index_write_set();
-        for (const auto& index_write_record : *index_write_set) {
-            if (index_write_record->GetWriteType() == WType::DELETE_TUPLE) {
-                // 获取表的索引信息
-                TabMeta& tab = sm_manager_->db_.get_table(index_write_record->GetTableName());
-                // 找到对应的索引并执行删除
-                for (auto& indexItem : tab.indexes) {
-                    // 构建索引键
-                    char* key = new char[indexItem.col_tot_len];
-                    size_t offset = 0;
-                    for (size_t i = 0; i < indexItem.col_num; ++i) {
-                        memcpy(key + offset, index_write_record->GetKey() + offset, indexItem.cols[i].len);
-                        offset += indexItem.cols[i].len;
-                    }
-                    
-                    auto& indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(index_write_record->GetTableName(), indexItem.cols));
-                    // 执行延迟的索引删除
-                    indexHandler->delete_entry(key, nullptr);
-                    delete[] key;
-                }
-            }
-        }
-        
+    if (concurrency_mode_ == ConcurrencyMode::MVCC) {
         std::map<Rid, WType> record_lifecycle;
         auto write_set = txn->get_write_set();
 
@@ -213,11 +188,6 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     std::unique_lock<std::mutex> lock(latch_);
     txn_map.erase(txn->get_transaction_id());
     lock.unlock();
-
-    // 对于单条语句事务（txn_mode为false），需要释放事务对象内存
-    if (!txn->get_txn_mode()) {
-        delete txn;
-    }
 
     GarbageCollection();
 }
@@ -360,11 +330,6 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     std::unique_lock<std::mutex> lock(latch_);
     txn_map.erase(txn->get_transaction_id());
     lock.unlock();
-
-    // 对于单条语句事务（txn_mode为false），需要释放事务对象内存
-    if (!txn->get_txn_mode()) {
-        delete txn;
-    }
 }
 
 /**
