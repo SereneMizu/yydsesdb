@@ -40,8 +40,11 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
         txn->set_state(TransactionState::GROWING);
 
         if (concurrency_mode_ == ConcurrencyMode::MVCC) {
+            // 在快照隔离级别下，事务的读时间戳应该是事务开始时最后一个已提交事务的时间戳
+            // 这样事务就只能看到在它开始之前已经提交的数据快照，实现真正的快照隔离
             timestamp_t read_ts = last_commit_ts_.load();
             if (read_ts == 0) {
+                // 如果还没有任何事务提交过，使用当前时间戳
                 read_ts = next_timestamp_.fetch_add(1);
             }
             txn->set_read_ts(read_ts);
@@ -504,19 +507,44 @@ void TransactionManager::GarbageCollection() {
 
         for (auto slot_iter = page_version_info->prev_version_.begin();
              slot_iter != page_version_info->prev_version_.end();) {
+            
+            // 检查版本链是否有效
             auto& version_link = slot_iter->second;
-            if (version_link.prev_.IsValid()) {
-                auto undo_log = GetUndoLogOptional(version_link.prev_);
-                if (undo_log.has_value() && undo_log->ts_ < watermark) {
-                    if (undo_log->operation_type_ == WType::DELETE_TUPLE) {
-                        ++slot_iter;
-                        continue;
-                    }
-                    slot_iter = page_version_info->prev_version_.erase(slot_iter);
-                    continue;
-                }
+            if (!version_link.prev_.IsValid()) {
+                ++slot_iter;
+                continue;
             }
-            ++slot_iter;
+
+            // 获取undo log
+            auto undo_log = GetUndoLogOptional(version_link.prev_);
+            if (!undo_log.has_value() || undo_log->ts_ >= watermark) {
+                ++slot_iter;
+                continue;
+            }
+
+            // 判断是否可以回收此版本
+            bool can_reclaim = false;
+            
+            if (undo_log->operation_type_ == WType::DELETE_TUPLE) {
+                // DELETE操作：需要检查整个版本链是否可以安全回收
+                // 只有当DELETE操作指向的前一个版本也可以回收时，才能回收整个链
+                can_reclaim = true;
+                if (undo_log->prev_version_.IsValid()) {
+                    auto prev_undo_log = GetUndoLogOptional(undo_log->prev_version_);
+                    if (prev_undo_log.has_value() && prev_undo_log->ts_ >= watermark) {
+                        can_reclaim = false;  // 前一个版本还不能回收，保留整个链
+                    }
+                }
+            } else {
+                // 非DELETE操作：直接回收
+                can_reclaim = true;
+            }
+
+            if (can_reclaim) {
+                slot_iter = page_version_info->prev_version_.erase(slot_iter);
+            } else {
+                ++slot_iter;
+            }
         }
     }
 }
@@ -705,6 +733,7 @@ UndoLink TransactionManager::CreateUndoLog(Transaction* txn, Rid rid, const RmRe
  * @return 可见的记录版本
  */
 std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, Rid rid, const RmRecord& current_record) {
+    // 在快照隔离级别下，事务只能看到在事务开始时已提交的数据
     timestamp_t read_ts = txn->get_read_ts();
 
     std::function<std::optional<RmRecord>(const RmRecord&, std::optional<VersionUndoLink>)>
@@ -722,6 +751,7 @@ std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, 
         }
         const auto& undo_log = *undo_log_opt;
 
+        // 如果是当前事务自己的修改，则可见
         if (creator_txn_id == txn->get_transaction_id()) {
             if (undo_log.operation_type_ == WType::DELETE_TUPLE) {
                 return std::nullopt;
@@ -740,6 +770,8 @@ std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, 
                                       VersionUndoLink::FromOptionalUndoLink(undo_log.prev_version_));
         }
 
+        // 快照隔离级别：只有在事务开始前已提交的修改才可见
+        // 检查提交时间戳是否小于等于当前事务的读时间戳
         bool is_creator_visible = (undo_log.ts_ != INVALID_TIMESTAMP && undo_log.ts_ <= read_ts);
 
         if (is_creator_visible) {
@@ -748,10 +780,12 @@ std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, 
             }
             return record;
         } else {
+            // 如果修改不可见，且是插入操作，则记录不存在
             if (undo_log.operation_type_ == WType::INSERT_TUPLE) {
                 return std::nullopt;
             }
 
+            // 否则，继续查找更早的版本
             return findVisibleVersion(*undo_log.tuple_test_,
                                       VersionUndoLink::FromOptionalUndoLink(undo_log.prev_version_));
         }
