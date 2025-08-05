@@ -130,10 +130,11 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
         return;
     }
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
-    // 检查记录位图，如果记录不存在，直接返回
-    if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
-        return;
-    }
+    //  大概不用
+    // // 检查记录位图，如果记录不存在，直接返回
+    // if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
+    //     return;
+    // }
 
     bool should_release = page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page;
 

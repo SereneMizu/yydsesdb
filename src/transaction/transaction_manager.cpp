@@ -102,62 +102,60 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         running_txns_.UpdateCommitTs(commit_ts);
     }
 
-    if (concurrency_mode_ == ConcurrencyMode::MVCC) {
-        std::map<Rid, WType> record_lifecycle;
-        auto write_set = txn->get_write_set();
+    // if (concurrency_mode_ == ConcurrencyMode::MVCC) {
+    //     std::map<Rid, WType> record_lifecycle;
+    //     auto write_set = txn->get_write_set();
 
-        for (const auto& write_record : *write_set) {
-            Rid rid = write_record->GetRid();
-            WType write_type = write_record->GetWriteType();
+    //     for (const auto& write_record : *write_set) {
+    //         Rid rid = write_record->GetRid();
+    //         WType write_type = write_record->GetWriteType();
 
-            if (write_type == WType::INSERT_TUPLE) {
-                record_lifecycle[rid] = WType::INSERT_TUPLE;
-            } else if (write_type == WType::DELETE_TUPLE) {
-                if (record_lifecycle.count(rid) && record_lifecycle[rid] == WType::INSERT_TUPLE) {
-                    record_lifecycle[rid] = WType::UPDATE_TUPLE;
-                } else {
-                    record_lifecycle[rid] = WType::DELETE_TUPLE;
-                }
-            }
-        }
+    //         if (write_type == WType::INSERT_TUPLE) {
+    //             record_lifecycle[rid] = WType::INSERT_TUPLE;
+    //         } else if (write_type == WType::DELETE_TUPLE) {
+    //             if (record_lifecycle.count(rid) && record_lifecycle[rid] == WType::INSERT_TUPLE) {
+    //                 record_lifecycle[rid] = WType::UPDATE_TUPLE;
+    //             } else {
+    //                 record_lifecycle[rid] = WType::DELETE_TUPLE;
+    //             }
+    //         }
+    //     }
 
-        for (const auto& pair : record_lifecycle) {
-            if (pair.second == WType::UPDATE_TUPLE) {
-                Rid rid_to_purge = pair.first;
+    //     for (const auto& pair : record_lifecycle) {
+    //         if (pair.second == WType::UPDATE_TUPLE) {
+    //             Rid rid_to_purge = pair.first;
 
-                for (const auto& write_record : *write_set) {
-                    if (write_record->GetRid() == rid_to_purge && write_record->GetWriteType() == WType::INSERT_TUPLE) {
-                        RmFileHandle* fh = sm_manager_->fhs_.at(write_record->GetTableName()).get();
+    //             for (const auto& write_record : *write_set) {
+    //                 if (write_record->GetRid() == rid_to_purge && write_record->GetWriteType() == WType::INSERT_TUPLE) {
+    //                     RmFileHandle* fh = sm_manager_->fhs_.at(write_record->GetTableName()).get();
 
-                        Context physical_delete_context(nullptr, nullptr, nullptr);
-                        physical_delete_context.force_physical_delete_ = true;
+    //                     Context physical_delete_context(nullptr, nullptr, nullptr);
+    //                     physical_delete_context.force_physical_delete_ = true;
 
-                        fh->delete_record(rid_to_purge, &physical_delete_context);
-                        break;
-                    }
-                }
-            }
-        }
-    }
+    //                     fh->delete_record(rid_to_purge, &physical_delete_context);
+    //                     break;
+    //                 }
+    //             }
+    //         }
+    //     }
+    // }
 
     auto write_set = txn->get_write_set();
     while (!(write_set->empty())) {
         // XXX: 这部分需要吗？不需要
-        // WriteRecord* write_record = write_set->front();
-        // Context* context = new Context(lock_manager_, log_manager, txn);
-        // RmFileHandle* fh_ = sm_manager_->fhs_.at(write_record->GetTableName()).get();
-        // switch (write_record->GetWriteType()) {
-        //     case WType::INSERT_TUPLE:
-        //         fh_->insert_record(write_record->GetRecord().data, context);
-        //         break;
-        //     case WType::DELETE_TUPLE:
-        //         fh_->delete_record(write_record->GetRid(), context);
-        //         break;
-        //     case WType::UPDATE_TUPLE:
-        //         fh_->update_record(write_record->GetRid(), write_record->GetRecord().data, context);
-        //         break;
-        // }
         WriteRecord* write_record = write_set->front();
+        Context* context = new Context(lock_manager_, log_manager, txn);
+        RmFileHandle* fh_ = sm_manager_->fhs_.at(write_record->GetTableName()).get();
+        switch (write_record->GetWriteType()) {
+            case WType::DELETE_TUPLE: {
+                Context physical_delete_context(nullptr, nullptr, nullptr);
+                physical_delete_context.force_physical_delete_ = true;
+                fh_->delete_record(write_record->GetRid(), &physical_delete_context);
+                break;
+            }
+            default:
+                break;
+        }
         write_set->pop_front();
         delete write_record;  // 释放WriteRecord对象内存
     }
@@ -627,14 +625,14 @@ bool TransactionManager::CheckWriteConflict(Transaction* txn, Rid rid) {
             }
         }
     }
-    
+
     // 检查其他活跃事务是否正在对同一记录进行写操作
     std::unique_lock<std::mutex> lock(latch_);
     for (auto& txn_pair : txn_map) {
         if (txn_pair.first != txn->get_transaction_id()) {
             auto write_set = txn_pair.second->get_write_set();
             for (auto& write_record : *write_set) {
-                if (write_record->GetRid() == rid && 
+                if (write_record->GetRid() == rid &&
                     (write_record->GetWriteType() == WType::DELETE_TUPLE ||
                      write_record->GetWriteType() == WType::UPDATE_TUPLE ||
                      write_record->GetWriteType() == WType::DELETE_INTENT)) {
@@ -643,7 +641,7 @@ bool TransactionManager::CheckWriteConflict(Transaction* txn, Rid rid) {
             }
         }
     }
-    
+
     return false;
 }
 
