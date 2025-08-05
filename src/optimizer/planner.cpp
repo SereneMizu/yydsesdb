@@ -43,7 +43,7 @@ void Planner::load_data_from_file(const std::string& file_path, const std::strin
     // ======================修改======================
     // 调试：开始计时
     auto start_time = std::chrono::high_resolution_clock::now();
-    std::cout << "[TIMER] Starting to load data into table: " << table_name << std::endl;
+    // std::cout << "[TIMER] Starting to load data into table: " << table_name << std::endl;
     // ===============================================
 
     // ======================修改======================
@@ -163,8 +163,8 @@ void Planner::load_data_from_file(const std::string& file_path, const std::strin
         // 新增代码：批处理提交检查
         if (batch_count >= BATCH_SIZE) {
             // 添加这行日志
-            std::cout << "Committing batch for table " << table_name 
-                      << ", total records so far: " << line_count << std::endl;
+            // std::cout << "Committing batch for table " << table_name 
+            //           << ", total records so far: " << line_count << std::endl;
             // 提交当前事务
             txn_manager->commit(context->txn_, log_manager);
             // 重置批处理计数器
@@ -196,9 +196,9 @@ void Planner::load_data_from_file(const std::string& file_path, const std::strin
     // 调试：结束计时并打印结果
     auto end_time = std::chrono::high_resolution_clock::now();
     auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - start_time);
-    std::cout << "[TIMER] Finished loading table: " << table_name << ". "
-              << "Loaded " << line_count << " records in "
-              << duration.count() << " ms." << std::endl;
+    // std::cout << "[TIMER] Finished loading table: " << table_name << ". "
+    //           << "Loaded " << line_count << " records in "
+    //           << duration.count() << " ms." << std::endl;
     // ===============================================
     
     // 写入成功信息到客户端
