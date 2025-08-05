@@ -112,9 +112,9 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
                               (context != nullptr && context->is_rollback_);
 
     if (!is_physical_delete && context && context->txn_ && !context->is_rollback_) {
-        // if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
-        //     throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-        // }
+        if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
+            throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+        }
 
         RmPageHandle page_handle = fetch_page_handle(rid.page_no);
         char* slot = page_handle.get_slot(rid.slot_no);

@@ -52,7 +52,21 @@ class InsertExecutor : public AbstractExecutor {
             val.init_raw(col.len);
             memcpy(rec.data + col.offset, val.raw->data, col.len);
         }
-
+        for (auto &indexItem : tab_.indexes) {
+            auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+            int length = indexItem.col_tot_len;
+            char key[length];
+            std::vector<Rid> r;
+            char *p = key;
+            for (int i = 0; i < indexItem.col_num; i++) {
+                const char *move = rec.data + indexItem.cols[i].offset;
+                memcpy(p, move, indexItem.cols[i].len);
+                p += indexItem.cols[i].len;
+            }
+            if (indexHandler->get_value(key, &r, context_->txn_)) {
+                throw RMDBError("index is exist");
+            }
+        }
         if (context_->txn_ && context_->txn_mgr_ &&
             context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
             // 检查当前事务内部是否存在重复插入
@@ -73,25 +87,10 @@ class InsertExecutor : public AbstractExecutor {
             // }
         }
 
-        for (auto &indexItem : tab_.indexes) {
-            auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-            int length = indexItem.col_tot_len;
-            char key[length];
-            std::vector<Rid> r;
-            char *p = key;
-            for (int i = 0; i < indexItem.col_num; i++) {
-                const char *move = rec.data + indexItem.cols[i].offset;
-                memcpy(p, move, indexItem.cols[i].len);
-                p += indexItem.cols[i].len;
-            }
-            if (indexHandler->get_value(key, &r, context_->txn_)) {
-                throw RMDBError("index is exist");
-            }
-        }
         // Insert into record file
         rid_ = fh_->insert_record(rec.data, context_);
         // 事务
-        context_->txn_->append_write_record(new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_,rec));
+        context_->txn_->append_write_record(new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_, rec));
         // Insert into index
         for (size_t i = 0; i < tab_.indexes.size(); ++i) {
             auto &index = tab_.indexes[i];
@@ -107,7 +106,7 @@ class InsertExecutor : public AbstractExecutor {
             context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, rid_, key, index.col_tot_len));
             delete[] key;
         }
-        InsertLogRecord* insertLog = new InsertLogRecord(context_->txn_->get_transaction_id(),rec,rid_,tab_name_);
+        InsertLogRecord *insertLog = new InsertLogRecord(context_->txn_->get_transaction_id(), rec, rid_, tab_name_);
         insertLog->prev_lsn_ = context_->txn_->get_prev_lsn();
         context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(insertLog));
         return nullptr;
