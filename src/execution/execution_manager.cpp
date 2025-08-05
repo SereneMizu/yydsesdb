@@ -196,9 +196,12 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
             }
             columns.push_back(col_str);
         }
+        
+        rec_printer.print_record(columns, context);
+        num_rec++;
+
         // print record into buffer
         if (write_position_output) {
-            rec_printer.print_record(columns, context);
             // print record into file
             outfile << "|";
             for (int i = 0; i < columns.size(); ++i) {
@@ -206,9 +209,10 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
             }
             outfile << "\n";
         }
-        num_rec++;
     }
-    outfile.close();
+    if (write_position_output) {
+        outfile.close();
+    }
     // Print footer into buffer
     rec_printer.print_separator(context);
     // Print record count into buffer
