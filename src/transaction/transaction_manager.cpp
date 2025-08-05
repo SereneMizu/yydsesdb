@@ -125,7 +125,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         }
 
         for (const auto& pair : record_lifecycle) {
-            if (pair.second == WType::UPDATE_TUPLE) {
+            if (pair.second == WType::UPDATE_TUPLE || pair.second == WType::DELETE_TUPLE) {
                 Rid rid_to_purge = pair.first;
 
                 for (const auto& write_record : *write_set) {
