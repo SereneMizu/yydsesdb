@@ -68,7 +68,12 @@ class DeleteExecutor : public AbstractExecutor {
             RmRecord delete_record(ridRecord->size);
 
             memcpy(delete_record.data, ridRecord->data, ridRecord->size);
-            // 删除索引项
+            
+            // 检查是否为MVCC模式
+            bool is_mvcc_mode = context_->txn_ && context_->txn_mgr_ && 
+                               context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC;
+            
+            // 处理索引删除
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
                 char *key = new char[indexItem.col_tot_len];
@@ -77,11 +82,20 @@ class DeleteExecutor : public AbstractExecutor {
                     memcpy(key + offset, ridRecord->data + indexItem.cols[i].offset, indexItem.cols[i].len);
                     offset += indexItem.cols[i].len;
                 }
-                indexHandler->delete_entry(key, context_->txn_);
-                // 记录索引写入操作到事务中，用于回滚
-                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record, key, indexItem.col_tot_len));
+                
+                if (is_mvcc_mode && !context_->is_rollback_ && context_->txn_->get_txn_mode()) {
+                    // MVCC模式下的显式事务：只记录索引删除操作，不立即执行物理删除
+                    // 索引的物理删除将在事务提交时进行
+                    context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record, key, indexItem.col_tot_len));
+                } else {
+                    // 非MVCC模式、回滚操作或隐式事务：立即执行物理删除
+                    indexHandler->delete_entry(key, context_->txn_);
+                    // 记录索引操作用于事务回滚
+                    context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record, key, indexItem.col_tot_len));
+                }
                 delete[] key;  // 立即释放临时key内存
             }
+            
             fh_->delete_record(it, context_);
             // 事务
             DeleteLogRecord *deleteLog = new DeleteLogRecord(context_->txn_->get_transaction_id(), delete_record, it, tab_name_);

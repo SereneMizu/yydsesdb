@@ -97,29 +97,51 @@ class UpdateExecutor : public AbstractExecutor {
                     }
                 }
             }
+            // 检查是否为MVCC模式
+            bool is_mvcc_mode = context_->txn_ && context_->txn_mgr_ && 
+                               context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC;
+            
+            // 删除旧索引
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
                 int length = indexItem.col_tot_len;
-                char key[length];
+                char *key = new char[length];
                 char *p = key;
                 for (int i = 0; i < indexItem.col_num; i++) {
                     const char *move = record->data + indexItem.cols[i].offset;
                     memcpy(p, move, indexItem.cols[i].len);
                     p += indexItem.cols[i].len;
                 }
-                indexHandler->delete_entry(key, context_->txn_);
+                
+                if (is_mvcc_mode && !context_->is_rollback_ && context_->txn_->get_txn_mode()) {
+                    // MVCC模式下的显式事务：只记录索引删除操作，不立即执行物理删除
+                    context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, *record, key, length));
+                } else {
+                    // 非MVCC模式、回滚操作或隐式事务：立即执行物理删除
+                    indexHandler->delete_entry(key, context_->txn_);
+                    context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, *record, key, length));
+                }
+                delete[] key;
             }
+            
+            // 插入新索引
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
                 int length = indexItem.col_tot_len;
-                char key[length];
+                char *key = new char[length];
                 char *p = key;
                 for (int i = 0; i < indexItem.col_num; i++) {
                     const char *move = newItem.get() + indexItem.cols[i].offset;
                     memcpy(p, move, indexItem.cols[i].len);
                     p += indexItem.cols[i].len;
                 }
+                
+                // 插入操作在MVCC模式下可以立即执行
                 indexHandler->insert_entry(key, it, context_->txn_);
+                // 记录索引插入操作用于事务回滚
+                RmRecord new_record(record->size, newItem.get());
+                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, it, new_record, key, length));
+                delete[] key;
             }
             fh_->update_record(it, newItem.get(), context_);
             RmRecord newRecord(record->size);
