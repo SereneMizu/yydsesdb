@@ -111,8 +111,8 @@ Page *BufferPoolManager::fetch_page(PageId page_id) {
 
         // ======================修改======================        
         // 调试日志 (PIN) 
-        std::cout << "[PIN existing] fd: " << page_id.fd << ", PageID: " << page_id.page_no
-                  << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
+        // std::cout << "[PIN existing] fd: " << page_id.fd << ", PageID: " << page_id.page_no
+        //           << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
         pthread_mutex_unlock(log_mutex);
         // ===============================================
         return page;
@@ -171,8 +171,8 @@ Page *BufferPoolManager::fetch_page(PageId page_id) {
     // ======================修改======================
     // 调试日志 (PIN) 
     pthread_mutex_lock(log_mutex);
-    std::cout << "[PIN fetched] fd: " << page_id.fd << ", PageID: " << page_id.page_no
-              << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
+    // std::cout << "[PIN fetched] fd: " << page_id.fd << ", PageID: " << page_id.page_no
+    //           << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
     pthread_mutex_unlock(log_mutex);
     // ===============================================
 
@@ -212,8 +212,8 @@ bool BufferPoolManager::unpin_page(PageId page_id, bool is_dirty) {
     // ======================修改======================
     // 调试日志 (UNPIN) 
     pthread_mutex_lock(log_mutex);
-    std::cout << "[UNPIN] fd: " << page_id.fd << ", PageID: " << page_id.page_no
-              << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
+    // std::cout << "[UNPIN] fd: " << page_id.fd << ", PageID: " << page_id.page_no
+    //           << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
     pthread_mutex_unlock(log_mutex);
     // ===============================================
 
@@ -349,8 +349,8 @@ Page *BufferPoolManager::new_page(PageId *page_id) {
     // ======================修改======================
     // 调试日志 (PIN)
     pthread_mutex_lock(log_mutex);
-    std::cout << "[PIN new] fd: " << page_id->fd << ", PageID: " << page_id->page_no
-              << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
+    // std::cout << "[PIN new] fd: " << page_id->fd << ", PageID: " << page_id->page_no
+    //           << ", FrameID: " << frame_id << ", New PinCount: " << page->pin_count_ << std::endl;
     pthread_mutex_unlock(log_mutex);
     // ===============================================
 
