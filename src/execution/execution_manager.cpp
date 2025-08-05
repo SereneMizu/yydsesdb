@@ -21,8 +21,6 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "record_printer.h"
 
-// 控制打印变量
-extern std::atomic<bool> g_enable_output;
 
 const char *help_info =
     "Supported SQL syntax:\n"
