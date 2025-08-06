@@ -536,153 +536,16 @@ void TransactionManager::GarbageCollection() {
     }
 }
 
-bool TransactionManager::CheckDeleteIntentConflict(Transaction* current_txn, const std::string& table_name) {
-    if (concurrency_mode_ != ConcurrencyMode::MVCC) {
-        return false;
-    }
 
-    std::unique_lock<std::mutex> lock(latch_);
-    for (auto& txn_pair : txn_map) {
-        // 跳过当前事务和已提交/中止的事务
-        if (txn_pair.first != current_txn->get_transaction_id() && 
-            txn_pair.second->get_state() != TransactionState::COMMITTED && 
-            txn_pair.second->get_state() != TransactionState::ABORTED) {
-            
-            // 时间戳检查：只考虑开始时间戳早于当前事务的事务
-            // 这样可以确保按照事务开始的顺序处理冲突
-            if (txn_pair.second->get_start_ts() < current_txn->get_start_ts()) {
-                auto write_set = txn_pair.second->get_write_set();
-                for (auto& write_record : *write_set) {
-                    if ((write_record->GetWriteType() == WType::DELETE_INTENT ||
-                         write_record->GetWriteType() == WType::DELETE_TUPLE) &&
-                        write_record->GetTableName() == table_name) {
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-    return false;
-}
 
-bool TransactionManager::CheckInsertConflict(Transaction* current_txn, const std::string& table_name) {
-    if (concurrency_mode_ != ConcurrencyMode::MVCC) {
-        return false;
-    }
 
-    std::unique_lock<std::mutex> lock(latch_);
-    for (auto& txn_pair : txn_map) {
-        // 跳过当前事务和已提交/中止的事务
-        if (txn_pair.first != current_txn->get_transaction_id() && 
-            txn_pair.second->get_state() != TransactionState::COMMITTED && 
-            txn_pair.second->get_state() != TransactionState::ABORTED) {
-            
-            // 时间戳检查：只考虑开始时间戳早于当前事务的事务
-            // 这样可以确保按照事务开始的顺序处理冲突
-            if (txn_pair.second->get_start_ts() < current_txn->get_start_ts()) {
-                auto write_set = txn_pair.second->get_write_set();
-                for (auto& write_record : *write_set) {
-                    if (write_record->GetWriteType() == WType::INSERT_TUPLE &&
-                        write_record->GetTableName() == table_name) {
-                        return true;
-                    }
-                }
-            }
-        }
-    }
-    return false;  // 没有冲突
-}
 
-bool TransactionManager::CheckDuplicateInsertConflict(Transaction* current_txn, const std::string& table_name, const RmRecord& record) {
-    if (concurrency_mode_ != ConcurrencyMode::MVCC) {
-        return false;
-    }
 
-    std::unique_lock<std::mutex> lock(latch_);
-    for (auto& txn_pair : txn_map) {
-        // 跳过当前事务和已提交/中止的事务
-        if (txn_pair.first != current_txn->get_transaction_id() && 
-            txn_pair.second->get_state() != TransactionState::COMMITTED && 
-            txn_pair.second->get_state() != TransactionState::ABORTED) {
-            
-            // 时间戳检查：只考虑开始时间戳早于当前事务的事务
-            // 这样可以确保按照事务开始的顺序处理冲突
-            if (txn_pair.second->get_start_ts() < current_txn->get_start_ts()) {
-                auto write_set = txn_pair.second->get_write_set();
-                for (auto& write_record : *write_set) {
-                    if (write_record->GetWriteType() == WType::INSERT_TUPLE &&
-                        write_record->GetTableName() == table_name) {
-                        const auto& other_record = write_record->GetRecord();
-                        if (record.size == other_record.size &&
-                            memcmp(record.data, other_record.data, record.size) == 0) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    return false;  // 没有冲突
-}
 
-bool TransactionManager::CheckSelfDuplicateInsert(Transaction* current_txn, const std::string& table_name, const RmRecord& record) {
-    auto write_set = current_txn->get_write_set();
-    for (auto& write_record : *write_set) {
-        if (write_record->GetWriteType() == WType::INSERT_TUPLE &&
-            write_record->GetTableName() == table_name) {
-            const auto& other_record = write_record->GetRecord();
-            if (record.size == other_record.size &&
-                memcmp(record.data, other_record.data, record.size) == 0) {
-                return true;
-            }
-        }
-    }
-    return false;  // 没有重复
-}
 
-/**
- * @brief 检查写入冲突
- * @param txn 当前事务
- * @param rid 要检查的记录ID
- * @return true表示存在写入冲突，false表示无冲突
- */
-bool TransactionManager::CheckWriteConflict(Transaction* txn, Rid rid) {
-    // 首先检查版本链中是否有其他事务正在进行的操作
-    auto version_link = GetVersionLink(rid);
-    if (version_link.has_value()) {
-        if (version_link->in_progress_) {
-            if (version_link->prev_.prev_txn_ != txn->get_transaction_id()) {
-                return true;
-            }
-        } else {
-            std::shared_lock<std::shared_mutex> lock(committed_undo_logs_mutex_);
-            auto it = committed_undo_logs_.find(version_link->prev_.prev_txn_);
-            if (it != committed_undo_logs_.end()) {
-                if (it->second.commit_ts_ > txn->get_read_ts()) {
-                    return true;
-                }
-            }
-        }
-    }
 
-    // 检查其他活跃事务是否正在对同一记录进行写操作
-    std::unique_lock<std::mutex> lock(latch_);
-    for (auto& txn_pair : txn_map) {
-        if (txn_pair.first != txn->get_transaction_id()) {
-            auto write_set = txn_pair.second->get_write_set();
-            for (auto& write_record : *write_set) {
-                if (write_record->GetRid() == rid &&
-                    (write_record->GetWriteType() == WType::DELETE_TUPLE ||
-                     write_record->GetWriteType() == WType::UPDATE_TUPLE ||
-                     write_record->GetWriteType() == WType::DELETE_INTENT)) {
-                    return true;
-                }
-            }
-        }
-    }
 
-    return false;
-}
+
 
 /**
  * @brief 创建撤销日志
@@ -702,8 +565,7 @@ UndoLink TransactionManager::CreateUndoLog(Transaction* txn, Rid rid, const RmRe
         undo_log.prev_version_ = current_version_link->prev_;
     }
 
-    undo_log.modified_fields_.resize(old_record.size, true);
-    undo_log.tuple_test_ = new RmRecord(old_record);
+    undo_log.old_record_ = new RmRecord(old_record);
 
     UndoLink undo_link = txn->AppendUndoLog(std::move(undo_log));
     VersionUndoLink new_version_link{undo_link, true};
@@ -753,8 +615,8 @@ std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, 
             if (undo_log.operation_type_ == WType::INSERT_TUPLE) {
                 return std::nullopt;
             }
-            return findVisibleVersion(*undo_log.tuple_test_,
-                                      VersionUndoLink::FromOptionalUndoLink(undo_log.prev_version_));
+            return findVisibleVersion(*undo_log.old_record_,
+                                  VersionUndoLink::FromOptionalUndoLink(undo_log.prev_version_));
         }
 
         // 快照隔离级别：只有在事务开始前已提交的修改才可见
@@ -773,38 +635,11 @@ std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, 
             }
 
             // 否则，继续查找更早的版本
-            return findVisibleVersion(*undo_log.tuple_test_,
-                                      VersionUndoLink::FromOptionalUndoLink(undo_log.prev_version_));
+            return findVisibleVersion(*undo_log.old_record_,
+                                        VersionUndoLink::FromOptionalUndoLink(undo_log.prev_version_));
         }
     };
 
     auto version_link = GetVersionLink(rid);
     return findVisibleVersion(current_record, version_link);
-}
-
-bool TransactionManager::CheckTableDuplicateRecord(Transaction* current_txn, const std::string& table_name, const RmRecord& record) {
-    auto table_handle = sm_manager_->fhs_.at(table_name).get();
-    Context temp_context(lock_manager_, nullptr, current_txn);
-
-    for (RmScan scan(table_handle); !scan.is_end(); scan.next()) {
-        auto rid = scan.rid();
-        auto current_record = table_handle->get_record(rid, &temp_context);
-
-        if (concurrency_mode_ == ConcurrencyMode::MVCC) {
-            auto visible_record = GetVisibleVersion(current_txn, rid, *current_record);
-            if (visible_record.has_value()) {
-                if (record.size == visible_record->size &&
-                    memcmp(record.data, visible_record->data, record.size) == 0) {
-                    return true;
-                }
-            }
-        } else {
-            if (record.size == current_record->size &&
-                memcmp(record.data, current_record->data, record.size) == 0) {
-                return true;
-            }
-        }
-    }
-
-    return false;  // 没有发现相同的记录
 }

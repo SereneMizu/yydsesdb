@@ -147,29 +147,11 @@ class TransactionManager {
     /** @brief 垃圾回收。仅在所有事务都未访问时调用。 */
     void GarbageCollection();
 
-    /** @brief 检查写入冲突，用于MVCC快照隔离 */
-    bool CheckWriteConflict(Transaction* txn, Rid rid);
-
     /** @brief 为MVCC创建撤销日志 */
     UndoLink CreateUndoLog(Transaction* txn, Rid rid, const RmRecord& old_record, WType operation_type);
 
     /** @brief 根据快照隔离读取元组的可见版本 */
     std::optional<RmRecord> GetVisibleVersion(Transaction* txn, Rid rid, const RmRecord& current_record);
-
-    /** @brief 检查是否存在删除意图冲突 */
-    bool CheckDeleteIntentConflict(Transaction* current_txn, const std::string& table_name);
-
-    /** @brief 检查是否存在插入冲突 */
-    bool CheckInsertConflict(Transaction* current_txn, const std::string& table_name);
-
-    /** @brief 检查是否存在相同记录的插入冲突 */
-    bool CheckDuplicateInsertConflict(Transaction* current_txn, const std::string& table_name, const RmRecord& record);
-
-    /** @brief 检查当前事务内部是否存在相同记录的插入 */
-    bool CheckSelfDuplicateInsert(Transaction* current_txn, const std::string& table_name, const RmRecord& record);
-
-    /** @brief 检查表中是否已存在相同的记录（包括已提交的记录） */
-    bool CheckTableDuplicateRecord(Transaction* current_txn, const std::string& table_name, const RmRecord& record);
 
     struct PageVersionInfo {
         std::shared_mutex mutex_;

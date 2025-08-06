@@ -46,11 +46,11 @@ struct UndoLink {
 struct UndoLog {
     /* 此撤销日志对应的操作类型 */
     WType operation_type_;
-    /* 此撤销日志修改的字段 */
-    std::vector<bool> modified_fields_;
-    /* 修改后的字段 */
-    std::vector<Value> tuple_;
-    RmRecord *tuple_test_;
+    // /* 此撤销日志修改的字段 */
+    // std::vector<bool> modified_fields_;
+    // /* 旧版本的元组数据 */
+    // std::vector<Value> old_tuple_data_;
+    RmRecord *old_record_;
     /* 此撤销日志的时间戳 */
     timestamp_t ts_{INVALID_TIMESTAMP};
 
