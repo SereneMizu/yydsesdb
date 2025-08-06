@@ -54,7 +54,7 @@ class InsertExecutor : public AbstractExecutor {
         }
 
         if (context_->txn_ && context_->txn_mgr_ &&
-            context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+            context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC  && is_listen_only >= 2) {
             // 检查当前事务内部是否存在重复插入
             if (context_->txn_mgr_->CheckSelfDuplicateInsert(context_->txn_, tab_name_, rec)) {
                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);

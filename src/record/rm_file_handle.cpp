@@ -25,7 +25,7 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
     auto current_record = std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
 
     if (context->txn_ && context->txn_mgr_ &&
-        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC  && is_listen_only >= 2) {
         auto visible_record = context->txn_mgr_->GetVisibleVersion(context->txn_, rid, *current_record);
         if (visible_record.has_value()) {
             return std::make_unique<RmRecord>(visible_record.value());
@@ -66,7 +66,7 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
     Rid new_rid{page_handle.page->get_page_id().page_no, slot_no};
 
     if (context && context->txn_ && context->txn_mgr_ &&
-        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC  && is_listen_only >= 2) {
         if (context->txn_mgr_->CheckWriteConflict(context->txn_, new_rid)) {
             throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::UPGRADE_CONFLICT);
         }
@@ -109,7 +109,7 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
 
     bool is_physical_delete = (context != nullptr && context->force_physical_delete_) ||
                               (context != nullptr && context->txn_mgr_ && context->txn_mgr_->get_concurrency_mode() != ConcurrencyMode::MVCC) ||
-                              (context != nullptr && context->is_rollback_);
+                              (context != nullptr && context->is_rollback_)|| is_listen_only == 1;
 
     if (!is_physical_delete && context && context->txn_ && !context->is_rollback_) {
         if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
@@ -152,7 +152,7 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
     // 2. 更新记录
 
     if (context->txn_ && context->txn_mgr_ && !context->is_rollback_ &&
-        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC && is_listen_only >= 2) {
         if (context->txn_mgr_->CheckWriteConflict(context->txn_, rid)) {
             throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
         }
