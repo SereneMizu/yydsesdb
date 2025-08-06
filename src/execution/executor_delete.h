@@ -50,9 +50,9 @@ class DeleteExecutor : public AbstractExecutor {
             intent_rid.slot_no = -1;
 
             // 检查插入冲突
-            // if (context_->txn_mgr_->CheckInsertConflict(context_->txn_, tab_name_)) {
-            //     throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-            // }
+            if (context_->txn_mgr_->CheckInsertConflict(context_->txn_, tab_name_)) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
 
             // 创建删除意图记录
             context_->txn_->append_write_record(new WriteRecord(WType::DELETE_INTENT, tab_name_, intent_rid));

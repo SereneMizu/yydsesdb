@@ -145,7 +145,6 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
 
     auto write_set = txn->get_write_set();
     while (!(write_set->empty())) {
-        // XXX: 这部分需要吗？不需要
         WriteRecord* write_record = write_set->front();
         write_set->pop_front();
         delete write_record;  // 释放WriteRecord对象内存
