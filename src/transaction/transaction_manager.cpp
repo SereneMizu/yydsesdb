@@ -40,17 +40,11 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
         txn->set_state(TransactionState::GROWING);
 
         if (concurrency_mode_ == ConcurrencyMode::MVCC) {
-            // 在快照隔离级别下，事务的读时间戳应该是事务开始时最后一个已提交事务的时间戳
-            // 这样事务就只能看到在它开始之前已经提交的数据快照，实现真正的快照隔离
-            timestamp_t read_ts = last_commit_ts_.load();
-            if (read_ts == 0) {
-                // 如果还没有任何事务提交过，使用当前时间戳
-                read_ts = next_timestamp_.fetch_add(1);
-            }
+            timestamp_t read_ts = next_timestamp_.fetch_add(1);
             txn->set_read_ts(read_ts);
             running_txns_.AddTxn(read_ts);
         } else {
-            txn->set_start_ts(next_timestamp_.fetch_add(1));
+            txn->set_read_ts(next_timestamp_.fetch_add(1));
         }
     }
 
@@ -104,44 +98,6 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         running_txns_.RemoveTxn(txn->get_read_ts());
         running_txns_.UpdateCommitTs(commit_ts);
     }
-
-    // if (concurrency_mode_ == ConcurrencyMode::MVCC) {
-    //     std::map<Rid, WType> record_lifecycle;
-    //     auto write_set = txn->get_write_set();
-
-    //     for (const auto& write_record : *write_set) {
-    //         Rid rid = write_record->GetRid();
-    //         WType write_type = write_record->GetWriteType();
-
-    //         if (write_type == WType::INSERT_TUPLE) {
-    //             record_lifecycle[rid] = WType::INSERT_TUPLE;
-    //         } else if (write_type == WType::DELETE_TUPLE) {
-    //             if (record_lifecycle.count(rid) && record_lifecycle[rid] == WType::INSERT_TUPLE) {
-    //                 record_lifecycle[rid] = WType::UPDATE_TUPLE;
-    //             } else {
-    //                 record_lifecycle[rid] = WType::DELETE_TUPLE;
-    //             }
-    //         }
-    //     }
-
-    //     for (const auto& pair : record_lifecycle) {
-    //         if (pair.second == WType::UPDATE_TUPLE) {
-    //             Rid rid_to_purge = pair.first;
-
-    //             for (const auto& write_record : *write_set) {
-    //                 if (write_record->GetRid() == rid_to_purge && write_record->GetWriteType() == WType::INSERT_TUPLE) {
-    //                     RmFileHandle* fh = sm_manager_->fhs_.at(write_record->GetTableName()).get();
-
-    //                     Context physical_delete_context(nullptr, nullptr, nullptr);
-    //                     physical_delete_context.force_physical_delete_ = true;
-
-    //                     fh->delete_record(rid_to_purge, &physical_delete_context);
-    //                     break;
-    //                 }
-    //             }
-    //         }
-    //     }
-    // }
 
     auto write_set = txn->get_write_set();
     while (!(write_set->empty())) {
@@ -255,58 +211,20 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     lock_set->clear();
 
     if (concurrency_mode_ == ConcurrencyMode::MVCC) {
-        // 首先清理undo log中的old_record_内存
-        for (size_t i = 0; i < txn->GetUndoLogNum(); ++i) {
-            auto undo_log = txn->GetUndoLog(i);
-            if (undo_log.old_record_ != nullptr) {
-                delete undo_log.old_record_;
-                undo_log.old_record_ = nullptr;
-                txn->ModifyUndoLog(i, std::move(undo_log));
-            }
-        }
+        std::unique_lock<std::shared_mutex> version_lock(version_info_mutex_);
+        for (auto& page_pair : version_info_) {
+            auto page_version_info = page_pair.second;
+            std::unique_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
 
-        // 清理该事务创建的所有版本链接
-        try {
-            std::unique_lock<std::shared_mutex> version_lock(version_info_mutex_);
-            
-            for (auto& page_pair : version_info_) {
-                auto page_version_info = page_pair.second;
-                std::unique_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
-                
-                // 使用迭代器安全地删除或修改元素
-                for (auto it = page_version_info->prev_version_.begin(); 
-                     it != page_version_info->prev_version_.end();) {
-                    auto& version_link = it->second;
-                    
-                    if (version_link.prev_.IsValid() &&
-                        version_link.prev_.prev_txn_ == txn->get_transaction_id()) {
-                        // 如果这是该事务创建的版本链接，需要恢复到之前的状态
-                        auto undo_log_opt = GetUndoLogOptional(version_link.prev_);
-                        if (undo_log_opt.has_value()) {
-                            // 恢复到前一个版本
-                            if (undo_log_opt->prev_version_.IsValid()) {
-                                version_link.prev_ = undo_log_opt->prev_version_;
-                                version_link.in_progress_ = false;
-                                ++it;
-                            } else {
-                                // 如果没有前一个版本，删除这个版本链接
-                                it = page_version_info->prev_version_.erase(it);
-                            }
-                        } else {
-                            // 无法获取undo log，直接删除
-                            it = page_version_info->prev_version_.erase(it);
-                        }
-                    } else {
-                        ++it;
-                    }
+            for (auto& slot_pair : page_version_info->prev_version_) {
+                auto& version_link = slot_pair.second;
+                if (version_link.prev_.IsValid() &&
+                    version_link.prev_.prev_txn_ == txn->get_transaction_id()) {
+                    version_link.in_progress_ = false;
                 }
             }
-            
-            version_lock.unlock();
-        } catch (const std::exception& e) {
-            // 记录错误但不影响abort流程
-            // 可以添加日志记录，这里暂时忽略错误
         }
+        version_lock.unlock();
 
         running_txns_.RemoveTxn(txn->get_read_ts());
     }
@@ -476,7 +394,7 @@ void TransactionManager::CheckWriteWriteConflict(Transaction* txn, Rid rid) {
     while (current_link.has_value() && current_link->IsValid()) {
         auto undo_log_opt = GetUndoLogOptional(*current_link);
         if (!undo_log_opt.has_value()) break;
-        
+
         txn_id_t creator_txn_id = current_link->prev_txn_;
         if (creator_txn_id != txn->get_transaction_id()) {
             // 直接遍历txn_map查找活跃事务，避免断言失败
@@ -493,7 +411,7 @@ void TransactionManager::CheckWriteWriteConflict(Transaction* txn, Rid rid) {
             }
             lock.unlock();
         }
-        
+
         current_link = undo_log_opt->prev_version_;
     }
 }
@@ -623,6 +541,7 @@ UndoLog TransactionManager::GetUndoLog(UndoLink link) {
     return *undo_log;
 }
 
+
 /**
  * @brief 垃圾回收函数
  */
@@ -636,43 +555,19 @@ void TransactionManager::GarbageCollection() {
 
         for (auto slot_iter = page_version_info->prev_version_.begin();
              slot_iter != page_version_info->prev_version_.end();) {
-            // 检查版本链是否有效
             auto& version_link = slot_iter->second;
-            if (!version_link.prev_.IsValid()) {
-                ++slot_iter;
-                continue;
-            }
-
-            // 获取undo log
-            auto undo_log = GetUndoLogOptional(version_link.prev_);
-            if (!undo_log.has_value() || undo_log->ts_ >= watermark) {
-                ++slot_iter;
-                continue;
-            }
-
-            // 判断是否可以回收此版本
-            bool can_reclaim = false;
-
-            if (undo_log->operation_type_ == WType::DELETE_TUPLE) {
-                // DELETE操作：需要检查整个版本链是否可以安全回收
-                // 只有当DELETE操作指向的前一个版本也可以回收时，才能回收整个链
-                can_reclaim = true;
-                if (undo_log->prev_version_.IsValid()) {
-                    auto prev_undo_log = GetUndoLogOptional(undo_log->prev_version_);
-                    if (prev_undo_log.has_value() && prev_undo_log->ts_ >= watermark) {
-                        can_reclaim = false;  // 前一个版本还不能回收，保留整个链
+            if (version_link.prev_.IsValid()) {
+                auto undo_log = GetUndoLogOptional(version_link.prev_);
+                if (undo_log.has_value() && undo_log->ts_ < watermark) {
+                    if (undo_log->operation_type_ == WType::DELETE_TUPLE) {
+                        ++slot_iter;
+                        continue;
                     }
+                    slot_iter = page_version_info->prev_version_.erase(slot_iter);
+                    continue;
                 }
-            } else {
-                // 非DELETE操作：直接回收
-                can_reclaim = true;
             }
-
-            if (can_reclaim) {
-                slot_iter = page_version_info->prev_version_.erase(slot_iter);
-            } else {
-                ++slot_iter;
-            }
+            ++slot_iter;
         }
     }
 }
