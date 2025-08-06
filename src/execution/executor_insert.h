@@ -70,13 +70,6 @@ class InsertExecutor : public AbstractExecutor {
                 throw RMDBError("index is exist");
             }
         }
-        
-        // 检查插入删除冲突
-        if (context_ && context_->txn_ && context_->txn_mgr_ &&
-            context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
-            context_->txn_mgr_->CheckInsertDeleteConflict(context_->txn_, tab_name_, rec);
-        }
-        
         // Insert into record file
         rid_ = fh_->insert_record(rec.data, context_);
         // 事务

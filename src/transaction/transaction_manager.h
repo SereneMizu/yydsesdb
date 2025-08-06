@@ -159,9 +159,6 @@ class TransactionManager {
     /** @brief 检查读写冲突 - 当前事务尝试读取已被其他活跃事务修改的记录 */
     void CheckReadWriteConflict(Transaction* txn, Rid rid);
 
-    /** @brief 检查插入删除冲突 - 当前事务尝试插入的记录是否与其他活跃事务的删除操作冲突 */
-    void CheckInsertDeleteConflict(Transaction* txn, const std::string& tab_name, const RmRecord& record);
-
     struct PageVersionInfo {
         std::shared_mutex mutex_;
         /** 存储所有槽的先前版本信息。注意：不要使用 `[x]` 来访问它，因为
