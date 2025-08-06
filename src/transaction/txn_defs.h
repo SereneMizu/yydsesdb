@@ -32,8 +32,7 @@ enum class IsolationLevel { READ_UNCOMMITTED,
 /* 事务写操作类型，包括插入、删除、更新三种操作 */
 enum class WType { INSERT_TUPLE = 0,
                    DELETE_TUPLE,
-                   UPDATE_TUPLE,
-                   DELETE_INTENT };
+                   UPDATE_TUPLE };
 
 /**
  * @brief 事务的写操作记录，用于事务的回滚

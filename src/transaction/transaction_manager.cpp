@@ -242,8 +242,6 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                 fh->update_record(write_record->GetRid(), write_record_data, context);
                 break;
             }
-            case WType::DELETE_INTENT:
-                break;
         }
         delete write_record;  // 释放WriteRecord对象内存
         write_set->pop_back();
@@ -541,6 +539,48 @@ void TransactionManager::CheckReadWriteConflict(Transaction* txn, Rid rid) {
             }
         }
     }
+}
+
+/**
+ * @brief 检查插入删除冲突 - 当前事务尝试插入的记录是否与其他活跃事务的删除操作冲突
+ * @param txn 当前事务
+ * @param tab_name 表名
+ * @param record 要插入的记录
+ * @throws TransactionAbortException 如果发生插入删除冲突
+ */
+void TransactionManager::CheckInsertDeleteConflict(Transaction* txn, const std::string& tab_name, const RmRecord& record) {
+    if (concurrency_mode_ != ConcurrencyMode::MVCC) {
+        return;
+    }
+
+    // 遍历所有活跃事务，检查是否有删除相同记录的操作
+    std::unique_lock<std::mutex> lock(latch_);
+    for (const auto& [other_txn_id, other_txn] : txn_map) {
+        if (other_txn_id == txn->get_transaction_id() || 
+            other_txn == nullptr ||
+            other_txn->get_state() == TransactionState::COMMITTED ||
+            other_txn->get_state() == TransactionState::ABORTED) {
+            continue;
+        }
+
+        // 检查该事务的写集中是否有删除相同记录的操作
+        auto write_set = other_txn->get_write_set();
+        for (const auto& write_record : *write_set) {
+            if (write_record->GetWriteType() == WType::DELETE_TUPLE &&
+                write_record->GetTableName() == tab_name) {
+                
+                // 比较整个记录的内容是否相同
+                const auto& delete_record = write_record->GetRecord();
+                if (record.size == delete_record.size &&
+                    memcmp(record.data, delete_record.data, record.size) == 0) {
+                    lock.unlock();
+                    // 发现冲突：当前事务尝试插入的记录与其他未提交事务删除的记录完全相同
+                    throw TransactionAbortException(txn->get_transaction_id(), AbortReason::DELETE_CONFLICT);
+                }
+            }
+        }
+    }
+    lock.unlock();
 }
 
 /**
