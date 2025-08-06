@@ -157,9 +157,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         //         fh_->update_record(write_record->GetRid(), write_record->GetRecord().data, context);
         //         break;
         // }
-        WriteRecord* write_record = write_set->front();
         write_set->pop_front();
-        delete write_record;  // 释放WriteRecord对象内存
     }
 
     auto lock_set = txn->get_lock_set();
@@ -257,7 +255,6 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             case WType::DELETE_INTENT:
                 break;
         }
-        delete write_record;  // 释放WriteRecord对象内存
         write_set->pop_back();
         delete write_record;
         delete context;
