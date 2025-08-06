@@ -257,20 +257,58 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     lock_set->clear();
 
     if (concurrency_mode_ == ConcurrencyMode::MVCC) {
-        std::unique_lock<std::shared_mutex> version_lock(version_info_mutex_);
-        for (auto& page_pair : version_info_) {
-            auto page_version_info = page_pair.second;
-            std::unique_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
-
-            for (auto& slot_pair : page_version_info->prev_version_) {
-                auto& version_link = slot_pair.second;
-                if (version_link.prev_.IsValid() &&
-                    version_link.prev_.prev_txn_ == txn->get_transaction_id()) {
-                    version_link.in_progress_ = false;
-                }
+        // 首先清理undo log中的old_record_内存
+        for (size_t i = 0; i < txn->GetUndoLogNum(); ++i) {
+            auto undo_log = txn->GetUndoLog(i);
+            if (undo_log.old_record_ != nullptr) {
+                delete undo_log.old_record_;
+                undo_log.old_record_ = nullptr;
+                txn->ModifyUndoLog(i, std::move(undo_log));
             }
         }
-        version_lock.unlock();
+
+        // 清理该事务创建的所有版本链接
+        try {
+            std::unique_lock<std::shared_mutex> version_lock(version_info_mutex_);
+            
+            for (auto& page_pair : version_info_) {
+                auto page_version_info = page_pair.second;
+                std::unique_lock<std::shared_mutex> page_lock(page_version_info->mutex_);
+                
+                // 使用迭代器安全地删除或修改元素
+                for (auto it = page_version_info->prev_version_.begin(); 
+                     it != page_version_info->prev_version_.end();) {
+                    auto& version_link = it->second;
+                    
+                    if (version_link.prev_.IsValid() &&
+                        version_link.prev_.prev_txn_ == txn->get_transaction_id()) {
+                        // 如果这是该事务创建的版本链接，需要恢复到之前的状态
+                        auto undo_log_opt = GetUndoLogOptional(version_link.prev_);
+                        if (undo_log_opt.has_value()) {
+                            // 恢复到前一个版本
+                            if (undo_log_opt->prev_version_.IsValid()) {
+                                version_link.prev_ = undo_log_opt->prev_version_;
+                                version_link.in_progress_ = false;
+                                ++it;
+                            } else {
+                                // 如果没有前一个版本，删除这个版本链接
+                                it = page_version_info->prev_version_.erase(it);
+                            }
+                        } else {
+                            // 无法获取undo log，直接删除
+                            it = page_version_info->prev_version_.erase(it);
+                        }
+                    } else {
+                        ++it;
+                    }
+                }
+            }
+            
+            version_lock.unlock();
+        } catch (const std::exception& e) {
+            // 记录错误但不影响abort流程
+            // 可以添加日志记录，这里暂时忽略错误
+        }
 
         running_txns_.RemoveTxn(txn->get_read_ts());
     }
@@ -412,25 +450,55 @@ void TransactionManager::CheckWriteWriteConflict(Transaction* txn, Rid rid) {
 
     auto version_link = GetVersionLink(rid);
     if (!version_link.has_value()) {
-        return; // 没有版本链，无冲突
+        return;
     }
 
-    // 检查是否有其他活跃事务正在修改这个记录
+    // 检查当前版本链接
     if (version_link->in_progress_ && version_link->prev_.IsValid()) {
         txn_id_t other_txn_id = version_link->prev_.prev_txn_;
         if (other_txn_id != txn->get_transaction_id()) {
-            // 检查其他事务是否仍然活跃
-            Transaction* other_txn = get_transaction(other_txn_id);
-            if (other_txn != nullptr && 
-                (other_txn->get_state() == TransactionState::GROWING || 
-                 other_txn->get_state() == TransactionState::SHRINKING)) {
-                // 发生写写冲突，当前事务需要中止
-                throw TransactionAbortException(txn->get_transaction_id(), AbortReason::DELETE_CONFLICT);
+            // 直接遍历txn_map查找活跃事务，避免断言失败
+            std::unique_lock<std::mutex> lock(latch_);
+            auto it = txn_map.find(other_txn_id);
+            if (it != txn_map.end()) {
+                Transaction* other_txn = it->second;
+                if (other_txn != nullptr &&
+                    (other_txn->get_state() != TransactionState::COMMITTED &&
+                     other_txn->get_state() != TransactionState::ABORTED)) {
+                    lock.unlock();
+                    throw TransactionAbortException(txn->get_transaction_id(), AbortReason::DELETE_CONFLICT);
+                }
             }
+            lock.unlock();
         }
     }
-}
 
+    // 递归检查版本链中的其他活跃事务
+    std::optional<UndoLink> current_link = version_link->prev_;
+    while (current_link.has_value() && current_link->IsValid()) {
+        auto undo_log_opt = GetUndoLogOptional(*current_link);
+        if (!undo_log_opt.has_value()) break;
+        
+        txn_id_t creator_txn_id = current_link->prev_txn_;
+        if (creator_txn_id != txn->get_transaction_id()) {
+            // 直接遍历txn_map查找活跃事务，避免断言失败
+            std::unique_lock<std::mutex> lock(latch_);
+            auto it = txn_map.find(creator_txn_id);
+            if (it != txn_map.end()) {
+                Transaction* creator_txn = it->second;
+                if (creator_txn != nullptr &&
+                    (creator_txn->get_state() != TransactionState::COMMITTED &&
+                     creator_txn->get_state() != TransactionState::ABORTED)) {
+                    lock.unlock();
+                    throw TransactionAbortException(txn->get_transaction_id(), AbortReason::DELETE_CONFLICT);
+                }
+            }
+            lock.unlock();
+        }
+        
+        current_link = undo_log_opt->prev_version_;
+    }
+}
 /**
  * @brief 检查读写冲突 - 当前事务尝试读取已被其他活跃事务修改的记录
  * @param txn 当前事务
@@ -444,7 +512,7 @@ void TransactionManager::CheckReadWriteConflict(Transaction* txn, Rid rid) {
 
     auto version_link = GetVersionLink(rid);
     if (!version_link.has_value()) {
-        return; // 没有版本链，无冲突
+        return;  // 没有版本链，无冲突
     }
 
     // 在MVCC中，读写冲突通过多版本控制解决
@@ -456,14 +524,20 @@ void TransactionManager::CheckReadWriteConflict(Transaction* txn, Rid rid) {
         if (undo_log.has_value() && undo_log->operation_type_ == WType::DELETE_TUPLE) {
             txn_id_t other_txn_id = version_link->prev_.prev_txn_;
             if (other_txn_id != txn->get_transaction_id()) {
-                Transaction* other_txn = get_transaction(other_txn_id);
-                if (other_txn != nullptr && 
-                    (other_txn->get_state() == TransactionState::GROWING || 
-                     other_txn->get_state() == TransactionState::SHRINKING)) {
-                    // 记录正在被其他事务删除，当前事务读取时需要等待或中止
-                    // 在快照隔离下，我们选择让读取返回空结果而不是中止事务
-                    // 这个检查主要用于调试和监控目的
+                // 直接遍历txn_map查找活跃事务，避免断言失败
+                std::unique_lock<std::mutex> lock(latch_);
+                auto it = txn_map.find(other_txn_id);
+                if (it != txn_map.end()) {
+                    Transaction* other_txn = it->second;
+                    if (other_txn != nullptr &&
+                        (other_txn->get_state() != TransactionState::COMMITTED &&
+                         other_txn->get_state() != TransactionState::ABORTED)) {
+                        // 记录正在被其他事务删除，当前事务读取时需要等待或中止
+                        // 在快照隔离下，我们选择让读取返回空结果而不是中止事务
+                        // 这个检查主要用于调试和监控目的
+                    }
                 }
+                lock.unlock();
             }
         }
     }
@@ -564,7 +638,6 @@ void TransactionManager::GarbageCollection() {
 
         for (auto slot_iter = page_version_info->prev_version_.begin();
              slot_iter != page_version_info->prev_version_.end();) {
-            
             // 检查版本链是否有效
             auto& version_link = slot_iter->second;
             if (!version_link.prev_.IsValid()) {
@@ -581,7 +654,7 @@ void TransactionManager::GarbageCollection() {
 
             // 判断是否可以回收此版本
             bool can_reclaim = false;
-            
+
             if (undo_log->operation_type_ == WType::DELETE_TUPLE) {
                 // DELETE操作：需要检查整个版本链是否可以安全回收
                 // 只有当DELETE操作指向的前一个版本也可以回收时，才能回收整个链
@@ -605,17 +678,6 @@ void TransactionManager::GarbageCollection() {
         }
     }
 }
-
-
-
-
-
-
-
-
-
-
-
 
 /**
  * @brief 创建撤销日志
@@ -686,7 +748,7 @@ std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, 
                 return std::nullopt;
             }
             return findVisibleVersion(*undo_log.old_record_,
-                                  VersionUndoLink::FromOptionalUndoLink(undo_log.prev_version_));
+                                      VersionUndoLink::FromOptionalUndoLink(undo_log.prev_version_));
         }
 
         // 快照隔离级别：只有在事务开始前已提交的修改才可见
@@ -706,7 +768,7 @@ std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, 
 
             // 否则，继续查找更早的版本
             return findVisibleVersion(*undo_log.old_record_,
-                                        VersionUndoLink::FromOptionalUndoLink(undo_log.prev_version_));
+                                      VersionUndoLink::FromOptionalUndoLink(undo_log.prev_version_));
         }
     };
 

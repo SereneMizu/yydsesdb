@@ -26,9 +26,6 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
 
     if (context && context->txn_ && context->txn_mgr_ &&
         context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
-        // 检查读写冲突
-        context->txn_mgr_->CheckReadWriteConflict(context->txn_, rid);
-        
         auto visible_record = context->txn_mgr_->GetVisibleVersion(context->txn_, rid, *current_record);
         if (visible_record.has_value()) {
             return std::make_unique<RmRecord>(visible_record.value());
