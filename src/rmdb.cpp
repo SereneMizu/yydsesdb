@@ -14,20 +14,20 @@ See the Mulan PSL v2 for more details. */
 #include <setjmp.h>
 #include <signal.h>
 #include <unistd.h>
-#include <sstream>
-#include <algorithm>
 
+#include <algorithm>
 #include <atomic>
 #include <sstream>
 
 #include "analyze/analyze.h"
 #include "errors.h"
+#include "optimizer/explain_plan.h"
 #include "optimizer/optimizer.h"
 #include "optimizer/plan.h"
 #include "optimizer/planner.h"
 #include "portal.h"
 #include "recovery/log_recovery.h"
-#include "optimizer/explain_plan.h"
+#include "storage/buffer_pool_manager.h"
 #include "transaction/transaction_manager.h"
 #include "common/config.h"
 
@@ -65,29 +65,31 @@ void print_connection_stats() {
     std::cout << "Current active client connections: " << current_count << std::endl;
 }
 
-void print_explain_plan(const ExplainPlanNode* node, int indent, std::stringstream& ss) {
+void print_explain_plan(const ExplainPlanNode *node, int indent, std::stringstream &ss) {
     if (!node) return;
-    for (int i = 0; i < indent; ++i) { ss << "\t"; }
+    for (int i = 0; i < indent; ++i) {
+        ss << "\t";
+    }
     ss << node->ToString() << std::endl;
 
     if (!node->children.empty()) {
         // 只对非Join节点的子节点进行排序
         if (node->type == ExplainPlanNode::Type::Join) {
-            for (const auto& child : node->children) {
+            for (const auto &child : node->children) {
                 print_explain_plan(child.get(), indent + 1, ss);
             }
         } else {
-            std::vector<const ExplainPlanNode*> child_pointers;
-            for (const auto& child : node->children) {
+            std::vector<const ExplainPlanNode *> child_pointers;
+            for (const auto &child : node->children) {
                 child_pointers.push_back(child.get());
             }
-            
-            std::sort(child_pointers.begin(), child_pointers.end(), 
-                [](const ExplainPlanNode* a, const ExplainPlanNode* b) {
-                    return CompareExplainPlanNodes(a, b);
-                });
-            
-            for (const auto* child_ptr : child_pointers) {
+
+            std::sort(child_pointers.begin(), child_pointers.end(),
+                      [](const ExplainPlanNode *a, const ExplainPlanNode *b) {
+                          return CompareExplainPlanNodes(a, b);
+                      });
+
+            for (const auto *child_ptr : child_pointers) {
                 print_explain_plan(child_ptr, indent + 1, ss);
             }
         }
@@ -135,7 +137,7 @@ void *client_handler(void *sock_fd) {
     std::cout << output;
 
     while (true) {
-        std::cout << "Waiting for request..." << std::endl;
+        // std::cout << "Waiting for request..." << std::endl;
         memset(data_recv, 0, BUFFER_LENGTH);
 
         i_recvBytes = read(fd, data_recv, BUFFER_LENGTH);
@@ -158,7 +160,7 @@ void *client_handler(void *sock_fd) {
             exit(1);
         }
 
-        std::cout << "Read from client " << fd << ": " << data_recv << std::endl;
+        // std::cout << "Read from client " << fd << ": " << data_recv << std::endl;
 
         memset(data_send, '\0', BUFFER_LENGTH);
         offset = 0;
@@ -186,14 +188,14 @@ void *client_handler(void *sock_fd) {
                                 std::stringstream ss;
                                 print_explain_plan(plan.get(), 0, ss);
                                 std::string result_str = ss.str();
-                                
+
                                 // 发送缓冲区
                                 memcpy(data_send, result_str.c_str(), result_str.length());
                                 offset = result_str.length();
 
                                 // 文件
                                 std::fstream outfile;
-                                outfile.open("output.txt", std::ios::out | std::ios::app); // 以追加模式打开
+                                outfile.open("output.txt", std::ios::out | std::ios::app);  // 以追加模式打开
                                 outfile << result_str;
                                 outfile.close();
                             }
@@ -229,19 +231,21 @@ void *client_handler(void *sock_fd) {
                         data_send[str.length()] = '\0';
                         offset = str.length();
 
-                    // 回滚事务
-                    txn_manager->abort(context->txn_, log_manager.get());
-                    txn_id = INVALID_TXN_ID;
+                        // 回滚事务
+                        txn_manager->abort(context->txn_, log_manager.get());
+                        txn_id = INVALID_TXN_ID;
+                        std::cout << e.GetInfo() << std::endl;
+                        if (write_position_output) {
+                            std::fstream outfile;
+                            outfile.open("output.txt", std::ios::out | std::ios::app);
+                            outfile << str;
+                            outfile.close();
+                        }
 
-                    std::cout << e.GetInfo() << std::endl;
+                    } catch (RMDBError &e) {
 
-                    std::fstream outfile;
-                    outfile.open("output.txt", std::ios::out | std::ios::app);
-                    outfile << str;
-                    outfile.close();
-                } catch (RMDBError &e) {
-                    // 遇到异常，需要打印failure到output.txt文件中，并发异常信息返回给客户端
-                    std::cerr << e.what() << std::endl;
+                        // 遇到异常，需要打印failure到output.txt文件中，并发异常信息返回给客户端
+                        std::cerr << e.what() << std::endl;
 
                         memcpy(data_send, e.what(), e.get_msg_len());
                         data_send[e.get_msg_len()] = '\n';
@@ -249,27 +253,28 @@ void *client_handler(void *sock_fd) {
                         offset = e.get_msg_len() + 1;
 
                         // 将报错信息写入output.txt
-                        std::fstream outfile;
-                        outfile.open("output.txt", std::ios::out | std::ios::app);
-                        outfile << "failure\n";
-                        outfile.close();
+                        if (write_position_output) {
+                            std::fstream outfile;
+                            outfile.open("output.txt", std::ios::out | std::ios::app);
+                            outfile << "failure\n";
+                            outfile.close();
+                        }
                     }
                 }
             }
-        }
-        else
-        {
+        } else {
             // 解析失败，输出failure到output.txt文件中
             std::string error_msg = "Parser Error";
             memcpy(data_send, error_msg.c_str(), error_msg.length());
             data_send[error_msg.length()] = '\n';
             data_send[error_msg.length() + 1] = '\0';
             offset = error_msg.length() + 1;
-
-            std::fstream outfile;
-            outfile.open("output.txt", std::ios::out | std::ios::app);
-            outfile << "failure\n";
-            outfile.close();
+            if (write_position_output) {
+                std::fstream outfile;
+                outfile.open("output.txt", std::ios::out | std::ios::app);
+                outfile << "failure\n";
+                outfile.close();
+            }
         }
 
         if (finish_analyze == false) {
@@ -304,6 +309,8 @@ void start_server() {
     // init mutex
     buffer_mutex = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
     sockfd_mutex = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
+    log_mutex = (pthread_mutex_t *)malloc(sizeof(pthread_mutex_t));
+    pthread_mutex_init(log_mutex, nullptr);
     pthread_mutex_init(buffer_mutex, nullptr);
     pthread_mutex_init(sockfd_mutex, nullptr);
 

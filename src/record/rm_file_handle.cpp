@@ -201,7 +201,15 @@ RmPageHandle RmFileHandle::fetch_page_handle(int page_no) const {
     PageId page_id = {fd_, page_no};
     Page* page = buffer_pool_manager_->fetch_page(page_id);
 
-    return RmPageHandle(&file_hdr_, page);
+    // ======================修改======================
+    if (page == nullptr) {
+        throw OutOfBufferError(); // 或者其他合适的错误
+    }
+    // 将 buffer_pool_manager_ 传递给 RmPageHandle
+    return RmPageHandle(&file_hdr_, page, buffer_pool_manager_);
+    // ===============================================
+
+    // return RmPageHandle(&file_hdr_, page);
 }
 
 /**
@@ -220,7 +228,15 @@ RmPageHandle RmFileHandle::create_new_page_handle() {
     page_id.fd = fd_;
     Page* page = buffer_pool_manager_->new_page(&page_id);
 
-    RmPageHandle page_handle(&file_hdr_, page);
+    // ======================修改======================
+    if (page == nullptr) {
+        throw OutOfBufferError();
+    }
+    // 将 buffer_pool_manager_ 传递给 RmPageHandle
+    RmPageHandle page_handle(&file_hdr_, page, buffer_pool_manager_);
+    // ===============================================
+
+    // RmPageHandle page_handle(&file_hdr_, page);
     page_handle.page_hdr->num_records = 0;
     page_handle.page_hdr->next_free_page_no = file_hdr_.first_free_page_no;
     file_hdr_.num_pages++;

@@ -117,6 +117,16 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
                 *txn_id = INVALID_TXN_ID;
                 break;
             }
+            case T_LOADDATA: {
+                context->txn_ = txn_mgr_->get_transaction(*txn_id);
+                sm_manager_->load_data(x->tab_name_, x->path_);
+                break;
+            }
+            case T_WRITE_OUTPUT: {
+                context->txn_ = txn_mgr_->get_transaction(*txn_id);
+                sm_manager_->set_output_file(x->write_type_);
+                break;
+            }
             default:
                 throw InternalError("Unexpected field type");
                 break;
@@ -146,10 +156,9 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     captions.reserve(sel_cols.size());
     // 输出别名
     for (auto &sel_col : sel_cols) {
-        if(sel_col.alias.empty()){
+        if (sel_col.alias.empty()) {
             captions.push_back(sel_col.col_name);
-        }
-        else{
+        } else {
             captions.push_back(sel_col.alias);
         }
     }
@@ -160,13 +169,14 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     rec_printer.print_separator(context);
     // print header into file
     std::fstream outfile;
-    outfile.open("output.txt", std::ios::out | std::ios::app);
-    outfile << "|";
-    for (int i = 0; i < captions.size(); ++i) {
-        outfile << " " << captions[i] << " |";
+    if (write_position_output) {
+        outfile.open("output.txt", std::ios::out | std::ios::app);
+        outfile << "|";
+        for (int i = 0; i < captions.size(); ++i) {
+            outfile << " " << captions[i] << " |";
+        }
+        outfile << "\n";
     }
-    outfile << "\n";
-
     // Print records
     size_t num_rec = 0;
     // 执行query_plan
@@ -190,13 +200,15 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
             columns.push_back(col_str);
         }
         // print record into buffer
-        rec_printer.print_record(columns, context);
-        // print record into file
-        outfile << "|";
-        for (int i = 0; i < columns.size(); ++i) {
-            outfile << " " << columns[i] << " |";
+        if (write_position_output) {
+            rec_printer.print_record(columns, context);
+            // print record into file
+            outfile << "|";
+            for (int i = 0; i < columns.size(); ++i) {
+                outfile << " " << columns[i] << " |";
+            }
+            outfile << "\n";
         }
-        outfile << "\n";
         num_rec++;
     }
     outfile.close();

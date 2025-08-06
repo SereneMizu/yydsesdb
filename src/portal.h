@@ -138,7 +138,6 @@ class Portal {
             }
             case PORTAL_MULTI_QUERY: {
                 ql->run_mutli_query(portal->plan, context);
-
                 break;
             }
             case PORTAL_CMD_UTILITY: {
@@ -161,6 +160,7 @@ class Portal {
         }
         if (auto x = std::dynamic_pointer_cast<ProjectionPlan>(plan)) 
         {
+
             return std::make_unique<ProjectionExecutor>(convert_plan_executor(x->subplan_, context),
                                                         x->sel_cols_, x->is_agg_);
         }

@@ -68,6 +68,7 @@
 
 /* First part of user prologue.  */
 #line 1 "/home/zkwyn/db/db2025/src/parser/yacc.y"
+#line 1 "/home/zkwyn/db/db2025/src/parser/yacc.y"
 
 #include "ast.h"
 #include "yacc.tab.h"
@@ -84,6 +85,7 @@ static std::vector<std::shared_ptr<ast::JoinExpr>> current_jointree;
 
 using namespace ast;
 
+#line 88 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
 #line 88 "/home/zkwyn/db/db2025/src/parser/yacc.tab.cpp"
 
 # ifndef YY_CAST
@@ -548,14 +550,14 @@ union yyalloc
 #endif /* !YYCOPY_NEEDED */
 
 /* YYFINAL -- State number of the termination state.  */
-#define YYFINAL  53
+#define YYFINAL  58
 /* YYLAST -- Last index in YYTABLE.  */
 #define YYLAST   199
 
 /* YYNTOKENS -- Number of terminals.  */
 #define YYNTOKENS  67
 /* YYNNTS -- Number of nonterminals.  */
-#define YYNNTS  41
+#define YYNNTS  44
 /* YYNRULES -- Number of rules.  */
 #define YYNRULES  109
 /* YYNSTATES -- Number of states.  */

@@ -216,8 +216,12 @@ struct AggrValue : public Value {
     AggrValue(const ColType& t, const char* val, int len) : min_flag(false), max_flag(false), Value(t, val, len), count_val(0) {
     }
 
-    AggrValue() : min_flag(false), max_flag(false), Value(), count_val(0) {
-    }  // 确保基类也被正确初始化
+  AggrValue(): min_flag(false), max_flag(false), Value(), count_val(0) {
+    // 确保数值类型正确初始化为0
+    int_val = 0;
+    float_val = 0.0f;
+  }
+  
 };
 
 enum CompOp { OP_EQ,
