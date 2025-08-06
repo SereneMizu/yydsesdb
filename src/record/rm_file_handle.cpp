@@ -26,6 +26,9 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
 
     if (context && context->txn_ && context->txn_mgr_ &&
         context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        // 检查读写冲突
+        context->txn_mgr_->CheckReadWriteConflict(context->txn_, rid);
+        
         auto visible_record = context->txn_mgr_->GetVisibleVersion(context->txn_, rid, *current_record);
         if (visible_record.has_value()) {
             return std::make_unique<RmRecord>(visible_record.value());
@@ -67,6 +70,9 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
 
     if (context && context->txn_ && context->txn_mgr_ &&
         context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        // 检查写写冲突
+        context->txn_mgr_->CheckWriteWriteConflict(context->txn_, new_rid);
+        
         RmRecord empty_record;
         empty_record.size = 0;
         empty_record.data = nullptr;
@@ -109,6 +115,8 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
                               (context != nullptr && context->is_rollback_);
 
     if (!is_physical_delete && context && context->txn_ && !context->is_rollback_) {
+        // 检查写写冲突
+        context->txn_mgr_->CheckWriteWriteConflict(context->txn_, rid);
 
         RmPageHandle page_handle = fetch_page_handle(rid.page_no);
         char* slot = page_handle.get_slot(rid.slot_no);
@@ -150,6 +158,8 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
 
     if (context && context->txn_ && context->txn_mgr_ && !context->is_rollback_ &&
         context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
+        // 检查写写冲突
+        context->txn_mgr_->CheckWriteWriteConflict(context->txn_, rid);
 
         if (!context->is_rollback_) {
             auto version_link = context->txn_mgr_->GetVersionLink(rid);

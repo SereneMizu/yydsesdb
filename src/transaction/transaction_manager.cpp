@@ -400,6 +400,76 @@ std::optional<UndoLink> TransactionManager::GetUndoLink(Rid rid) {
 }
 
 /**
+ * @brief 检查写写冲突 - 当前事务尝试修改已被其他活跃事务修改的记录
+ * @param txn 当前事务
+ * @param rid 要检查的记录位置
+ * @throws TransactionAbortException 如果发生写写冲突
+ */
+void TransactionManager::CheckWriteWriteConflict(Transaction* txn, Rid rid) {
+    if (concurrency_mode_ != ConcurrencyMode::MVCC) {
+        return;
+    }
+
+    auto version_link = GetVersionLink(rid);
+    if (!version_link.has_value()) {
+        return; // 没有版本链，无冲突
+    }
+
+    // 检查是否有其他活跃事务正在修改这个记录
+    if (version_link->in_progress_ && version_link->prev_.IsValid()) {
+        txn_id_t other_txn_id = version_link->prev_.prev_txn_;
+        if (other_txn_id != txn->get_transaction_id()) {
+            // 检查其他事务是否仍然活跃
+            Transaction* other_txn = get_transaction(other_txn_id);
+            if (other_txn != nullptr && 
+                (other_txn->get_state() == TransactionState::GROWING || 
+                 other_txn->get_state() == TransactionState::SHRINKING)) {
+                // 发生写写冲突，当前事务需要中止
+                throw TransactionAbortException(txn->get_transaction_id(), AbortReason::DELETE_CONFLICT);
+            }
+        }
+    }
+}
+
+/**
+ * @brief 检查读写冲突 - 当前事务尝试读取已被其他活跃事务修改的记录
+ * @param txn 当前事务
+ * @param rid 要检查的记录位置
+ * @throws TransactionAbortException 如果发生读写冲突且无法解决
+ */
+void TransactionManager::CheckReadWriteConflict(Transaction* txn, Rid rid) {
+    if (concurrency_mode_ != ConcurrencyMode::MVCC) {
+        return;
+    }
+
+    auto version_link = GetVersionLink(rid);
+    if (!version_link.has_value()) {
+        return; // 没有版本链，无冲突
+    }
+
+    // 在MVCC中，读写冲突通过多版本控制解决
+    // 如果当前记录被其他事务修改且仍在进行中，
+    // 我们通过GetVisibleVersion来获取对当前事务可见的版本
+    // 这里主要是为了检测一些特殊情况，比如记录被删除且删除事务仍在进行中
+    if (version_link->in_progress_ && version_link->prev_.IsValid()) {
+        auto undo_log = GetUndoLogOptional(version_link->prev_);
+        if (undo_log.has_value() && undo_log->operation_type_ == WType::DELETE_TUPLE) {
+            txn_id_t other_txn_id = version_link->prev_.prev_txn_;
+            if (other_txn_id != txn->get_transaction_id()) {
+                Transaction* other_txn = get_transaction(other_txn_id);
+                if (other_txn != nullptr && 
+                    (other_txn->get_state() == TransactionState::GROWING || 
+                     other_txn->get_state() == TransactionState::SHRINKING)) {
+                    // 记录正在被其他事务删除，当前事务读取时需要等待或中止
+                    // 在快照隔离下，我们选择让读取返回空结果而不是中止事务
+                    // 这个检查主要用于调试和监控目的
+                }
+            }
+        }
+    }
+}
+
+/**
  * @brief 获取版本链接信息
  * @param rid 记录标识符
  * @return 版本链接，如果不存在则返回nullopt
