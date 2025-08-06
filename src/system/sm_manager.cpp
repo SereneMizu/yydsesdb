@@ -30,6 +30,9 @@ See the Mulan PSL v2 for more details. */
 #include "record/rm.h"
 #include "record_printer.h"
 
+// 定义全局变量
+bool write_position_output = true;
+
 // 高性能浮点数解析函数
 static float fast_strtof(const char* p) {
     double result = 0.0;
