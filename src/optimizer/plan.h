@@ -46,6 +46,8 @@ typedef enum PlanTag {
     T_Sort,
     T_Projection,
     T_Aggregation,
+    T_LOADDATA,
+    T_WRITE_OUTPUT,
     T_Limit,
 } PlanTag;
 
@@ -224,8 +226,19 @@ class OtherPlan : public Plan {
         Plan::tag = tag;
         tab_name_ = std::move(tab_name);
     }
+    OtherPlan(PlanTag tag, std::string tab_name,std::string path) {
+        Plan::tag = tag;
+        tab_name_ = std::move(tab_name);
+        path_=std::move(path);
+    }
+    OtherPlan(PlanTag tag, bool type) {
+        Plan::tag = tag;
+        write_type_ = type;
+    }
     ~OtherPlan() {
     }
+    std::string path_;
+    bool write_type_;
     std::string tab_name_;
 };
 

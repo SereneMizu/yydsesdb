@@ -157,7 +157,9 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         //         fh_->update_record(write_record->GetRid(), write_record->GetRecord().data, context);
         //         break;
         // }
+        WriteRecord* write_record = write_set->front();
         write_set->pop_front();
+        delete write_record;  // 释放WriteRecord对象内存
     }
 
     auto lock_set = txn->get_lock_set();
@@ -239,6 +241,16 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             case WType::INSERT_TUPLE: {
                 // 回滚插入：删除记录
                 fh->delete_record(write_record->GetRid(), context);
+                // 下面是索引
+                TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
+                for (auto index_it : tab.indexes) {
+                    IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                    std::vector<char> key;
+                    for (auto col_it : index_it.cols) {
+                        key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                    }
+                    ih->delete_entry(key.data(), txn);
+                }
                 break;
             }
             case WType::DELETE_TUPLE: {
@@ -250,11 +262,31 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             case WType::UPDATE_TUPLE: {
                 // 回滚更新：恢复旧记录
                 fh->update_record(write_record->GetRid(), write_record_data, context);
+
+                // // 下面是索引
+                // TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
+                // for (auto index_it : tab.indexes) {
+                //     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
+                //     std::vector<char> new_key;
+
+                //     for (auto col_it : index_it.cols) {
+                //         new_key.insert(new_key.end(), current_record_data + col_it.offset, current_record_data + col_it.offset + col_it.len);
+                //     }
+
+                //     std::vector<char> old_key;
+                //     for (auto col_it : index_it.cols) {
+                //         old_key.insert(old_key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
+                //     }
+                //     ih->delete_entry(new_key.data(), txn);
+                //     ih->insert_entry(old_key.data(), write_record->GetRid(), txn);
+                // }
+                delete context;  // 释放Context对象内存
                 break;
             }
             case WType::DELETE_INTENT:
                 break;
         }
+        delete write_record;  // 释放WriteRecord对象内存
         write_set->pop_back();
         delete write_record;
         delete context;

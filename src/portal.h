@@ -138,7 +138,6 @@ class Portal {
             }
             case PORTAL_MULTI_QUERY: {
                 ql->run_mutli_query(portal->plan, context);
-
                 break;
             }
             case PORTAL_CMD_UTILITY: {

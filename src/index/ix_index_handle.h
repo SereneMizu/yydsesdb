@@ -229,6 +229,10 @@ class IxIndexHandle {
    public:
 
     IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd);
+    
+    ~IxIndexHandle() {
+        delete file_hdr_;  // 释放动态分配的IxFileHdr对象
+    }
 
     // for search
 
