@@ -127,7 +127,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     std::unique_lock<std::mutex> lock(latch_);
     txn_map.erase(txn->get_transaction_id());
     lock.unlock();
-
+return;
     GarbageCollection();
 }
 
