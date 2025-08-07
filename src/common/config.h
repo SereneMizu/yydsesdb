@@ -57,4 +57,7 @@ static const std::string REPLACER_TYPE = "LRU";
 
 static const std::string DB_META_NAME = "db.meta";
 
+// 当前连接的客户端数量统计
+inline std::atomic<int> is_listen_only{0};
+
 extern bool write_position_output;

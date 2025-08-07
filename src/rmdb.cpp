@@ -28,6 +28,8 @@ See the Mulan PSL v2 for more details. */
 #include "portal.h"
 #include "recovery/log_recovery.h"
 #include "storage/buffer_pool_manager.h"
+#include "transaction/transaction_manager.h"
+#include "common/config.h"
 
 #define SOCK_PORT 8765
 #define MAX_CONN_LIMIT 8
@@ -41,7 +43,7 @@ auto rm_manager = std::make_unique<RmManager>(disk_manager.get(), buffer_pool_ma
 auto ix_manager = std::make_unique<IxManager>(disk_manager.get(), buffer_pool_manager.get());
 auto sm_manager = std::make_unique<SmManager>(disk_manager.get(), buffer_pool_manager.get(), rm_manager.get(), ix_manager.get());
 auto lock_manager = std::make_unique<LockManager>();
-auto txn_manager = std::make_unique<TransactionManager>(lock_manager.get(), sm_manager.get());
+auto txn_manager = std::make_unique<TransactionManager>(lock_manager.get(), sm_manager.get(), ConcurrencyMode::MVCC);
 auto planner = std::make_unique<Planner>(sm_manager.get());
 auto optimizer = std::make_unique<Optimizer>(sm_manager.get(), planner.get());
 auto ql_manager = std::make_unique<QlManager>(sm_manager.get(), txn_manager.get(), nullptr);
@@ -51,6 +53,28 @@ auto portal = std::make_unique<Portal>(sm_manager.get());
 auto analyze = std::make_unique<Analyze>(sm_manager.get());
 pthread_mutex_t *buffer_mutex;
 pthread_mutex_t *sockfd_mutex;
+
+// 获取当前客户端连接数量的函数
+int get_current_client_count() {
+    return is_listen_only.load();
+}
+
+// 打印当前连接统计信息
+void print_connection_stats() {
+    int current_count = is_listen_only.load();
+    std::cout << "Current active client connections: " << current_count << std::endl;
+}
+
+// 获取当前客户端连接数量的函数
+int get_current_client_count() {
+    return is_listen_only.load();
+}
+
+// 打印当前连接统计信息
+void print_connection_stats() {
+    int current_count = is_listen_only.load();
+    std::cout << "Current active client connections: " << current_count << std::endl;
+}
 
 void print_explain_plan(const ExplainPlanNode *node, int indent, std::stringstream &ss) {
     if (!node) return;
@@ -106,6 +130,10 @@ void *client_handler(void *sock_fd) {
     int fd = *((int *)sock_fd);
     pthread_mutex_unlock(sockfd_mutex);
 
+    // 增加客户端连接计数
+    is_listen_only.fetch_add(1);
+    int current_connections = is_listen_only.load();
+
     int i_recvBytes;
     // 接收客户端发送的请求
     char data_recv[BUFFER_LENGTH];
@@ -116,7 +144,7 @@ void *client_handler(void *sock_fd) {
     // 记录客户端当前正在执行的事务ID
     txn_id_t txn_id = INVALID_TXN_ID;
 
-    std::string output = "establish client connection, sockfd: " + std::to_string(fd) + "\n";
+    std::string output = "establish client connection, sockfd: " + std::to_string(fd) + ", current connections: " + std::to_string(current_connections) + "\n";
     std::cout << output;
 
     while (true) {
@@ -149,7 +177,7 @@ void *client_handler(void *sock_fd) {
         offset = 0;
 
         // 开启事务，初始化系统所需的上下文信息（包括事务对象指针、锁管理器指针、日志管理器指针、存放结果的buffer、记录结果长度的变量）
-        Context *context = new Context(lock_manager.get(), log_manager.get(), nullptr, data_send, &offset);
+        Context *context = new Context(lock_manager.get(), log_manager.get(), nullptr, txn_manager.get(), data_send, &offset);
         SetTransaction(&txn_id, context);
 
         // 用于判断是否已经调用了yy_delete_buffer来删除buf
@@ -275,11 +303,16 @@ void *client_handler(void *sock_fd) {
         //************************************************************************************************************************************************************ */
         if (context->txn_->get_txn_mode() == false) {
             txn_manager->commit(context->txn_, context->log_mgr_);
+            txn_id = INVALID_TXN_ID;
         }
     }
 
     // Clear
-    std::cout << "Terminating current client_connection..." << std::endl;
+    // 减少客户端连接计数
+    is_listen_only.fetch_sub(1);
+    int remaining_connections = is_listen_only.load();
+    
+    std::cout << "Terminating current client_connection, sockfd: " << fd << ", remaining connections: " << remaining_connections << std::endl;
     close(fd);           // close a file descriptor.
     pthread_exit(NULL);  // terminate calling thread!
 }
@@ -344,10 +377,14 @@ void start_server() {
             std::cout << "Create thread fail!" << std::endl;
             break;  // break while loop
         }
+        
+        std::cout << "New client connection accepted, total pending connections: " << (is_listen_only.load() + 1) << std::endl;
     }
 
     // Clear
     std::cout << " Try to close all client-connection.\n";
+    print_connection_stats();  // 显示关闭时的连接统计
+    
     int ret = shutdown(sockfd_server, SHUT_WR);  // shut down the all or part of a full-duplex connection.
     if (ret == -1) {
         printf("%s\n", strerror(errno));

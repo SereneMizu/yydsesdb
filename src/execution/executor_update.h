@@ -13,6 +13,8 @@ See the Mulan PSL v2 for more details. */
 #include "execution_manager.h"
 #include "executor_abstract.h"
 #include "index/ix.h"
+#include "record/rm_defs.h"
+#include "recovery/log_manager.h"
 #include "system/sm.h"
 #include "common/common.h"
 #include "parser/ast.h"
@@ -92,8 +94,8 @@ class UpdateExecutor : public AbstractExecutor {
     RmFileHandle *fh_;
     std::vector<Rid> rids_;
     std::string tab_name_;
-    // std::vector<SetClause> set_clauses_;
-    std::vector<std::shared_ptr<ast::SetClause>> set_clauses_;
+    std::vector<SetClause> set_clauses_;
+    // std::vector<std::shared_ptr<ast::SetClause>> set_clauses_;
     SmManager *sm_manager_;
 
    public:
@@ -112,7 +114,7 @@ class UpdateExecutor : public AbstractExecutor {
                    std::vector<Condition> conds, std::vector<Rid> rids, Context *context) {
         sm_manager_ = sm_manager;
         tab_name_ = tab_name;
-        set_clauses_ = std::move(set_clauses); // 存储AST set_clauses
+        set_clauses_ = set_clauses;
         tab_ = sm_manager_->db_.get_table(tab_name);
         fh_ = sm_manager_->fhs_.at(tab_name).get();
         conds_ = conds;
@@ -126,86 +128,83 @@ class UpdateExecutor : public AbstractExecutor {
             memcpy(updateRecord.data, record->data, record->size);
             std::unique_ptr<char[]> newItem(new char[record->size]);
             memcpy(newItem.get(), record->data, record->size);
-            // for (SetClause &setItem : set_clauses_) {
-            //     auto col_meta = tab_.get_col(setItem.lhs.col_name);
-            //     memcpy(newItem.get() + col_meta->offset, setItem.rhs.raw->data, col_meta->len);
-            // }
-            for (const auto &setItem : set_clauses_) {
-                auto col_meta = tab_.get_col(setItem->col_name);
-                Value new_val = evaluate_expr(setItem->val.get(), tab_, record.get());
-                if (col_meta->type != new_val.type) {
-                    if ((col_meta->type == TYPE_INT && new_val.type == TYPE_FLOAT) ||
-                        (col_meta->type == TYPE_FLOAT && new_val.type == TYPE_INT)) {
-                        
-                        if(col_meta->type == TYPE_INT) {
-                            int val_to_write = new_val.get_int();
-                            memcpy(newItem.get() + col_meta->offset, &val_to_write, col_meta->len);
-                        } else { 
-                            float val_to_write = new_val.get_float();
-                            memcpy(newItem.get() + col_meta->offset, &val_to_write, col_meta->len);
-                        }
-                    } else {
-                        throw IncompatibleTypeError(coltype2str(col_meta->type), coltype2str(new_val.type));
+            for (SetClause &setItem : set_clauses_) {
+                auto col_meta = tab_.get_col(setItem.lhs.col_name);
+                Value value;
+                if (setItem.isColomn) {
+                    if (col_meta->type == TYPE_FLOAT) {
+                        value.type = TYPE_FLOAT;
+                        float old_value = *(float *)(record->data + col_meta->offset);
+                        value.set_float(old_value + setItem.rhs.float_val);
+                    } else if (col_meta->type == TYPE_INT) {
+                        value.type = TYPE_INT;
+                        int old_value = *(int *)(record->data + col_meta->offset);
+                        value.set_int(old_value + setItem.rhs.int_val);
                     }
                 } else {
-                    new_val.init_raw(col_meta->len);
-                    memcpy(newItem.get() + col_meta->offset, new_val.raw->data, col_meta->len);
+                    if (col_meta->type == TYPE_FLOAT) {
+                        value.type = TYPE_FLOAT;
+                        value.set_float(setItem.rhs.float_val);
+                    } else if (col_meta->type == TYPE_INT) {
+                        value.type = TYPE_INT;
+                        value.set_int(setItem.rhs.int_val);
+                    } else if (col_meta->type == TYPE_STRING) {
+                        value.type = TYPE_STRING;
+                        value.set_str(setItem.rhs.str_val);
+                    }
                 }
+                value.init_raw(col_meta->len);
+                memcpy(newItem.get() + col_meta->offset, value.raw->data, col_meta->len);
             }
-            for (auto &indexItem : tab_.indexes) {
-                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-                int length = indexItem.col_tot_len;
-                char key[length];
-                char *p = key;
-                for (int i = 0; i < indexItem.col_num; i++) {
-                    const char *move = record->data + indexItem.cols[i].offset;
-                    memcpy(p, move, indexItem.cols[i].len);
-                    p += indexItem.cols[i].len;
-                }
-                indexHandler->delete_entry(key, context_->txn_);
-                indexHandler->insert_entry(key, it, context_->txn_);
-            }
+
+            // 更新索引：先检查唯一性约束，然后删除旧索引，插入新索引
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(
                     sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-                int length = indexItem.col_tot_len;
-                char key[length];
-                char *p = key;
+
+                // 构建新记录的索引键
+                char *new_key = new char[indexItem.col_tot_len];
+                size_t offset = 0;
                 for (int i = 0; i < indexItem.col_num; i++) {
-                    const char *move = newItem.get() + indexItem.cols[i].offset;
-                    memcpy(p, move, indexItem.cols[i].len);
-                    p += indexItem.cols[i].len;
+                    memcpy(new_key + offset, newItem.get() + indexItem.cols[i].offset, indexItem.cols[i].len);
+                    offset += indexItem.cols[i].len;
                 }
 
+                // 检查唯一性约束
                 std::vector<Rid> exists;
-                if (indexHandler->get_value(key, &exists, context_->txn_)) {
-                    bool conflict = false;
+                if (indexHandler->get_value(new_key, &exists, context_->txn_)) {
                     for (auto &rid : exists) {
                         if (!(rid == it)) {
-                            conflict = true;
-                            break;
+                            delete[] new_key;
+                            throw RMDBError("index already exists");
                         }
                     }
-                    if (conflict) {
-                        throw RMDBError("index is exist");
-                    }
                 }
+
+                // 构建旧记录的索引键
+                char *old_key = new char[indexItem.col_tot_len];
+                offset = 0;
+                for (int i = 0; i < indexItem.col_num; i++) {
+                    memcpy(old_key + offset, record->data + indexItem.cols[i].offset, indexItem.cols[i].len);
+                    offset += indexItem.cols[i].len;
+                }
+
+                // 删除旧索引项
+                indexHandler->delete_entry(old_key, context_->txn_);
+                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, old_key, indexItem.col_tot_len));
+                // 插入新索引项
+                indexHandler->insert_entry(new_key, it, context_->txn_);
+                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, it, new_key, indexItem.col_tot_len));
+
+                delete[] old_key;
+                delete[] new_key;
             }
             fh_->update_record(it, newItem.get(), context_);
             // 事务
+            RmRecord newRecord(record->size);
+            memcpy(newRecord.data, newItem.get(), record->size);
             context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
-            for (auto &indexItem : tab_.indexes) {
-                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-                int length = indexItem.col_tot_len;
-                char key[length];
-                char *p = key;
-                for (int i = 0; i < indexItem.col_num; i++) {
-                    const char *move = newItem.get() + indexItem.cols[i].offset;
-                    memcpy(p, move, indexItem.cols[i].len);
-                    p += indexItem.cols[i].len;
-                }
-                indexHandler->insert_entry(key, it, context_->txn_);
-            }
+            context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(new UpdateLogRecord(context_->txn_->get_transaction_id(), updateRecord, newRecord, it, tab_name_)));
         }
         return nullptr;
     }

@@ -89,6 +89,7 @@ path {path_chars}*[/]{path_chars}*[/a-zA-Z0-9_.-]*
 "ORDER" { return ORDER; }
 "BY" {  return BY;  }
 "ASC" { return ASC; }
+"STATIC_CHECKPOINT" { return STATIC_CHECKPOINT; }
 "EXPLAIN" { return EXPLAIN;}
 "SUM" { return SUM; }
 "COUNT" { return COUNT; }

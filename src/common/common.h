@@ -12,14 +12,15 @@ See the Mulan PSL v2 for more details. */
 
 #include <cassert>
 #include <cstring>
+#include <ctime>
+#include <iostream>
 #include <memory>
 #include <string>
 #include <vector>
-#include <ctime>
-#include <iostream>
+
 #include "defs.h"
-#include "record/rm_defs.h"
 #include "parser/ast.h"
+#include "record/rm_defs.h"
 #include "system/sm_meta.h"
 
 constexpr std::size_t FNV_OFFSET_BASIS = 14695981039346656037ULL;
@@ -35,7 +36,7 @@ struct TabCol {
     std::string col_name;
     std::string alias;
 
-    friend bool operator<(const TabCol &x, const TabCol &y) {
+    friend bool operator<(const TabCol& x, const TabCol& y) {
         return std::make_pair(x.tab_name, x.col_name) < std::make_pair(y.tab_name, y.col_name);
     }
 };
@@ -56,14 +57,14 @@ struct Value {
             case TYPE_INT:
                 assert(len == sizeof(int));
                 int_val = *(int*)(val);
-            break;
+                break;
             case TYPE_FLOAT:
                 assert(len == sizeof(float));
                 float_val = *(float*)(val);
-            break;
+                break;
             case TYPE_STRING:
                 str_val = std::string(val, len);
-            break;
+                break;
             default:
                 break;
         }
@@ -96,10 +97,10 @@ struct Value {
         raw = std::make_shared<RmRecord>(len);
         if (type == TYPE_INT) {
             assert(len == sizeof(int));
-            *(int *)(raw->data) = int_val;
+            *(int*)(raw->data) = int_val;
         } else if (type == TYPE_FLOAT) {
             assert(len == sizeof(float));
-            *(float *)(raw->data) = float_val;
+            *(float*)(raw->data) = float_val;
         } else if (type == TYPE_STRING) {
             if (len < (int)str_val.size()) {
                 throw StringOverflowError();
@@ -111,50 +112,48 @@ struct Value {
     
     float get_float() const {
         if (type == TYPE_INT) {
-            return (float) int_val;
+            return (float)int_val;
         }
         return float_val;
     }
 
     int get_int() const {
         if (type == TYPE_FLOAT) {
-            return (int) float_val;
+            return (int)float_val;
         }
         return int_val;
     }
 
     size_t get_len() const {
-        switch (type)
-        {
-        case TYPE_INT:
-            return sizeof(int);
-        case TYPE_FLOAT:
-            return sizeof(float);
-        case TYPE_STRING:
-            return str_val.size();
-        default:
-            throw std::runtime_error("Unknown type Error");
+        switch (type) {
+            case TYPE_INT:
+                return sizeof(int);
+            case TYPE_FLOAT:
+                return sizeof(float);
+            case TYPE_STRING:
+                return str_val.size();
+            default:
+                throw std::runtime_error("Unknown type Error");
         }
         return 0;
     }
 
     char* get_data() {
-        switch (type)
-        {
-        case TYPE_INT:
-            return (char*)&int_val;
-        case TYPE_FLOAT:
-            return (char*)&float_val;
-        case TYPE_STRING:
-           return (char*)str_val.c_str();
-        default:
-            throw std::runtime_error("Unknown type Error");
+        switch (type) {
+            case TYPE_INT:
+                return (char*)&int_val;
+            case TYPE_FLOAT:
+                return (char*)&float_val;
+            case TYPE_STRING:
+                return (char*)str_val.c_str();
+            default:
+                throw std::runtime_error("Unknown type Error");
         }
         return nullptr;
     }
 
     std::size_t hash() const {
-        std::size_t hash = FNV_OFFSET_BASIS; 
+        std::size_t hash = FNV_OFFSET_BASIS;
         switch (type) {
             case TYPE_INT: {
                 const char* data_ptr = reinterpret_cast<const char*>(&int_val);
@@ -182,7 +181,7 @@ struct Value {
             case TYPE_NONE:
                 throw InternalError("Cannot hash value with TYPE_NONE. Unknown type for hashing.");
             default:
-                 throw InternalError("Unknown value type encountered during hashing.");
+                throw InternalError("Unknown value type encountered during hashing.");
         }
         return hash;
     }
@@ -192,19 +191,18 @@ struct Value {
             return false;
         }
         switch (type) {
-        case TYPE_INT:
-            return int_val == other.int_val;
-        case TYPE_FLOAT:
-            return float_val == other.float_val;
-        case TYPE_STRING:
-            return str_val == other.str_val;
-        case TYPE_NONE:
-            throw InternalError("Unknown type Error");
+            case TYPE_INT:
+                return int_val == other.int_val;
+            case TYPE_FLOAT:
+                return float_val == other.float_val;
+            case TYPE_STRING:
+                return str_val == other.str_val;
+            case TYPE_NONE:
+                throw InternalError("Unknown type Error");
         }
         return false;
     }
 };
-
 
 struct AggrValue : public Value {
     int count_val = 0;
@@ -226,7 +224,12 @@ struct AggrValue : public Value {
   
 };
 
-enum CompOp { OP_EQ, OP_NE, OP_LT, OP_GT, OP_LE, OP_GE };
+enum CompOp { OP_EQ,
+              OP_NE,
+              OP_LT,
+              OP_GT,
+              OP_LE,
+              OP_GE };
 
 struct Condition {
     TabCol lhs_col;   // left-hand side column
@@ -247,21 +250,22 @@ struct Condition {
 struct SetClause {
     TabCol lhs;
     Value rhs;
+    bool isColomn;
 };
 
 struct AggColumn {
-  ast::AggType agg_type;
-  TabCol col;
-  std::string alias;
+    ast::AggType agg_type;
+    TabCol col;
+    std::string alias;
 };
 
 struct AggColumnMeta {
-  ast::AggType agg_type;
-  ColMeta col;
-  std::string alias;
+    ast::AggType agg_type;
+    ColMeta col;
+    std::string alias;
 };
 
 struct HavingCondition : Condition {
-  ast::AggType agg_type;
-  AggColumnMeta agg_col;
+    ast::AggType agg_type;
+    AggColumnMeta agg_col;
 };
