@@ -68,8 +68,6 @@ class Portal {
             return std::make_shared<PortalStmt>(PORTAL_CMD_UTILITY, std::vector<TabCol>(), std::unique_ptr<AbstractExecutor>(), plan);
         } else if (auto x = std::dynamic_pointer_cast<DDLPlan>(plan)) {
             return std::make_shared<PortalStmt>(PORTAL_MULTI_QUERY, std::vector<TabCol>(), std::unique_ptr<AbstractExecutor>(), plan);
-        } else if (auto x = std::dynamic_pointer_cast<LoadPlan>(plan)) {
-            return std::make_shared<PortalStmt>(PORTAL_CMD_UTILITY, std::vector<TabCol>(), std::unique_ptr<AbstractExecutor>(), plan);
         } else if (auto x = std::dynamic_pointer_cast<DMLPlan>(plan)) {
             switch (x->tag) {
                 case T_select: {
@@ -93,8 +91,10 @@ class Portal {
                     for (scan->beginTuple(); !scan->is_end(); scan->nextTuple()) {
                         rids.push_back(scan->rid());
                     }
-                    std::unique_ptr<AbstractExecutor> root = std::make_unique<UpdateExecutor>(sm_manager_,
-                                                                                              x->tab_name_, x->set_clauses_, x->conds_, rids, context);
+                    // std::unique_ptr<AbstractExecutor> root = std::make_unique<UpdateExecutor>(sm_manager_,
+                    //                                                                           x->tab_name_, x->set_clauses_, x->conds_, rids, context);
+                    std::unique_ptr<AbstractExecutor> root = std::make_unique<UpdateExecutor>(sm_manager_, 
+                                                                                              x->tab_name_, x->ast_set_clauses_,x->conds_, rids, context);
                     return std::make_shared<PortalStmt>(PORTAL_DML_WITHOUT_SELECT, std::vector<TabCol>(), std::move(root), plan);
                 }
                 case T_Delete: {
@@ -140,7 +140,6 @@ class Portal {
             }
             case PORTAL_MULTI_QUERY: {
                 ql->run_mutli_query(portal->plan, context);
-
                 break;
             }
             case PORTAL_CMD_UTILITY: {
@@ -163,25 +162,25 @@ class Portal {
         }
         if (auto x = std::dynamic_pointer_cast<ProjectionPlan>(plan)) 
         {
-            std::cout << "开始 ProjectionPlan" << std::endl;
+
             return std::make_unique<ProjectionExecutor>(convert_plan_executor(x->subplan_, context),
                                                         x->sel_cols_, x->is_agg_);
         }
         else if (auto x = std::dynamic_pointer_cast<ScanPlan>(plan)) 
         {
-            std::cout << "开始 ScanPlan" << std::endl;
+
             if (x->tag == T_SeqScan) 
             {
-                std::cout << "结束 ScanPlan T_SeqScan" << std::endl;
+
                 return std::make_unique<SeqScanExecutor>(sm_manager_, x->tab_name_, x->conds_, context);
             } 
             else {
-                std::cout << "结束 ScanPlan 其他" << std::endl;
+
                 return std::make_unique<IndexScanExecutor>(sm_manager_, x->tab_name_, x->conds_, x->index_col_names_, context);
             }
         } else if (auto x = std::dynamic_pointer_cast<JoinPlan>(plan)) 
         {
-            std::cout << "开始 JoinPlan" << std::endl;
+
             std::unique_ptr<AbstractExecutor> left = convert_plan_executor(x->left_, context);
             std::unique_ptr<AbstractExecutor> right = convert_plan_executor(x->right_, context);
             std::unique_ptr<AbstractExecutor> join;
@@ -201,16 +200,15 @@ class Portal {
         } 
         else if (auto x = std::dynamic_pointer_cast<SortPlan>(plan)) 
         {    
-            std::cout << "开始 SortPlan" << std::endl;
+
             return std::make_unique<SortExecutor>(convert_plan_executor(x->subplan_, context),
                                                   x->order_by_);
         }
         else if(auto x = std::dynamic_pointer_cast<AggPlan>(plan)) {
-            std::cout << "开始 AggPlan" << std::endl;
+
             return std::make_unique<AggExecutor>(convert_plan_executor(x->subplan_,context), x->agg_cols_, x->group_cols_, x->having_conds_,sm_manager_,context);
         }
         else if (auto x = std::dynamic_pointer_cast<LimitPlan>(plan)) { 
-            std::cout << "开始 LimitPlan" << std::endl;
             std::unique_ptr<AbstractExecutor> prev_executor = convert_plan_executor(x->subplan_,context);
             // std::cout << "[DEBUG_PORTAL] Converting LimitPlan. Limit Count: " << x->limit_count_ << std::endl;
             return std::make_unique<LimitExecutor>(std::move(prev_executor), x->limit_count_);

@@ -1,4 +1,4 @@
-    /* keywords are case insensitive */
+/* keywords are case insensitive */
 %option caseless
     /* we don't need yywrap() function */
 %option noyywrap
@@ -34,13 +34,13 @@ alpha [a-zA-Z]
 digit [0-9]
 white_space [ \t]+
 new_line "\r"|"\n"|"\r\n"
-sign "+"|"-"
-identifier {alpha}(_|{alpha}|{digit})*
-value_int {sign}?{digit}+
-value_float {sign}?{digit}+\.({digit}+)?
+value_int -?{digit}+
+value_float -?{digit}+\.({digit}+)?
 value_string '[^']*'
-single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
-path_chars [a-zA-Z0-9_./-]+
+identifier {alpha}(_|{alpha}|{digit})*
+single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."|"+"|"-"|"/" 
+path_chars [a-zA-Z0-9_.-]
+path {path_chars}*[/]{path_chars}*[/a-zA-Z0-9_.-]*
 
 %x STATE_COMMENT
 
@@ -77,6 +77,7 @@ path_chars [a-zA-Z0-9_./-]+
 "SELECT" { return SELECT; }
 "INT" { return INT; }
 "CHAR" { return CHAR; }
+"DATETIME" { return DATETIME; }
 "FLOAT" { return FLOAT; }
 "INDEX" { return INDEX; }
 "AND" { return AND; }
@@ -98,7 +99,9 @@ path_chars [a-zA-Z0-9_./-]+
 "GROUP" {return GROUP;}
 "HAVING" {return HAVING;}
 "LIMIT" { return LIMIT;}
-"LOAD" { return LOAD;}
+"SET" {return SET;}
+"output_file" {return output_file;}
+"LOAD" { return LOAD; }
 "ENABLE_NESTLOOP" { return ENABLE_NESTLOOP; }
 "ENABLE_SORTMERGE" { return ENABLE_SORTMERGE; }
 "TRUE" { 
@@ -108,16 +111,6 @@ path_chars [a-zA-Z0-9_./-]+
 "FALSE" {
     yylval->sv_bool = false;
     return VALUE_BOOL;
-}
-    /* operators */
-">=" { return GEQ; }
-"<=" { return LEQ; }
-"<>" { return NEQ; }
-{single_op} { return yytext[0]; }
-    /* id */
-{identifier} {
-    yylval->sv_str = yytext;
-    return IDENTIFIER;
 }
     /* literals */
 {value_int} {
@@ -132,10 +125,20 @@ path_chars [a-zA-Z0-9_./-]+
     yylval->sv_str = std::string(yytext + 1, strlen(yytext) - 2);
     return VALUE_STRING;
 }
-{path_chars} {
-    yylval->sv_str = yytext;
-    return UNQUOTED_STRING_LITERAL;
+{path} {
+    yylval->sv_path = std::string(yytext);
+    return PATH_VALUE;
 }
+    /* id */
+{identifier} {
+    yylval->sv_str = std::string(yytext);
+    return IDENTIFIER;
+}
+    /* operators */
+">=" { return GEQ; }
+"<=" { return LEQ; }
+"<>" { return NEQ; }
+{single_op} { return yytext[0]; }
     /* EOF */
 <<EOF>> { return T_EOF; }
     /* unexpected char */

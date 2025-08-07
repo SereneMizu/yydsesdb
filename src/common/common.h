@@ -109,14 +109,14 @@ struct Value {
         }
     }
     
-    float get_float() {
+    float get_float() const {
         if (type == TYPE_INT) {
             return (float) int_val;
         }
         return float_val;
     }
 
-    int get_int() {
+    int get_int() const {
         if (type == TYPE_FLOAT) {
             return (int) float_val;
         }
@@ -207,18 +207,22 @@ struct Value {
 
 
 struct AggrValue : public Value {
-  int count_val = 0;
-  bool min_flag = false;
-  bool max_flag = false;
-  std::string col_name;
+    int count_val = 0;
+    bool min_flag = false;
+    bool max_flag = false;
+    std::string col_name;
 
-  char* data = nullptr;
-  size_t length = 0;
-    
-  AggrValue(const ColType& t, const char* val, int len): min_flag(false), max_flag(false), Value(t, val, len),  count_val(0) {
-  }
+    char* data = nullptr;
+    size_t length = 0;
+        
+    AggrValue(const ColType& t, const char* val, int len): Value(t, val, len), min_flag(false), max_flag(false), count_val(0) {}
 
-  AggrValue(): min_flag(false), max_flag(false), Value(), count_val(0) {} // 确保基类也被正确初始化
+
+    AggrValue():  Value(), min_flag(false), max_flag(false), count_val(0)  {
+        // 确保数值类型正确初始化为0
+        int_val = 0;
+        float_val = 0.0f;
+    }
   
 };
 
@@ -243,7 +247,6 @@ struct Condition {
 struct SetClause {
     TabCol lhs;
     Value rhs;
-    bool isColomn;
 };
 
 struct AggColumn {

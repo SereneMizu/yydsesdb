@@ -25,20 +25,21 @@ namespace ast {
 struct SelectStmt;
 
 enum class AggType {
-      SUM,
-      COUNT,
-      COUNT_ALL,
-      AVG,
-      MIN,
-      MAX,
-      NONE
+    SUM,
+    COUNT,
+    COUNT_ALL,
+    AVG,
+    MIN,
+    MAX,
+    NONE
 };
 
 enum SvType {
     SV_TYPE_INT,
     SV_TYPE_FLOAT,
     SV_TYPE_STRING,
-    SV_TYPE_BOOL
+    SV_TYPE_BOOL,
+    SV_TYPE_DATETIME
 };
 
 enum SvCompOp {
@@ -59,6 +60,13 @@ enum OrderByDir {
 enum SetKnobType {
     EnableNestLoop,
     EnableSortMerge
+};
+
+enum ArithOp {
+    OP_PLUS,
+    OP_MINUS,
+    OP_MULTIPLY,
+    OP_DIVIDE
 };
 
 // Base class for tree nodes
@@ -82,6 +90,35 @@ struct TxnAbort : public TreeNode {
 };
 
 struct TxnRollback : public TreeNode {
+};
+struct Output : public TreeNode {
+    Output(std::string type) {
+        if ("off" == type) {
+            type_ = false;
+        } else if ("on" == type) {
+            type_ = true;
+        }
+    }
+
+    bool type_;
+};
+
+class Load : public TreeNode {
+   public:
+    Load(const std::string &file, const std::string &table)
+        : file_(file), table_(table) {
+    }
+
+    std::string file() const {
+        return file_;
+    }
+    std::string table() const {
+        return table_;
+    }
+
+   private:
+    std::string file_;
+    std::string table_;
 };
 
 struct TypeLen : public TreeNode {
@@ -138,10 +175,10 @@ struct CreateIndex : public TreeNode {
         : tab_name(std::move(tab_name_)), col_names(std::move(col_names_)) {
     }
 };
-struct ShowIndex : public TreeNode
-{
-  std::string tab_name;
-  ShowIndex(std::string tab_name_) : tab_name(std::move(tab_name_)) {}
+struct ShowIndex : public TreeNode {
+    std::string tab_name;
+    ShowIndex(std::string tab_name_) : tab_name(std::move(tab_name_)) {
+    }
 };
 struct DropIndex : public TreeNode {
     std::string tab_name;
@@ -154,6 +191,15 @@ struct DropIndex : public TreeNode {
 
 struct Expr : public TreeNode {
     bool is_agg = false;
+};
+
+struct ArithExpr : public Expr {
+    std::shared_ptr<Expr> left;   // 左操作数 (可以是列名 Col 或其他表达式)
+    std::shared_ptr<Expr> right;  // 右操作数 (可以是常量 Value 或其他表达式)
+    ArithOp op;                   // 运算符
+
+    ArithExpr(std::shared_ptr<Expr> left_, std::shared_ptr<Expr> right_, ArithOp op_)
+        : left(std::move(left_)), right(std::move(right_)), op(op_) {}
 };
 
 struct Value : public Expr {
@@ -205,16 +251,23 @@ struct Col : public Expr {
     }
 };
 
+// struct SetClause : public TreeNode {
+//     std::string col_name;
+//     std::shared_ptr<Value> val;
+
+//     SetClause(std::string col_name_, std::shared_ptr<Value> val_)
+//         : col_name(std::move(col_name_)), val(std::move(val_)) {
+//     }
+// };
 struct SetClause : public TreeNode {
     std::string col_name;
-    std::shared_ptr<Value> val;
-    bool isColomn;
+    std::shared_ptr<Expr> val;
 
-    SetClause(std::string col_name_, std::shared_ptr<Value> val_, bool it)
+    SetClause(std::string col_name_, std::shared_ptr<Expr> val_)
         : col_name(std::move(col_name_)), val(std::move(val_)) {
-        isColomn = std::move(it);
     }
 };
+
 
 struct BinaryExpr : public TreeNode {
     std::shared_ptr<Col> lhs;
@@ -225,48 +278,39 @@ struct BinaryExpr : public TreeNode {
     std::vector<std::shared_ptr<Value>> r_list;
 
     BinaryExpr(std::shared_ptr<Col> lhs_, SvCompOp op_, std::shared_ptr<Expr> rhs_)
-        : lhs(std::move(lhs_)), op(op_), rhs(std::move(rhs_)) 
-    {
+        : lhs(std::move(lhs_)), op(op_), rhs(std::move(rhs_)) {
         query = nullptr;
     }
-    BinaryExpr(std::shared_ptr<Col> lhs_, SvCompOp op_,std::shared_ptr<SelectStmt> subquery_) :
-        lhs(std::move(lhs_)), op(op_), query(std::move(subquery_))
-    {
+    BinaryExpr(std::shared_ptr<Col> lhs_, SvCompOp op_, std::shared_ptr<SelectStmt> subquery_) : lhs(std::move(lhs_)), op(op_), query(std::move(subquery_)) {
         rhs = nullptr;
     }
-    BinaryExpr(std::shared_ptr<Col> lhs_,std::shared_ptr<SelectStmt>subquery_) :
-        lhs(std::move(lhs_)), query(std::move(subquery_))
-    {
+    BinaryExpr(std::shared_ptr<Col> lhs_, std::shared_ptr<SelectStmt> subquery_) : lhs(std::move(lhs_)), query(std::move(subquery_)) {
         is_in = true;
     }
-    BinaryExpr(std::shared_ptr<Col> lhs_,std::vector<std::shared_ptr<Value>> rlist_) :
-        lhs(std::move(lhs_)), r_list(std::move(rlist_))
-    {
+    BinaryExpr(std::shared_ptr<Col> lhs_, std::vector<std::shared_ptr<Value>> rlist_) : lhs(std::move(lhs_)), r_list(std::move(rlist_)) {
         query = nullptr;
         is_in = true;
-        op= SV_OP_EQ;
+        op = SV_OP_EQ;
     }
 };
 
 struct OrderByItem : public TreeNode {
-    
     std::shared_ptr<Col> col;
     OrderByDir direction;
 
     OrderByItem(
         std::shared_ptr<Col> cols_,
-        OrderByDir direction_
-    ) :
-    col(std::move(cols_)), direction(std::move(direction_)) {}
+        OrderByDir direction_) : col(std::move(cols_)), direction(std::move(direction_)) {
+    }
 };
 
 struct OrderBy : public TreeNode {
     std::shared_ptr<Col> cols;
     OrderByDir orderby_dir;
     std::vector<std::shared_ptr<OrderByItem>> items;
-    OrderBy(std::vector<std::shared_ptr<OrderByItem>> items_) :
-        items(std::move(items_)) {}
-    
+    OrderBy(std::vector<std::shared_ptr<OrderByItem>> items_) : items(std::move(items_)) {
+    }
+
     OrderBy() = default;
 
     OrderBy(std::shared_ptr<Col> cols_, OrderByDir orderby_dir_)
@@ -274,23 +318,22 @@ struct OrderBy : public TreeNode {
     }
 };
 
-struct LimitClause : public TreeNode
-{
+struct LimitClause : public TreeNode {
     int limit_count;
 
-    LimitClause(int count) : limit_count(count) {}
+    LimitClause(int count) : limit_count(count) {
+    }
 };
 
-struct GroupBy : public TreeNode
-{
+struct GroupBy : public TreeNode {
     std::vector<std::shared_ptr<Col>> cols;
     std::vector<std::shared_ptr<BinaryExpr>> conds;
 
-    GroupBy(std::vector<std::shared_ptr<Col>> cols_) :
-        cols(std::move(cols_)){}
+    GroupBy(std::vector<std::shared_ptr<Col>> cols_) : cols(std::move(cols_)) {
+    }
 
-    GroupBy(std::vector<std::shared_ptr<Col>> cols_, std::vector<std::shared_ptr<BinaryExpr>> conds_) :
-        cols(std::move(cols_)), conds(std::move(conds_)){}
+    GroupBy(std::vector<std::shared_ptr<Col>> cols_, std::vector<std::shared_ptr<BinaryExpr>> conds_) : cols(std::move(cols_)), conds(std::move(conds_)) {
+    }
 };
 
 struct InsertStmt : public TreeNode {
@@ -338,9 +381,12 @@ struct TabRef : public TreeNode {
     std::string tab_name;
     std::string alias;
 
-    TabRef(const std::string &name, const std::string &alias_) : tab_name(name), alias(alias_) {}
+    TabRef(const std::string &name, const std::string &alias_) : tab_name(name), alias(alias_) {
+    }
 
-    const std::string& get_name() const { return alias.empty() ? tab_name : alias; }
+    const std::string &get_name() const {
+        return alias.empty() ? tab_name : alias;
+    }
 };
 
 struct SelectStmt : public TreeNode {
@@ -352,12 +398,12 @@ struct SelectStmt : public TreeNode {
 
     bool has_sort;
     std::shared_ptr<OrderBy> order;
-    
+
     bool is_group;
     std::shared_ptr<GroupBy> group_by;
 
     std::shared_ptr<LimitClause> limit_clause;
-    
+
     bool is_explain_ = false;
 
     SelectStmt(std::vector<std::shared_ptr<Col>> cols_,
@@ -366,41 +412,35 @@ struct SelectStmt : public TreeNode {
                std::vector<std::shared_ptr<BinaryExpr>> conds_,
                std::shared_ptr<OrderBy> order_,
                std::shared_ptr<GroupBy> group_by_,
-               std::shared_ptr<LimitClause> limit_clause_
-    ): 
-    cols(std::move(cols_)), 
-    tabs(std::move(tabs_)), 
-    jointree(std::move(jointree_)), 
-    conds(std::move(conds_)), 
-    order(std::move(order_)),
-    group_by(std::move(group_by_)),
-    limit_clause(std::move(limit_clause_))
-    {
+               std::shared_ptr<LimitClause> limit_clause_) : cols(std::move(cols_)),
+                                                             tabs(std::move(tabs_)),
+                                                             jointree(std::move(jointree_)),
+                                                             conds(std::move(conds_)),
+                                                             order(std::move(order_)),
+                                                             group_by(std::move(group_by_)),
+                                                             limit_clause(std::move(limit_clause_)) {
         has_sort = (bool)order;
-        is_group = (bool) group_by;
+        is_group = (bool)group_by;
     }
 
     SelectStmt(std::vector<std::shared_ptr<Col>> cols_,
                std::vector<std::shared_ptr<TabRef>> from_,
                std::vector<std::shared_ptr<JoinExpr>> jointree_,
                std::vector<std::shared_ptr<BinaryExpr>> conds_,
-               std::shared_ptr<OrderBy> order_
-    ): 
-    cols(std::move(cols_)), 
-    from(from_),
-    jointree(std::move(jointree_)), 
-    conds(std::move(conds_)), 
-    order(std::move(order_))
-    {
+               std::shared_ptr<OrderBy> order_) : cols(std::move(cols_)),
+                                                  from(from_),
+                                                  jointree(std::move(jointree_)),
+                                                  conds(std::move(conds_)),
+                                                  order(std::move(order_)) {
         has_sort = (bool)order;
     }
 
-    bool is_agg(){
-        for(auto col: cols){
-            if(col->is_agg){
+    bool is_agg() {
+        for (auto col : cols) {
+            if (col->is_agg) {
                 return true;
-                }
             }
+        }
         return false;
     }
 };
@@ -415,21 +455,13 @@ struct SetStmt : public TreeNode {
     }
 };
 
-// 用于 load 命令
-struct LoadStmt : public TreeNode {
-    std::string file_path;
-    std::string table_name;
-
-    LoadStmt(std::string file_path_, std::string table_name_)
-        : file_path(std::move(file_path_)), table_name(std::move(table_name_)) {}
-};
-
 // Semantic value
 struct SemValue {
     int sv_int;
     float sv_float;
     std::string sv_str;
     bool sv_bool;
+    std::string sv_path;
     OrderByDir sv_orderby_dir;
     std::vector<std::string> sv_strs;
 
@@ -459,14 +491,14 @@ struct SemValue {
     std::shared_ptr<OrderBy> sv_orderby;
 
     SetKnobType sv_setKnobType;
-    
+
     AggType sv_aggType;
     std::shared_ptr<OrderBy> orderby_clause_ptr;
     std::shared_ptr<OrderByItem> orderby_item_ptr;
-    std::shared_ptr<std::vector<std::shared_ptr<ast::OrderByItem>>>  orderby_item_vec_ptr;
+    std::shared_ptr<std::vector<std::shared_ptr<ast::OrderByItem>>> orderby_item_vec_ptr;
     std::shared_ptr<GroupBy> sv_groupBy;
     std::shared_ptr<LimitClause> sv_limit;
-    
+
     std::shared_ptr<TabRef> sv_tab_ref;
     std::vector<std::shared_ptr<TabRef>> sv_tab_refs;
 };

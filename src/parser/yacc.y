@@ -5,8 +5,10 @@
 #include <memory>
 
 int yylex(YYSTYPE *yylval, YYLTYPE *yylloc);
+extern char* yytext;
 
 void yyerror(YYLTYPE *locp, const char* s) {
+    std::cerr << "Failing text: '" << (yytext ? yytext : "NULL") << "'" << std::endl;
     std::cerr << "Parser Error at line " << locp->first_line << " column " << locp->first_column << ": " << s << std::endl;
 }
 
@@ -24,29 +26,31 @@ using namespace ast;
 
 // keywords
 %token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC ORDER BY 
-WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE
+WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE LOAD output_file DATETIME
 // non-keywords
 %token LEQ NEQ GEQ T_EOF
 %token AVG SUM COUNT MAX MIN AS GROUP HAVING LIMIT
 %token EXPLAIN
-%token LOAD
 
 // type-specific tokens
-%token <sv_str> IDENTIFIER VALUE_STRING UNQUOTED_STRING_LITERAL
+%token <sv_str> IDENTIFIER VALUE_STRING
 %token <sv_int> VALUE_INT
+%token <sv_path> PATH_VALUE
 %token <sv_float> VALUE_FLOAT
 %token <sv_bool> VALUE_BOOL
 
 // specify types for non-terminal symbol
-%type <sv_node> stmt dbStmt ddl dml txnStmt setStmt
+%type <sv_node> stmt dbStmt ddl dml txnStmt setStmt Load Output
 %type <sv_field> field
 %type <sv_fields> fieldList
 %type <sv_type_len> type
 %type <sv_comp_op> op
 %type <sv_expr> expr
+%type <sv_expr> term factor
+%type <sv_expr> expression 
 %type <sv_val> value
 %type <sv_vals> valueList
-%type <sv_str> tbName colName
+%type <sv_str> tbName colName write_type
 %type <sv_strs> tableList colNameList
 %type <sv_col> col
 %type <sv_cols> colList selector group_col_list
@@ -66,7 +70,6 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGI
 %type <sv_tab_ref> table_ref
 %type <sv_tab_refs> from_clause
 
-%type <sv_str> file_path_literal
 %%
 start:
         stmt ';'
@@ -89,17 +92,11 @@ start:
         parse_tree = nullptr;
         YYACCEPT;
     }
-    ;
-
-file_path_literal:
-        VALUE_STRING
-        {
-            $$ = $1;
-        }
-    |   UNQUOTED_STRING_LITERAL
-        {
-            $$ = $1;
-        }
+    |   Output
+    {
+        parse_tree = $1;
+        YYACCEPT;
+    }
     ;
 
 limit_clause_opt:
@@ -183,6 +180,7 @@ stmt:
     |   dml
     |   txnStmt
     |   setStmt
+    |   Load
     ;
 
 txnStmt:
@@ -201,6 +199,19 @@ txnStmt:
     | TXN_ROLLBACK
     {
         $$ = std::make_shared<TxnRollback>();
+    }
+    ;
+Output:
+        SET output_file write_type
+    {
+        $$ = std::make_shared<Output>($3);
+    }
+    ;
+
+Load:
+        LOAD PATH_VALUE INTO tbName
+    {
+        $$ = std::make_shared<Load>($2, $4);
     }
     ;
 
@@ -276,11 +287,6 @@ dml:
         select_ast->is_explain_ = true;
         $$ = select_ast;
     }
-    | LOAD file_path_literal INTO tbName
-    {
-        // 创建一个新的 AST 节点，例如 LoadStmt
-        $$ = std::make_shared<ast::LoadStmt>($2, $4);
-    }
     ;
 
 fieldList:
@@ -325,6 +331,10 @@ type:
     {
         $$ = std::make_shared<TypeLen>(SV_TYPE_FLOAT, sizeof(float));
     }
+    |   DATETIME
+    {
+        $$ = std::make_shared<TypeLen>(SV_TYPE_DATETIME, 40);
+    }
     ;
 
 valueList:
@@ -357,8 +367,14 @@ value:
     }
     ;
 
-condition:
+/* condition:
         col op expr
+    {
+        $$ = std::make_shared<BinaryExpr>($1, $2, $3);
+    }
+    ; */
+condition:
+    col op expression
     {
         $$ = std::make_shared<BinaryExpr>($1, $2, $3);
     }
@@ -472,6 +488,51 @@ expr:
     }
     ;
 
+expression:
+    term
+    {
+        $$ = $1;
+    }
+    |   expression '+' term
+    {
+        $$ = std::make_shared<ArithExpr>($1, $3, OP_PLUS);
+    }
+    |   expression '-' term
+    {
+        $$ = std::make_shared<ArithExpr>($1, $3, OP_MINUS);
+    }
+    ;
+
+term:
+    factor
+    {
+        $$ = $1;
+    }
+    |   term '*' factor
+    {
+        $$ = std::make_shared<ArithExpr>($1, $3, OP_MULTIPLY);
+    }
+    |   term '/' factor
+    {
+        $$ = std::make_shared<ArithExpr>($1, $3, OP_DIVIDE);
+    }
+    ;
+
+factor:
+    value
+    {
+        $$ = std::static_pointer_cast<Expr>($1);
+    }
+    |   col
+    {
+        $$ = std::static_pointer_cast<Expr>($1);
+    }
+    |   '(' expression ')'
+    {
+        $$ = $2;
+    }
+    ;
+
 setClauses:
         setClause
     {
@@ -483,17 +544,18 @@ setClauses:
     }
     ;
 
-setClause:
+/* setClause:
         colName '=' value
     {
-        $$ = std::make_shared<SetClause>($1, $3, false);
+        $$ = std::make_shared<SetClause>($1, $3);
     }
-    |
-        colName '=' colName value
-    {
-        $$ = std::make_shared<SetClause>($1, $4, true);
-    }
-    ;
+    ; */
+setClause:
+        colName '=' expression
+{
+        $$ = std::make_shared<SetClause>($1, $3);
+}
+;
 
 selector:
         '*'
@@ -643,4 +705,6 @@ set_knob_type:
 tbName: IDENTIFIER;
 
 colName: IDENTIFIER;
+
+write_type: IDENTIFIER;
 %%

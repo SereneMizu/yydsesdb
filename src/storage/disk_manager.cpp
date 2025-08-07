@@ -117,7 +117,7 @@ void DiskManager::create_file(const std::string &path) {
     if (fd == -1) {
         throw FileExistsError("DiskManager::create_file Error");
     }
-    // close(fd);
+    close(fd);  // 修复文件描述符泄漏
 }
 
 /**

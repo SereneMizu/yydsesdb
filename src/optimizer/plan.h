@@ -46,8 +46,9 @@ typedef enum PlanTag {
     T_Sort,
     T_Projection,
     T_Aggregation,
+    T_LOADDATA,
+    T_WRITE_OUTPUT,
     T_Limit,
-    T_Load,
 } PlanTag;
 
 // 查询执行计划
@@ -59,14 +60,6 @@ class Plan {
     virtual std::shared_ptr<Plan> get_subplan() const {
         return nullptr; 
     }
-};
-
-
-class LoadPlan : public Plan {
-    public:
-        LoadPlan(PlanTag tag) {
-            Plan::tag = tag;
-        }
 };
 
 class ScanPlan : public Plan {
@@ -187,6 +180,7 @@ class LimitPlan : public Plan {
 // dml语句，包括insert; delete; update; select语句　
 class DMLPlan : public Plan {
    public:
+    // 旧的构造函数 (用于 INSERT, DELETE)
     DMLPlan(PlanTag tag, std::shared_ptr<Plan> subplan, std::string tab_name,
             std::vector<Value> values, std::vector<Condition> conds,
             std::vector<SetClause> set_clauses) {
@@ -197,13 +191,24 @@ class DMLPlan : public Plan {
         conds_ = std::move(conds);
         set_clauses_ = std::move(set_clauses);
     }
-    ~DMLPlan() {
+    // 新的构造函数 (用于 UPDATE)
+    DMLPlan(PlanTag tag, std::shared_ptr<Plan> subplan, std::string tab_name,
+            std::vector<Value> values, std::vector<Condition> conds,
+            std::vector<std::shared_ptr<ast::SetClause>> set_clauses) { // <-- 修改参数类型
+        Plan::tag = tag;
+        subplan_ = std::move(subplan);
+        tab_name_ = std::move(tab_name);
+        values_ = std::move(values);
+        conds_ = std::move(conds);
+        ast_set_clauses_ = std::move(set_clauses);
     }
+    ~DMLPlan() {}
     std::shared_ptr<Plan> subplan_;
     std::string tab_name_;
     std::vector<Value> values_;
     std::vector<Condition> conds_;
     std::vector<SetClause> set_clauses_;
+    std::vector<std::shared_ptr<ast::SetClause>> ast_set_clauses_;
 
     std::shared_ptr<Plan> get_subplan() const override {
         return subplan_;
@@ -233,8 +238,19 @@ class OtherPlan : public Plan {
         Plan::tag = tag;
         tab_name_ = std::move(tab_name);
     }
+    OtherPlan(PlanTag tag, std::string tab_name,std::string path) {
+        Plan::tag = tag;
+        tab_name_ = std::move(tab_name);
+        path_=std::move(path);
+    }
+    OtherPlan(PlanTag tag, bool type) {
+        Plan::tag = tag;
+        write_type_ = type;
+    }
     ~OtherPlan() {
     }
+    std::string path_;
+    bool write_type_;
     std::string tab_name_;
 };
 
