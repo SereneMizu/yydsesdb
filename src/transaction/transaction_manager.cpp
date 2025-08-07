@@ -687,6 +687,13 @@ std::optional<RmRecord> TransactionManager::GetVisibleVersion(Transaction* txn, 
             return record;
         }
 
+        // 检查版本是否正在进行中，如果是且不是当前事务创建的，则跳过该版本
+        if (version_link->in_progress_ && creator_txn_id != txn->get_transaction_id()) {
+            // 跳过正在进行中的版本，继续查找历史版本
+            return findVisibleVersion(*undo_log.tuple_test_,
+                                      VersionUndoLink::FromOptionalUndoLink(undo_log.prev_version_));
+        }
+
         bool is_creator_visible = (undo_log.ts_ != INVALID_TIMESTAMP && undo_log.ts_ <= read_ts);
 
         if (is_creator_visible) {
