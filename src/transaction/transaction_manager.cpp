@@ -257,7 +257,6 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             case WType::DELETE_INTENT:
                 break;
         }
-        delete write_record;  // 释放WriteRecord对象内存
         write_set->pop_back();
         delete write_record;
         delete context;

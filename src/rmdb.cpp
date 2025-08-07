@@ -65,17 +65,6 @@ void print_connection_stats() {
     std::cout << "Current active client connections: " << current_count << std::endl;
 }
 
-// 获取当前客户端连接数量的函数
-int get_current_client_count() {
-    return is_listen_only.load();
-}
-
-// 打印当前连接统计信息
-void print_connection_stats() {
-    int current_count = is_listen_only.load();
-    std::cout << "Current active client connections: " << current_count << std::endl;
-}
-
 void print_explain_plan(const ExplainPlanNode *node, int indent, std::stringstream &ss) {
     if (!node) return;
     for (int i = 0; i < indent; ++i) {

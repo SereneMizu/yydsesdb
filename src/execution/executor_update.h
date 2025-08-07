@@ -110,7 +110,7 @@ class UpdateExecutor : public AbstractExecutor {
     //     rids_ = rids;
     //     context_ = context;
     // }
-    UpdateExecutor(SmManager *sm_manager, const std::string &tab_name, std::vector<std::shared_ptr<ast::SetClause>> set_clauses,
+    UpdateExecutor(SmManager *sm_manager, const std::string &tab_name, std::vector<SetClause> set_clauses,
                    std::vector<Condition> conds, std::vector<Rid> rids, Context *context) {
         sm_manager_ = sm_manager;
         tab_name_ = tab_name;
