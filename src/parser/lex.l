@@ -1,4 +1,4 @@
-/* keywords are case insensitive */
+    /* keywords are case insensitive */
 %option caseless
     /* we don't need yywrap() function */
 %option noyywrap
@@ -40,7 +40,6 @@ value_int {sign}?{digit}+
 value_float {sign}?{digit}+\.({digit}+)?
 value_string '[^']*'
 single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
-path        ("./"|"../"|"/")({alpha}|{digit}|[_\-./])*
 
 %x STATE_COMMENT
 
@@ -77,7 +76,6 @@ path        ("./"|"../"|"/")({alpha}|{digit}|[_\-./])*
 "SELECT" { return SELECT; }
 "INT" { return INT; }
 "CHAR" { return CHAR; }
-"DATETIME" { return DATETIME; }
 "FLOAT" { return FLOAT; }
 "INDEX" { return INDEX; }
 "AND" { return AND; }
@@ -90,19 +88,6 @@ path        ("./"|"../"|"/")({alpha}|{digit}|[_\-./])*
 "BY" {  return BY;  }
 "ASC" { return ASC; }
 "STATIC_CHECKPOINT" { return STATIC_CHECKPOINT; }
-"EXPLAIN" { return EXPLAIN;}
-"SUM" { return SUM; }
-"COUNT" { return COUNT; }
-"AVG" { return AVG; }
-"MIN" { return MIN; }
-"MAX" { return MAX; }
-"AS"  { return AS;  }
-"GROUP" {return GROUP;}
-"HAVING" {return HAVING;}
-"LIMIT" { return LIMIT;}
-"SET" {return SET;}
-"output_file" {return output_file;}
-"LOAD" { return LOAD; }
 "ENABLE_NESTLOOP" { return ENABLE_NESTLOOP; }
 "ENABLE_SORTMERGE" { return ENABLE_SORTMERGE; }
 "TRUE" { 
@@ -119,12 +104,8 @@ path        ("./"|"../"|"/")({alpha}|{digit}|[_\-./])*
 "<>" { return NEQ; }
 {single_op} { return yytext[0]; }
     /* id */
-{path} {
-    yylval->sv_path = std::string(yytext);
-    return PATH_VALUE;
-}
 {identifier} {
-    yylval->sv_str = std::string(yytext);
+    yylval->sv_str = yytext;
     return IDENTIFIER;
 }
     /* literals */
