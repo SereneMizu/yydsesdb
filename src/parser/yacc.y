@@ -24,7 +24,7 @@ using namespace ast;
 
 // keywords
 %token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC ORDER BY STATIC_CHECKPOINT
-WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE LOAD output_file DATETIME
+WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE
 // non-keywords
 %token LEQ NEQ GEQ T_EOF
 %token AVG SUM COUNT MAX MIN AS GROUP HAVING LIMIT
@@ -33,12 +33,11 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGI
 // type-specific tokens
 %token <sv_str> IDENTIFIER VALUE_STRING
 %token <sv_int> VALUE_INT
-%token <sv_path> PATH_VALUE
 %token <sv_float> VALUE_FLOAT
 %token <sv_bool> VALUE_BOOL
 
 // specify types for non-terminal symbol
-%type <sv_node> stmt dbStmt ddl dml txnStmt setStmt Load Output
+%type <sv_node> stmt dbStmt ddl dml txnStmt setStmt
 %type <sv_field> field
 %type <sv_fields> fieldList
 %type <sv_type_len> type
@@ -46,7 +45,7 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGI
 %type <sv_expr> expr
 %type <sv_val> value
 %type <sv_vals> valueList
-%type <sv_str> tbName colName write_type
+%type <sv_str> tbName colName
 %type <sv_strs> tableList colNameList
 %type <sv_col> col
 %type <sv_cols> colList selector group_col_list
@@ -86,11 +85,6 @@ start:
     |   T_EOF
     {
         parse_tree = nullptr;
-        YYACCEPT;
-    }
-    |   Output
-    {
-        parse_tree = $1;
         YYACCEPT;
     }
     ;
@@ -176,7 +170,6 @@ stmt:
     |   dml
     |   txnStmt
     |   setStmt
-    |   Load
     ;
 
 txnStmt:
@@ -195,19 +188,6 @@ txnStmt:
     | TXN_ROLLBACK
     {
         $$ = std::make_shared<TxnRollback>();
-    }
-    ;
-Output:
-        SET output_file write_type
-    {
-        $$ = std::make_shared<Output>($3);
-    }
-    ;
-
-Load:
-        LOAD PATH_VALUE INTO tbName
-    {
-        $$ = std::make_shared<Load>($2, $4);
     }
     ;
 
@@ -326,10 +306,6 @@ type:
     |   FLOAT
     {
         $$ = std::make_shared<TypeLen>(SV_TYPE_FLOAT, sizeof(float));
-    }
-    |   DATETIME
-    {
-        $$ = std::make_shared<TypeLen>(SV_TYPE_DATETIME, 40);
     }
     ;
 
@@ -649,6 +625,4 @@ set_knob_type:
 tbName: IDENTIFIER;
 
 colName: IDENTIFIER;
-
-write_type: IDENTIFIER;
 %%
