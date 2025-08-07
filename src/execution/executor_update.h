@@ -16,76 +16,6 @@ See the Mulan PSL v2 for more details. */
 #include "record/rm_defs.h"
 #include "recovery/log_manager.h"
 #include "system/sm.h"
-#include "common/common.h"
-#include "parser/ast.h"
-
-
-inline Value evaluate_expr(ast::Expr* expr, const TabMeta& tab_meta, const RmRecord* record) {
-    if (auto val_expr = dynamic_cast<ast::Value*>(expr)) {
-        if (auto int_lit = dynamic_cast<ast::IntLit*>(val_expr)) {
-            Value v;
-            v.set_int(int_lit->val);
-            return v;
-        }
-        if (auto float_lit = dynamic_cast<ast::FloatLit*>(val_expr)) {
-            Value v;
-            v.set_float(float_lit->val);
-            return v;
-        }
-        if (auto str_lit = dynamic_cast<ast::StringLit*>(val_expr)) {
-            Value v;
-            v.set_str(str_lit->val);
-            return v;
-        }
-        throw InternalError("Unsupported literal type in expression.");
-    }
-
-    if (auto col_expr = dynamic_cast<ast::Col*>(expr)) {
-        auto col_meta = tab_meta.get_col(col_expr->col_name);
-        Value v(col_meta->type, record->data + col_meta->offset, col_meta->len);
-        return v;
-    }
-
-    if (auto arith_expr = dynamic_cast<ast::ArithExpr*>(expr)) {
-        Value left_val = evaluate_expr(arith_expr->left.get(), tab_meta, record);
-        Value right_val = evaluate_expr(arith_expr->right.get(), tab_meta, record);
-
-        if (left_val.type != TYPE_INT && left_val.type != TYPE_FLOAT) {
-            throw InternalError("Arithmetic operation on non-numeric type.");
-        }
-        if (right_val.type != TYPE_INT && right_val.type != TYPE_FLOAT) {
-            throw InternalError("Arithmetic operation on non-numeric type.");
-        }
-
-        float result_float;
-        switch (arith_expr->op) {
-            case ast::OP_PLUS:
-                result_float = left_val.get_float() + right_val.get_float();
-                break;
-            case ast::OP_MINUS:
-                result_float = left_val.get_float() - right_val.get_float();
-                break;
-            case ast::OP_MULTIPLY:
-                result_float = left_val.get_float() * right_val.get_float();
-                break;
-            case ast::OP_DIVIDE:
-                if (right_val.get_float() == 0) throw InternalError("Division by zero.");
-                result_float = left_val.get_float() / right_val.get_float();
-                break;
-        }
-
-        // 根据左操作数的原始类型决定返回类型
-        Value result;
-        if (left_val.type == TYPE_INT && right_val.type == TYPE_INT) {
-            result.set_int(static_cast<int>(result_float));
-        } else {
-            result.set_float(result_float);
-        }
-        return result;
-    }
-
-    throw InternalError("Unsupported expression type.");
-}
 
 class UpdateExecutor : public AbstractExecutor {
    private:
@@ -95,21 +25,9 @@ class UpdateExecutor : public AbstractExecutor {
     std::vector<Rid> rids_;
     std::string tab_name_;
     std::vector<SetClause> set_clauses_;
-    // std::vector<std::shared_ptr<ast::SetClause>> set_clauses_;
     SmManager *sm_manager_;
 
    public:
-    // UpdateExecutor(SmManager *sm_manager, const std::string &tab_name, std::vector<SetClause> set_clauses,
-    //                std::vector<Condition> conds, std::vector<Rid> rids, Context *context) {
-    //     sm_manager_ = sm_manager;
-    //     tab_name_ = tab_name;
-    //     set_clauses_ = set_clauses;
-    //     tab_ = sm_manager_->db_.get_table(tab_name);
-    //     fh_ = sm_manager_->fhs_.at(tab_name).get();
-    //     conds_ = conds;
-    //     rids_ = rids;
-    //     context_ = context;
-    // }
     UpdateExecutor(SmManager *sm_manager, const std::string &tab_name, std::vector<SetClause> set_clauses,
                    std::vector<Condition> conds, std::vector<Rid> rids, Context *context) {
         sm_manager_ = sm_manager;
@@ -140,17 +58,37 @@ class UpdateExecutor : public AbstractExecutor {
                         value.type = TYPE_INT;
                         int old_value = *(int *)(record->data + col_meta->offset);
                         value.set_int(old_value + setItem.rhs.int_val);
+                    } else if (col_meta->type == TYPE_STRING) {
+                        // 对于字符串类型的列更新，不支持算术运算，直接使用新值
+                        value.type = TYPE_STRING;
+                        if (setItem.rhs.str_val.length() > static_cast<size_t>(col_meta->len)) {
+                            throw RMDBError("String value too long for column " + setItem.lhs.col_name);
+                        }
+                        value.set_str(setItem.rhs.str_val);
+                    } else {
+                        throw RMDBError("Unsupported column type for update operation");
                     }
                 } else {
                     if (col_meta->type == TYPE_FLOAT) {
                         value.type = TYPE_FLOAT;
-                        value.set_float(setItem.rhs.float_val);
+                        if(setItem.rhs.type == TYPE_INT){
+                            value.set_float(setItem.rhs.int_val);    
+                        }
+                        else{
+                            value.set_float(setItem.rhs.float_val);
+                        }
                     } else if (col_meta->type == TYPE_INT) {
                         value.type = TYPE_INT;
                         value.set_int(setItem.rhs.int_val);
                     } else if (col_meta->type == TYPE_STRING) {
                         value.type = TYPE_STRING;
+                        // 检查字符串长度，防止缓冲区溢出
+                        if (setItem.rhs.str_val.length() > static_cast<size_t>(col_meta->len)) {
+                            throw RMDBError("String value too long for column " + setItem.lhs.col_name);
+                        }
                         value.set_str(setItem.rhs.str_val);
+                    } else {
+                        throw RMDBError("Unsupported column type for update operation");
                     }
                 }
                 value.init_raw(col_meta->len);
@@ -170,24 +108,33 @@ class UpdateExecutor : public AbstractExecutor {
                     offset += indexItem.cols[i].len;
                 }
 
+                // 构建旧记录的索引键
+                char *old_key = new char[indexItem.col_tot_len];
+                size_t old_offset = 0;
+                for (int i = 0; i < indexItem.col_num; i++) {
+                    memcpy(old_key + old_offset, record->data + indexItem.cols[i].offset, indexItem.cols[i].len);
+                    old_offset += indexItem.cols[i].len;
+                }
+
+                // 如果新旧索引键相同，跳过索引更新操作
+                if (memcmp(new_key, old_key, indexItem.col_tot_len) == 0) {
+                    delete[] new_key;
+                    delete[] old_key;
+                    continue;
+                }
+
                 // 检查唯一性约束
                 std::vector<Rid> exists;
                 if (indexHandler->get_value(new_key, &exists, context_->txn_)) {
                     for (auto &rid : exists) {
                         if (!(rid == it)) {
                             delete[] new_key;
+                            delete[] old_key;
                             throw RMDBError("index already exists");
                         }
                     }
                 }
 
-                // 构建旧记录的索引键
-                char *old_key = new char[indexItem.col_tot_len];
-                offset = 0;
-                for (int i = 0; i < indexItem.col_num; i++) {
-                    memcpy(old_key + offset, record->data + indexItem.cols[i].offset, indexItem.cols[i].len);
-                    offset += indexItem.cols[i].len;
-                }
 
                 // 删除旧索引项
                 indexHandler->delete_entry(old_key, context_->txn_);
@@ -204,7 +151,6 @@ class UpdateExecutor : public AbstractExecutor {
             RmRecord newRecord(record->size);
             memcpy(newRecord.data, newItem.get(), record->size);
             context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
-            context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(new UpdateLogRecord(context_->txn_->get_transaction_id(), updateRecord, newRecord, it, tab_name_)));
         }
         return nullptr;
     }

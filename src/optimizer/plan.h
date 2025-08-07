@@ -191,17 +191,6 @@ class DMLPlan : public Plan {
         conds_ = std::move(conds);
         set_clauses_ = std::move(set_clauses);
     }
-    // 新的构造函数 (用于 UPDATE)
-    DMLPlan(PlanTag tag, std::shared_ptr<Plan> subplan, std::string tab_name,
-            std::vector<Value> values, std::vector<Condition> conds,
-            std::vector<std::shared_ptr<ast::SetClause>> set_clauses) { // <-- 修改参数类型
-        Plan::tag = tag;
-        subplan_ = std::move(subplan);
-        tab_name_ = std::move(tab_name);
-        values_ = std::move(values);
-        conds_ = std::move(conds);
-        ast_set_clauses_ = std::move(set_clauses);
-    }
     ~DMLPlan() {}
     std::shared_ptr<Plan> subplan_;
     std::string tab_name_;

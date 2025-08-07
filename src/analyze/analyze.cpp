@@ -210,7 +210,7 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
                 .rhs = convert_sv_value(clause->val),
                 .isColomn = clause->isColomn};
             auto lhsColomn = tableMata.get_col(clauseIt.lhs.col_name);
-            if (lhsColomn->type != clauseIt.rhs.type) {
+            if (lhsColomn->type != clauseIt.rhs.type && !(lhsColomn->type ==  TYPE_FLOAT && clauseIt.rhs.type == TYPE_INT)) {
                 throw IncompatibleTypeError(coltype2str(lhsColomn->type), coltype2str(clauseIt.rhs.type));
             }
             clauseIt.rhs.init_raw(lhsColomn->len);
