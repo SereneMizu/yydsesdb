@@ -200,31 +200,31 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // 如果需要支持MVCC请在上述过程中添加代码
 
     // 回滚索引写操作
-    auto index_write_set = txn->get_index_write_set();
-    while (!index_write_set->empty()) {
-        IndexWriteRecord* index_write_record = index_write_set->back();
-        TabMeta& tab_ = sm_manager_->db_.get_table(index_write_record->GetTableName());
-        for (auto& indexItem : tab_.indexes) {
-            // 获取索引处理器
-            auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(index_write_record->GetTableName(), indexItem.cols)).get();
-            switch (index_write_record->GetWriteType()) {
-                case WType::INSERT_TUPLE: {
-                    ih->delete_entry(index_write_record->GetKey(), txn);
-                    break;
-                }
-                case WType::DELETE_TUPLE: {
-                    ih->insert_entry(index_write_record->GetKey(), index_write_record->GetRid(), txn);
-                    break;
-                }
-                default: {
-                    // update被拆成了insert和delete
-                    break;
-                }
-            }
-        }
-        index_write_set->pop_back();
-        delete index_write_record;
-    }
+    // auto index_write_set = txn->get_index_write_set();
+    // while (!index_write_set->empty()) {
+    //     IndexWriteRecord* index_write_record = index_write_set->back();
+    //     TabMeta& tab_ = sm_manager_->db_.get_table(index_write_record->GetTableName());
+    //     for (auto& indexItem : tab_.indexes) {
+    //         // 获取索引处理器
+    //         auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(index_write_record->GetTableName(), indexItem.cols)).get();
+    //         switch (index_write_record->GetWriteType()) {
+    //             case WType::INSERT_TUPLE: {
+    //                 ih->delete_entry(index_write_record->GetKey(), txn);
+    //                 break;
+    //             }
+    //             case WType::DELETE_TUPLE: {
+    //                 ih->insert_entry(index_write_record->GetKey(), index_write_record->GetRid(), txn);
+    //                 break;
+    //             }
+    //             default: {
+    //                 // update被拆成了insert和delete
+    //                 break;
+    //             }
+    //         }
+    //     }
+    //     index_write_set->pop_back();
+    //     delete index_write_record;
+    // }
 
     // 回滚数据写操作
     auto write_set = txn->get_write_set();
