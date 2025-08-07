@@ -157,9 +157,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         //         fh_->update_record(write_record->GetRid(), write_record->GetRecord().data, context);
         //         break;
         // }
-        WriteRecord* write_record = write_set->front();
         write_set->pop_front();
-        delete write_record;  // 释放WriteRecord对象内存
     }
 
     auto lock_set = txn->get_lock_set();
@@ -168,7 +166,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     }
     lock_set->clear();
 
-    log_manager->flush_log_to_disk();
+    // log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::COMMITTED);
 
     if (concurrency_mode_ == ConcurrencyMode::MVCC && txn->GetUndoLogNum() > 0) {
@@ -287,7 +285,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
         running_txns_.RemoveTxn(txn->get_read_ts());
     }
 
-    log_manager->flush_log_to_disk();
+    // log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::ABORTED);
 
     std::unique_lock<std::mutex> lock(latch_);
