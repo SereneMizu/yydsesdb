@@ -100,7 +100,7 @@ void print_explain_plan(const ExplainPlanNode *node, int indent, std::stringstre
 static jmp_buf jmpbuf;
 void sigint_handler(int signo) {
     should_exit = true;
-    log_manager->flush_log_to_disk();
+    // log_manager->flush_log_to_disk();
     std::cout << "The Server receive Crtl+C, will been closed\n";
     longjmp(jmpbuf, 1);
 }

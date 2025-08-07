@@ -266,6 +266,8 @@ class AggExecutor : public AbstractExecutor {
 
     void Process(std::unique_ptr<RmRecord> &tuple) {
       std::vector<Value> key;
+      // 清空map避免悬空指针
+      map.clear();
       for(auto g_col : group_cols){
         map[g_col.col.name] = tuple->data + g_col.col.offset;
         key.emplace_back(g_col.col.type,tuple->data + g_col.col.offset,g_col.col.len);
@@ -310,11 +312,15 @@ class AggExecutor : public AbstractExecutor {
       for (size_t i = 0 ;i<agg_metas.size();i++) {
         Calculate(agg_metas[i],agg_res[i]);
       }
-      std::vector<AggrValue>& having_res = having_results[key];
-      for(size_t i=0;i<having_conds.size();i++) {
-        auto &cond = having_conds[i];
-        Calculate(cond.agg_col,having_res[i]);
+      if(!having_conds.empty()) {
+        std::vector<AggrValue>& having_res = having_results[key];
+        for(size_t i=0;i<having_conds.size();i++) {
+          auto &cond = having_conds[i];
+          Calculate(cond.agg_col,having_res[i]);
+        }
       }
+      // 处理完当前tuple后清空map，避免悬空指针
+      map.clear();
     }
 
     void Calculate(const AggColumnMeta &agg_meta,AggrValue& res) {

@@ -61,6 +61,12 @@ struct RmRecord {
 
 
     RmRecord &operator=(const RmRecord& other) {
+        if (this == &other) {
+            return *this;  // 防止自赋值
+        }
+        if (allocated_) {
+            delete[] data;  // 释放原有内存
+        }
         size = other.size;
         data = new char[size];
         memcpy(data, other.data, size);

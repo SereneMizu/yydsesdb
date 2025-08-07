@@ -82,7 +82,12 @@ public:
             str = "... ...\n";
         }
         str += "Total record(s): " + std::to_string(num_rec) + '\n';
-        memcpy(context->data_send_ + *(context->offset_), str.c_str(), str.length());
-        *(context->offset_) = *(context->offset_) + str.length();
+        // 检查缓冲区边界，防止溢出
+        if (*(context->offset_) + str.length() <= BUFFER_LENGTH) {
+            memcpy(context->data_send_ + *(context->offset_), str.c_str(), str.length());
+            *(context->offset_) = *(context->offset_) + str.length();
+        } else {
+            context->ellipsis_ = true;
+        }
     }
 };

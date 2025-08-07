@@ -83,8 +83,14 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
     if (auto x = std::dynamic_pointer_cast<OtherPlan>(plan)) {
         switch (x->tag) {
             case T_Help: {
-                memcpy(context->data_send_ + *(context->offset_), help_info, strlen(help_info));
-                *(context->offset_) = strlen(help_info);
+                size_t help_len = strlen(help_info);
+                // 检查缓冲区边界，防止溢出
+                if (*(context->offset_) + help_len <= BUFFER_LENGTH) {
+                    memcpy(context->data_send_ + *(context->offset_), help_info, help_len);
+                    *(context->offset_) += help_len;
+                } else {
+                    throw RMDBError("Buffer overflow: help message too large");
+                }
                 break;
             }
             case T_ShowTable: {
@@ -195,8 +201,18 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
             } else if (col.type == TYPE_FLOAT) {
                 col_str = std::to_string(*(float *)rec_buf);
             } else if (col.type == TYPE_STRING) {
+                // 安全的字符串处理：先创建固定长度的字符串，然后找到实际的null终止符
                 col_str = std::string((char *)rec_buf, col.len);
-                col_str.resize(strlen(col_str.c_str()));
+                // 查找第一个null字符的位置，确保不超出col.len范围
+                size_t null_pos = col_str.find('\0');
+                if (null_pos != std::string::npos) {
+                    col_str.resize(null_pos);
+                } else {
+                    // 如果没有找到null终止符，保持原长度但去除尾部空格
+                    while (!col_str.empty() && col_str.back() == ' ') {
+                        col_str.pop_back();
+                    }
+                }
             }
             columns.push_back(col_str);
         }

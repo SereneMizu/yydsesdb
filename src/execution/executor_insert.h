@@ -75,7 +75,7 @@ class InsertExecutor : public AbstractExecutor {
         for (auto &indexItem : tab_.indexes) {
             auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
             int length = indexItem.col_tot_len;
-            char key[length];
+            char *key = new char[length];  // 修复：使用动态分配而不是变长数组
             std::vector<Rid> r;
             char *p = key;
             for (int i = 0; i < indexItem.col_num; i++) {
@@ -84,8 +84,10 @@ class InsertExecutor : public AbstractExecutor {
                 p += indexItem.cols[i].len;
             }
             if (indexHandler->get_value(key, &r, context_->txn_)) {
+                delete[] key;  // 释放内存
                 throw RMDBError("index is exist");
             }
+            delete[] key;  // 释放内存
         }
         // Insert into record file
         rid_ = fh_->insert_record(rec.data, context_);

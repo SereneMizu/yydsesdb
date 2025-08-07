@@ -11,6 +11,7 @@ See the Mulan PSL v2 for more details. */
 #pragma once
 
 #include <vector>
+#include <stdexcept>
 
 #include "defs.h"
 #include "storage/buffer_pool_manager.h"
@@ -101,6 +102,12 @@ public:
         col_num_ = *reinterpret_cast<const int*>(src + offset);
         offset += sizeof(int);
         std::cout << col_num_ << "\n";
+        
+        // 添加安全检查，防止col_num_过大导致缓冲区溢出
+        if (col_num_ < 0 || col_num_ > 1000) {  // 设置合理的上限
+            throw std::runtime_error("Invalid col_num_ value in deserialize");
+        }
+        
         for(int i = 0; i < col_num_; ++i) {
             // col_types_[i] = *reinterpret_cast<const ColType*>(src + offset);
             ColType type = *reinterpret_cast<const ColType*>(src + offset);

@@ -271,6 +271,7 @@ bool IxIndexHandle::get_value(const char *key, std::vector<Rid> *result, Transac
     auto judge = leafHandler->leaf_lookup(key, &rid);
     if (judge&&result!=nullptr) result->push_back(*rid);
     buffer_pool_manager_->unpin_page(leafHandler->get_page_id(), false);
+    delete leafHandler;  // 释放IxNodeHandle对象
     return judge;
 }
 
@@ -744,6 +745,8 @@ void IxIndexHandle::erase_leaf(IxNodeHandle *leaf) {
  */
 void IxIndexHandle::release_node_handle(IxNodeHandle &node) {
     file_hdr_->num_pages_--;
+    // 释放IxNodeHandle对象的内存
+    delete &node;
 }
 
 /**

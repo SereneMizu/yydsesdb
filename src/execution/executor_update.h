@@ -58,6 +58,15 @@ class UpdateExecutor : public AbstractExecutor {
                         value.type = TYPE_INT;
                         int old_value = *(int *)(record->data + col_meta->offset);
                         value.set_int(old_value + setItem.rhs.int_val);
+                    } else if (col_meta->type == TYPE_STRING) {
+                        // 对于字符串类型的列更新，不支持算术运算，直接使用新值
+                        value.type = TYPE_STRING;
+                        if (setItem.rhs.str_val.length() > static_cast<size_t>(col_meta->len)) {
+                            throw RMDBError("String value too long for column " + setItem.lhs.col_name);
+                        }
+                        value.set_str(setItem.rhs.str_val);
+                    } else {
+                        throw RMDBError("Unsupported column type for update operation");
                     }
                 } else {
                     if (col_meta->type == TYPE_FLOAT) {
@@ -68,7 +77,13 @@ class UpdateExecutor : public AbstractExecutor {
                         value.set_int(setItem.rhs.int_val);
                     } else if (col_meta->type == TYPE_STRING) {
                         value.type = TYPE_STRING;
+                        // 检查字符串长度，防止缓冲区溢出
+                        if (setItem.rhs.str_val.length() > static_cast<size_t>(col_meta->len)) {
+                            throw RMDBError("String value too long for column " + setItem.lhs.col_name);
+                        }
                         value.set_str(setItem.rhs.str_val);
+                    } else {
+                        throw RMDBError("Unsupported column type for update operation");
                     }
                 }
                 value.init_raw(col_meta->len);
@@ -88,24 +103,26 @@ class UpdateExecutor : public AbstractExecutor {
                     offset += indexItem.cols[i].len;
                 }
 
+                // 构建旧记录的索引键
+                char *old_key = new char[indexItem.col_tot_len];
+                size_t old_offset = 0;
+                for (int i = 0; i < indexItem.col_num; i++) {
+                    memcpy(old_key + old_offset, record->data + indexItem.cols[i].offset, indexItem.cols[i].len);
+                    old_offset += indexItem.cols[i].len;
+                }
+
                 // 检查唯一性约束
                 std::vector<Rid> exists;
                 if (indexHandler->get_value(new_key, &exists, context_->txn_)) {
                     for (auto &rid : exists) {
                         if (!(rid == it)) {
                             delete[] new_key;
+                            delete[] old_key;
                             throw RMDBError("index already exists");
                         }
                     }
                 }
 
-                // 构建旧记录的索引键
-                char *old_key = new char[indexItem.col_tot_len];
-                offset = 0;
-                for (int i = 0; i < indexItem.col_num; i++) {
-                    memcpy(old_key + offset, record->data + indexItem.cols[i].offset, indexItem.cols[i].len);
-                    offset += indexItem.cols[i].len;
-                }
 
                 // 删除旧索引项
                 indexHandler->delete_entry(old_key, context_->txn_);

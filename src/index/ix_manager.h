@@ -131,6 +131,10 @@ class IxManager {
 
         disk_manager_->set_fd2pageno(fd, IX_INIT_NUM_PAGES - 1);  // DEBUG
 
+        // 释放动态分配的内存
+        delete[] data;
+        delete fhdr;
+
         // Close index file
         disk_manager_->close_file(fd);
     }
