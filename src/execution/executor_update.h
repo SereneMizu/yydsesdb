@@ -111,6 +111,13 @@ class UpdateExecutor : public AbstractExecutor {
                     old_offset += indexItem.cols[i].len;
                 }
 
+                // 如果新旧索引键相同，跳过索引更新操作
+                if (memcmp(new_key, old_key, indexItem.col_tot_len) == 0) {
+                    delete[] new_key;
+                    delete[] old_key;
+                    continue;
+                }
+
                 // 检查唯一性约束
                 std::vector<Rid> exists;
                 if (indexHandler->get_value(new_key, &exists, context_->txn_)) {
@@ -139,7 +146,6 @@ class UpdateExecutor : public AbstractExecutor {
             RmRecord newRecord(record->size);
             memcpy(newRecord.data, newItem.get(), record->size);
             context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
-            context_->txn_->set_prev_lsn(context_->log_mgr_->add_log_to_buffer(new UpdateLogRecord(context_->txn_->get_transaction_id(), updateRecord, newRecord, it, tab_name_)));
         }
         return nullptr;
     }
