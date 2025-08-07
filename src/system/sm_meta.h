@@ -124,6 +124,14 @@ struct TabMeta {
         }
         return pos;
     }
+    
+    std::vector<ColMeta>::const_iterator get_col(const std::string &col_name) const {
+        auto pos = std::find_if(cols.begin(), cols.end(), [&](const ColMeta &col) { return col.name == col_name; });
+        if (pos == cols.end()) {
+            throw ColumnNotFoundError(col_name);
+        }
+        return pos;
+    }
 
     friend std::ostream &operator<<(std::ostream &os, const TabMeta &tab) {
         os << tab.name << '\n' << tab.cols.size() << '\n';

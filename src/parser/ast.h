@@ -62,6 +62,13 @@ enum SetKnobType {
     EnableSortMerge
 };
 
+enum ArithOp {
+    OP_PLUS,
+    OP_MINUS,
+    OP_MULTIPLY,
+    OP_DIVIDE
+};
+
 // Base class for tree nodes
 struct TreeNode {
     virtual ~TreeNode() = default;  // enable polymorphism
@@ -186,6 +193,15 @@ struct Expr : public TreeNode {
     bool is_agg = false;
 };
 
+struct ArithExpr : public Expr {
+    std::shared_ptr<Expr> left;   // 左操作数 (可以是列名 Col 或其他表达式)
+    std::shared_ptr<Expr> right;  // 右操作数 (可以是常量 Value 或其他表达式)
+    ArithOp op;                   // 运算符
+
+    ArithExpr(std::shared_ptr<Expr> left_, std::shared_ptr<Expr> right_, ArithOp op_)
+        : left(std::move(left_)), right(std::move(right_)), op(op_) {}
+};
+
 struct Value : public Expr {
 };
 
@@ -235,14 +251,23 @@ struct Col : public Expr {
     }
 };
 
+// struct SetClause : public TreeNode {
+//     std::string col_name;
+//     std::shared_ptr<Value> val;
+
+//     SetClause(std::string col_name_, std::shared_ptr<Value> val_)
+//         : col_name(std::move(col_name_)), val(std::move(val_)) {
+//     }
+// };
 struct SetClause : public TreeNode {
     std::string col_name;
-    std::shared_ptr<Value> val;
+    std::shared_ptr<Expr> val;
 
-    SetClause(std::string col_name_, std::shared_ptr<Value> val_)
+    SetClause(std::string col_name_, std::shared_ptr<Expr> val_)
         : col_name(std::move(col_name_)), val(std::move(val_)) {
     }
 };
+
 
 struct BinaryExpr : public TreeNode {
     std::shared_ptr<Col> lhs;

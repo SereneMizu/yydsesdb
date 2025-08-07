@@ -5,8 +5,10 @@
 #include <memory>
 
 int yylex(YYSTYPE *yylval, YYLTYPE *yylloc);
+extern char* yytext;
 
 void yyerror(YYLTYPE *locp, const char* s) {
+    std::cerr << "Failing text: '" << (yytext ? yytext : "NULL") << "'" << std::endl;
     std::cerr << "Parser Error at line " << locp->first_line << " column " << locp->first_column << ": " << s << std::endl;
 }
 
@@ -44,6 +46,8 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGI
 %type <sv_type_len> type
 %type <sv_comp_op> op
 %type <sv_expr> expr
+%type <sv_expr> term factor
+%type <sv_expr> expression 
 %type <sv_val> value
 %type <sv_vals> valueList
 %type <sv_str> tbName colName write_type
@@ -363,8 +367,14 @@ value:
     }
     ;
 
-condition:
+/* condition:
         col op expr
+    {
+        $$ = std::make_shared<BinaryExpr>($1, $2, $3);
+    }
+    ; */
+condition:
+    col op expression
     {
         $$ = std::make_shared<BinaryExpr>($1, $2, $3);
     }
@@ -478,6 +488,51 @@ expr:
     }
     ;
 
+expression:
+    term
+    {
+        $$ = $1;
+    }
+    |   expression '+' term
+    {
+        $$ = std::make_shared<ArithExpr>($1, $3, OP_PLUS);
+    }
+    |   expression '-' term
+    {
+        $$ = std::make_shared<ArithExpr>($1, $3, OP_MINUS);
+    }
+    ;
+
+term:
+    factor
+    {
+        $$ = $1;
+    }
+    |   term '*' factor
+    {
+        $$ = std::make_shared<ArithExpr>($1, $3, OP_MULTIPLY);
+    }
+    |   term '/' factor
+    {
+        $$ = std::make_shared<ArithExpr>($1, $3, OP_DIVIDE);
+    }
+    ;
+
+factor:
+    value
+    {
+        $$ = std::static_pointer_cast<Expr>($1);
+    }
+    |   col
+    {
+        $$ = std::static_pointer_cast<Expr>($1);
+    }
+    |   '(' expression ')'
+    {
+        $$ = $2;
+    }
+    ;
+
 setClauses:
         setClause
     {
@@ -489,12 +544,18 @@ setClauses:
     }
     ;
 
-setClause:
+/* setClause:
         colName '=' value
     {
         $$ = std::make_shared<SetClause>($1, $3);
     }
-    ;
+    ; */
+setClause:
+        colName '=' expression
+{
+        $$ = std::make_shared<SetClause>($1, $3);
+}
+;
 
 selector:
         '*'

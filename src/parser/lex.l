@@ -34,13 +34,13 @@ alpha [a-zA-Z]
 digit [0-9]
 white_space [ \t]+
 new_line "\r"|"\n"|"\r\n"
-sign "+"|"-"
-identifier {alpha}(_|{alpha}|{digit})*
-value_int {sign}?{digit}+
-value_float {sign}?{digit}+\.({digit}+)?
+value_int -?{digit}+
+value_float -?{digit}+\.({digit}+)?
 value_string '[^']*'
-single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."
-path        ("./"|"../"|"/")({alpha}|{digit}|[_\-./])*
+identifier {alpha}(_|{alpha}|{digit})*
+single_op ";"|"("|")"|","|"*"|"="|">"|"<"|"."|"+"|"-"|"/" 
+path_chars [a-zA-Z0-9_.-]
+path {path_chars}*[/]{path_chars}*[/a-zA-Z0-9_.-]*
 
 %x STATE_COMMENT
 
@@ -112,20 +112,6 @@ path        ("./"|"../"|"/")({alpha}|{digit}|[_\-./])*
     yylval->sv_bool = false;
     return VALUE_BOOL;
 }
-    /* operators */
-">=" { return GEQ; }
-"<=" { return LEQ; }
-"<>" { return NEQ; }
-{single_op} { return yytext[0]; }
-    /* id */
-{path} {
-    yylval->sv_path = std::string(yytext);
-    return PATH_VALUE;
-}
-{identifier} {
-    yylval->sv_str = std::string(yytext);
-    return IDENTIFIER;
-}
     /* literals */
 {value_int} {
     yylval->sv_int = atoi(yytext);
@@ -139,6 +125,20 @@ path        ("./"|"../"|"/")({alpha}|{digit}|[_\-./])*
     yylval->sv_str = std::string(yytext + 1, strlen(yytext) - 2);
     return VALUE_STRING;
 }
+{path} {
+    yylval->sv_path = std::string(yytext);
+    return PATH_VALUE;
+}
+    /* id */
+{identifier} {
+    yylval->sv_str = std::string(yytext);
+    return IDENTIFIER;
+}
+    /* operators */
+">=" { return GEQ; }
+"<=" { return LEQ; }
+"<>" { return NEQ; }
+{single_op} { return yytext[0]; }
     /* EOF */
 <<EOF>> { return T_EOF; }
     /* unexpected char */

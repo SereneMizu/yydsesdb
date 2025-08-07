@@ -14,6 +14,76 @@ See the Mulan PSL v2 for more details. */
 #include "executor_abstract.h"
 #include "index/ix.h"
 #include "system/sm.h"
+#include "common/common.h"
+#include "parser/ast.h"
+
+
+inline Value evaluate_expr(ast::Expr* expr, const TabMeta& tab_meta, const RmRecord* record) {
+    if (auto val_expr = dynamic_cast<ast::Value*>(expr)) {
+        if (auto int_lit = dynamic_cast<ast::IntLit*>(val_expr)) {
+            Value v;
+            v.set_int(int_lit->val);
+            return v;
+        }
+        if (auto float_lit = dynamic_cast<ast::FloatLit*>(val_expr)) {
+            Value v;
+            v.set_float(float_lit->val);
+            return v;
+        }
+        if (auto str_lit = dynamic_cast<ast::StringLit*>(val_expr)) {
+            Value v;
+            v.set_str(str_lit->val);
+            return v;
+        }
+        throw InternalError("Unsupported literal type in expression.");
+    }
+
+    if (auto col_expr = dynamic_cast<ast::Col*>(expr)) {
+        auto col_meta = tab_meta.get_col(col_expr->col_name);
+        Value v(col_meta->type, record->data + col_meta->offset, col_meta->len);
+        return v;
+    }
+
+    if (auto arith_expr = dynamic_cast<ast::ArithExpr*>(expr)) {
+        Value left_val = evaluate_expr(arith_expr->left.get(), tab_meta, record);
+        Value right_val = evaluate_expr(arith_expr->right.get(), tab_meta, record);
+
+        if (left_val.type != TYPE_INT && left_val.type != TYPE_FLOAT) {
+            throw InternalError("Arithmetic operation on non-numeric type.");
+        }
+        if (right_val.type != TYPE_INT && right_val.type != TYPE_FLOAT) {
+            throw InternalError("Arithmetic operation on non-numeric type.");
+        }
+
+        float result_float;
+        switch (arith_expr->op) {
+            case ast::OP_PLUS:
+                result_float = left_val.get_float() + right_val.get_float();
+                break;
+            case ast::OP_MINUS:
+                result_float = left_val.get_float() - right_val.get_float();
+                break;
+            case ast::OP_MULTIPLY:
+                result_float = left_val.get_float() * right_val.get_float();
+                break;
+            case ast::OP_DIVIDE:
+                if (right_val.get_float() == 0) throw InternalError("Division by zero.");
+                result_float = left_val.get_float() / right_val.get_float();
+                break;
+        }
+
+        // 根据左操作数的原始类型决定返回类型
+        Value result;
+        if (left_val.type == TYPE_INT && right_val.type == TYPE_INT) {
+            result.set_int(static_cast<int>(result_float));
+        } else {
+            result.set_float(result_float);
+        }
+        return result;
+    }
+
+    throw InternalError("Unsupported expression type.");
+}
 
 class UpdateExecutor : public AbstractExecutor {
    private:
@@ -22,15 +92,27 @@ class UpdateExecutor : public AbstractExecutor {
     RmFileHandle *fh_;
     std::vector<Rid> rids_;
     std::string tab_name_;
-    std::vector<SetClause> set_clauses_;
+    // std::vector<SetClause> set_clauses_;
+    std::vector<std::shared_ptr<ast::SetClause>> set_clauses_;
     SmManager *sm_manager_;
 
    public:
-    UpdateExecutor(SmManager *sm_manager, const std::string &tab_name, std::vector<SetClause> set_clauses,
+    // UpdateExecutor(SmManager *sm_manager, const std::string &tab_name, std::vector<SetClause> set_clauses,
+    //                std::vector<Condition> conds, std::vector<Rid> rids, Context *context) {
+    //     sm_manager_ = sm_manager;
+    //     tab_name_ = tab_name;
+    //     set_clauses_ = set_clauses;
+    //     tab_ = sm_manager_->db_.get_table(tab_name);
+    //     fh_ = sm_manager_->fhs_.at(tab_name).get();
+    //     conds_ = conds;
+    //     rids_ = rids;
+    //     context_ = context;
+    // }
+    UpdateExecutor(SmManager *sm_manager, const std::string &tab_name, std::vector<std::shared_ptr<ast::SetClause>> set_clauses,
                    std::vector<Condition> conds, std::vector<Rid> rids, Context *context) {
         sm_manager_ = sm_manager;
         tab_name_ = tab_name;
-        set_clauses_ = set_clauses;
+        set_clauses_ = std::move(set_clauses); // 存储AST set_clauses
         tab_ = sm_manager_->db_.get_table(tab_name);
         fh_ = sm_manager_->fhs_.at(tab_name).get();
         conds_ = conds;
@@ -44,9 +126,31 @@ class UpdateExecutor : public AbstractExecutor {
             memcpy(updateRecord.data, record->data, record->size);
             std::unique_ptr<char[]> newItem(new char[record->size]);
             memcpy(newItem.get(), record->data, record->size);
-            for (SetClause &setItem : set_clauses_) {
-                auto col_meta = tab_.get_col(setItem.lhs.col_name);
-                memcpy(newItem.get() + col_meta->offset, setItem.rhs.raw->data, col_meta->len);
+            // for (SetClause &setItem : set_clauses_) {
+            //     auto col_meta = tab_.get_col(setItem.lhs.col_name);
+            //     memcpy(newItem.get() + col_meta->offset, setItem.rhs.raw->data, col_meta->len);
+            // }
+            for (const auto &setItem : set_clauses_) {
+                auto col_meta = tab_.get_col(setItem->col_name);
+                Value new_val = evaluate_expr(setItem->val.get(), tab_, record.get());
+                if (col_meta->type != new_val.type) {
+                    if ((col_meta->type == TYPE_INT && new_val.type == TYPE_FLOAT) ||
+                        (col_meta->type == TYPE_FLOAT && new_val.type == TYPE_INT)) {
+                        
+                        if(col_meta->type == TYPE_INT) {
+                            int val_to_write = new_val.get_int();
+                            memcpy(newItem.get() + col_meta->offset, &val_to_write, col_meta->len);
+                        } else { 
+                            float val_to_write = new_val.get_float();
+                            memcpy(newItem.get() + col_meta->offset, &val_to_write, col_meta->len);
+                        }
+                    } else {
+                        throw IncompatibleTypeError(coltype2str(col_meta->type), coltype2str(new_val.type));
+                    }
+                } else {
+                    new_val.init_raw(col_meta->len);
+                    memcpy(newItem.get() + col_meta->offset, new_val.raw->data, col_meta->len);
+                }
             }
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
