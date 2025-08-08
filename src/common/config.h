@@ -58,5 +58,3 @@ static const std::string DB_META_NAME = "db.meta";
 
 extern bool write_position_output;
 
-// 当前连接的客户端数量统计
-inline std::atomic<int> is_listen_only{0};

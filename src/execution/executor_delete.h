@@ -38,7 +38,7 @@ class DeleteExecutor : public AbstractExecutor {
 
     std::unique_ptr<RmRecord> Next() override {
         if (context_->txn_ && context_->txn_mgr_ &&
-            context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC && is_listen_only >= 2) {
+            context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MVCC) {
             // 创建一个虚拟的Rid来表示删除意图
             Rid intent_rid;
             intent_rid.page_no = -1;  // 使用特殊值表示这是删除意图

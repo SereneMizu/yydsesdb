@@ -55,16 +55,6 @@ pthread_mutex_t *buffer_mutex;
 pthread_mutex_t *sockfd_mutex;
 
 
-// 获取当前客户端连接数量的函数
-int get_current_client_count() {
-    return is_listen_only.load();
-}
-
-// 打印当前连接统计信息
-void print_connection_stats() {
-    int current_count = is_listen_only.load();
-    std::cout << "Current active client connections: " << current_count << std::endl;
-}
 
 void print_explain_plan(const ExplainPlanNode *node, int indent, std::stringstream &ss) {
     if (!node) return;
@@ -120,9 +110,7 @@ void *client_handler(void *sock_fd) {
     int fd = *((int *)sock_fd);
     pthread_mutex_unlock(sockfd_mutex);
 
-    // 增加客户端连接计数
-    is_listen_only.fetch_add(1);
-    int current_connections = is_listen_only.load();
+
 
     int i_recvBytes;
     // 接收客户端发送的请求
@@ -133,9 +121,6 @@ void *client_handler(void *sock_fd) {
     int offset = 0;
     // 记录客户端当前正在执行的事务ID
     txn_id_t txn_id = INVALID_TXN_ID;
-
-    std::string output = "establish client connection, sockfd: " + std::to_string(fd) + ", current connections: " + std::to_string(current_connections) + "\n";
-    std::cout << output;
 
     while (true) {
         // std::cout << "Waiting for request..." << std::endl;
@@ -297,11 +282,8 @@ void *client_handler(void *sock_fd) {
     }
 
     // Clear
-    // 减少客户端连接计数
-    is_listen_only.fetch_sub(1);
-    int remaining_connections = is_listen_only.load();
+
     
-    std::cout << "Terminating current client_connection, sockfd: " << fd << ", remaining connections: " << remaining_connections << std::endl;
     close(fd);           // close a file descriptor.
     pthread_exit(NULL);  // terminate calling thread!
 }
@@ -367,12 +349,11 @@ void start_server() {
             break;  // break while loop
         }
         
-        std::cout << "New client connection accepted, total pending connections: " << (is_listen_only.load() + 1) << std::endl;
+
     }
 
     // Clear
     std::cout << " Try to close all client-connection.\n";
-    print_connection_stats();  // 显示关闭时的连接统计
     
     int ret = shutdown(sockfd_server, SHUT_WR);  // shut down the all or part of a full-duplex connection.
     if (ret == -1) {
