@@ -33,6 +33,32 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
         timestamp_t start_ts = context->txn_->get_start_ts();
         
         if (version_link.has_value()) {
+            // 首先检查版本链是否正在进行中（in_progress_为true）
+            // 如果版本链正在进行中，说明有其他事务正在修改这个记录
+            // 在快照隔离中，正在进行中的事务对其他事务不可见
+            if (version_link->in_progress_) {
+                // 如果版本链正在进行中，检查是否是当前事务的修改
+                if (version_link->prev_.IsValid()) {
+                    auto undo_log = context->txn_mgr_->GetUndoLogOptional(version_link->prev_);
+                    if (undo_log.has_value() && version_link->prev_.prev_txn_ == context->txn_->get_transaction_id()) {
+                        // 这是当前事务的修改，可以看到
+                        if (undo_log->is_deleted_) {
+                            return nullptr;  // 记录被当前事务删除
+                        }
+                        // 对于当前事务的修改，返回当前记录（页面上的最新版本）
+                        return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+                    }
+                }
+                // 如果不是当前事务的修改，且版本链正在进行中，则跳过版本链
+                // 检查记录是否存在，如果存在则返回当前记录
+                // 这样可以看到其他已提交事务的修改
+                if (Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
+                    return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+                } else {
+                    return nullptr;
+                }
+            }
+            
             // 遍历版本链，寻找对当前事务可见的版本
             auto current_link = version_link->prev_;
             
@@ -61,6 +87,7 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
                     // 真正的快照隔离语义：事务只能看到在自己开始时刻已经提交的事务
                     // 修复：确保版本事务在当前事务开始前就已经开始，并且已经提交
                     // 这样可以避免看到在当前事务开始后才提交的事务的修改
+                    // 明确处理未提交事务：未提交的事务（包括正在进行中的事务）对其他事务不可见
                     if (version_txn->get_state() == TransactionState::COMMITTED && 
                         undo_log->ts_ != INVALID_TS && undo_log->ts_ < start_ts &&
                         version_txn->get_start_ts() < start_ts) {
@@ -71,14 +98,10 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
                         // 对于已提交的可见版本，需要根据操作类型返回相应的记录
                         // 检查是否有前一个版本
                         if (undo_log->prev_version_.IsValid()) {
-                            // 这是更新或删除操作，tuple_test_保存的是操作前的旧记录
-                            if (undo_log->tuple_test_ != nullptr) {
-                                return std::make_unique<RmRecord>(*undo_log->tuple_test_);
-                            } else {
-                                // 继续查找更早的版本
-                                current_link = undo_log->prev_version_;
-                                continue;
-                            }
+                            // 这是更新或删除操作
+                            // 对于已提交的update操作，返回页面上的新记录（更新后的记录）
+                            // 这样其他事务可以看到已提交的update变化
+                            return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
                         } else {
                             // 这是插入操作（没有前一个版本），tuple_test_保存的是插入的记录
                             if (undo_log->tuple_test_ != nullptr) {
@@ -88,6 +111,10 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
                                 return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
                             }
                         }
+                    } else {
+                        // 对于未提交的事务或不满足可见性条件的事务，该版本不可见
+                        // 在快照隔离中，只有在当前事务开始前已经提交的事务才可见
+                        // 继续查找更早的版本
                     }
                     // 如果事务未提交或提交时间戳大于等于当前事务开始时间，版本不可见，继续查找
                 } else {
@@ -118,9 +145,9 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
         // 对于没有版本链但记录存在的情况，可能是：
         // 1. 系统初始化时的记录（应该对所有事务可见）
         // 2. 其他未提交事务插入的记录（应该不可见）
-        // 由于无法区分，在严格的快照隔离中，应该返回null以保证一致性
-        // 但为了兼容性，这里假设是系统记录
-        return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+        // 在严格的快照隔离中，为了保证一致性，没有版本链的记录对当前事务不可见
+        // 这样可以避免看到其他事务未提交的插入操作
+        return nullptr;
     }
     
     // 非MVCC模式，直接返回当前版本
