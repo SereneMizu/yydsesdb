@@ -261,15 +261,12 @@ struct Col : public Expr {
 // };
 struct SetClause : public TreeNode {
     std::string col_name;
-    std::shared_ptr<Value> val;
-    bool isColomn;
+    std::shared_ptr<Expr> val;
 
-    SetClause(std::string col_name_, std::shared_ptr<Value> val_,bool it)
+    SetClause(std::string col_name_, std::shared_ptr<Expr> val_)
         : col_name(std::move(col_name_)), val(std::move(val_)) {
-        isColomn = std::move(it);
     }
 };
-
 
 struct BinaryExpr : public TreeNode {
     std::shared_ptr<Col> lhs;

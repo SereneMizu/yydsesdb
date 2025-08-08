@@ -8,7 +8,6 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
-#include "sm_manager.h"
 #include <unistd.h>
 #include <climits>
 
@@ -26,6 +25,7 @@ See the Mulan PSL v2 for more details. */
 #include <immintrin.h>  // SIMD支持
 #include <cstring>
 
+#include "sm_manager.h"
 #include "index/ix.h"
 #include "record/rm.h"
 #include "record_printer.h"
