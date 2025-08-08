@@ -43,17 +43,16 @@ class InsertExecutor : public AbstractExecutor {
         if (!context_->lock_mgr_->lock_exclusive_on_table(context_->txn_, fh_->GetFd())) {
             throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
         }
-        
+
         // Make record buffer
         RmRecord rec(fh_->get_file_hdr().record_size);
         for (size_t i = 0; i < values_.size(); i++) {
             auto &col = tab_.cols[i];
             auto &val = values_[i];
-            if(col.type == TYPE_FLOAT && val.type == TYPE_INT){
+            if (col.type == TYPE_FLOAT && val.type == TYPE_INT) {
                 val.type = TYPE_FLOAT;
                 val.set_float(val.int_val);
-            }
-            else if (col.type != val.type) {
+            } else if (col.type != val.type) {
                 throw IncompatibleTypeError(coltype2str(col.type), coltype2str(val.type));
             }
             val.init_raw(col.len);
@@ -89,6 +88,8 @@ class InsertExecutor : public AbstractExecutor {
                 offset += index.cols[i].len;
             }
             ih->insert_entry(key, rid_, context_->txn_);
+            context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, rid_, key, index.col_tot_len));
+
             delete[] key;  // 释放动态分配的key内存
         }
         return nullptr;

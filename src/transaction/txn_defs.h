@@ -65,6 +65,62 @@ class WriteRecord {
     RmRecord record_;
 };
 
+class IndexWriteRecord {
+   public:
+    IndexWriteRecord() = default;
+
+    // constructor for insert operation
+    IndexWriteRecord(WType wtype, const std::string &tab_name, const Rid &rid, char *key, int key_size)
+        : wtype_(wtype), tab_name_(tab_name), rid_(rid) {
+        key_ = new char[key_size];
+        memcpy(key_, key, key_size);
+        key_size_ = key_size;
+    }
+
+    // constructor for delete & update operation
+    IndexWriteRecord(WType wtype, const std::string &tab_name, const Rid &rid, const RmRecord &record, char *key, int key_size)
+        : wtype_(wtype), tab_name_(tab_name), rid_(rid), record_(record) {
+        key_ = new char[key_size];
+        memcpy(key_, key, key_size);
+        key_size_ = key_size;
+    }
+
+    ~IndexWriteRecord() {
+        delete[] key_;
+    };
+
+    inline RmRecord &GetRecord() {
+        return record_;
+    }
+    inline char *GetKey() {
+        return key_;
+    }
+
+    inline Rid &GetRid() {
+        return rid_;
+    }
+
+    inline WType &GetWriteType() {
+        return wtype_;
+    }
+
+    inline std::string &GetTableName() {
+        return tab_name_;
+    }
+
+    inline int GetKeySize() const {
+        return key_size_;
+    }
+
+   private:
+    WType wtype_;
+    char *key_;
+    std::string tab_name_;
+    Rid rid_;
+    RmRecord record_;
+    int key_size_;
+};
+
 /* 多粒度锁，加锁对象的类型，包括记录和表 */
 enum class LockDataType { TABLE = 0, RECORD = 1 };
 

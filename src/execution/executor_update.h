@@ -9,29 +9,28 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #pragma once
+#include "common/common.h"
 #include "execution_defs.h"
 #include "execution_manager.h"
 #include "executor_abstract.h"
 #include "index/ix.h"
-#include "system/sm.h"
-#include "common/common.h"
 #include "parser/ast.h"
+#include "system/sm.h"
 #include "transaction/txn_defs.h"
 
-
-inline Value evaluate_expr(ast::Expr* expr, const TabMeta& tab_meta, const RmRecord* record) {
-    if (auto val_expr = dynamic_cast<ast::Value*>(expr)) {
-        if (auto int_lit = dynamic_cast<ast::IntLit*>(val_expr)) {
+inline Value evaluate_expr(ast::Expr *expr, const TabMeta &tab_meta, const RmRecord *record) {
+    if (auto val_expr = dynamic_cast<ast::Value *>(expr)) {
+        if (auto int_lit = dynamic_cast<ast::IntLit *>(val_expr)) {
             Value v;
             v.set_int(int_lit->val);
             return v;
         }
-        if (auto float_lit = dynamic_cast<ast::FloatLit*>(val_expr)) {
+        if (auto float_lit = dynamic_cast<ast::FloatLit *>(val_expr)) {
             Value v;
             v.set_float(float_lit->val);
             return v;
         }
-        if (auto str_lit = dynamic_cast<ast::StringLit*>(val_expr)) {
+        if (auto str_lit = dynamic_cast<ast::StringLit *>(val_expr)) {
             Value v;
             v.set_str(str_lit->val);
             return v;
@@ -39,13 +38,13 @@ inline Value evaluate_expr(ast::Expr* expr, const TabMeta& tab_meta, const RmRec
         throw InternalError("Unsupported literal type in expression.");
     }
 
-    if (auto col_expr = dynamic_cast<ast::Col*>(expr)) {
+    if (auto col_expr = dynamic_cast<ast::Col *>(expr)) {
         auto col_meta = tab_meta.get_col(col_expr->col_name);
         Value v(col_meta->type, record->data + col_meta->offset, col_meta->len);
         return v;
     }
 
-    if (auto arith_expr = dynamic_cast<ast::ArithExpr*>(expr)) {
+    if (auto arith_expr = dynamic_cast<ast::ArithExpr *>(expr)) {
         Value left_val = evaluate_expr(arith_expr->left.get(), tab_meta, record);
         Value right_val = evaluate_expr(arith_expr->right.get(), tab_meta, record);
 
@@ -113,7 +112,7 @@ class UpdateExecutor : public AbstractExecutor {
                    std::vector<Condition> conds, std::vector<Rid> rids, Context *context) {
         sm_manager_ = sm_manager;
         tab_name_ = tab_name;
-        set_clauses_ = std::move(set_clauses); // 存储AST set_clauses
+        set_clauses_ = std::move(set_clauses);  // 存储AST set_clauses
         tab_ = sm_manager_->db_.get_table(tab_name);
         fh_ = sm_manager_->fhs_.at(tab_name).get();
         conds_ = conds;
@@ -125,7 +124,7 @@ class UpdateExecutor : public AbstractExecutor {
         if (!context_->lock_mgr_->lock_exclusive_on_table(context_->txn_, fh_->GetFd())) {
             throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
         }
-        
+
         for (auto &it : rids_) {
             auto record = fh_->get_record(it, context_);
             RmRecord updateRecord(record->size);
@@ -142,11 +141,10 @@ class UpdateExecutor : public AbstractExecutor {
                 if (col_meta->type != new_val.type) {
                     if ((col_meta->type == TYPE_INT && new_val.type == TYPE_FLOAT) ||
                         (col_meta->type == TYPE_FLOAT && new_val.type == TYPE_INT)) {
-                        
-                        if(col_meta->type == TYPE_INT) {
+                        if (col_meta->type == TYPE_INT) {
                             int val_to_write = new_val.get_int();
                             memcpy(newItem.get() + col_meta->offset, &val_to_write, col_meta->len);
-                        } else { 
+                        } else {
                             float val_to_write = new_val.get_float();
                             memcpy(newItem.get() + col_meta->offset, &val_to_write, col_meta->len);
                         }
@@ -169,7 +167,9 @@ class UpdateExecutor : public AbstractExecutor {
                     p += indexItem.cols[i].len;
                 }
                 indexHandler->delete_entry(key, context_->txn_);
+                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, key, indexItem.col_tot_len));
                 indexHandler->insert_entry(key, it, context_->txn_);
+                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, it, key, indexItem.col_tot_len));
             }
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(
@@ -211,6 +211,8 @@ class UpdateExecutor : public AbstractExecutor {
                     p += indexItem.cols[i].len;
                 }
                 indexHandler->insert_entry(key, it, context_->txn_);
+                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, it, key, indexItem.col_tot_len));
+
             }
         }
         return nullptr;
