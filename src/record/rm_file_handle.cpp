@@ -49,18 +49,24 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
                         return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
                     }
                 }
-                // 如果不是当前事务的修改，且版本链正在进行中，则跳过版本链
-                // 检查记录是否存在，如果存在则返回当前记录
-                // 这样可以看到其他已提交事务的修改
-                if (Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
-                    return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
-                } else {
-                    return nullptr;
-                }
+                
+                // 如果不是当前事务的修改，且版本链正在进行中，说明有其他事务正在修改
+                // 在快照隔离中，未提交的事务修改对其他事务不可见
+                // 需要跳过正在进行中的版本，从更早的版本开始查找
+                // 直接跳过当前正在进行的版本，从版本链的前一个版本开始遍历
             }
             
             // 遍历版本链，寻找对当前事务可见的版本
             auto current_link = version_link->prev_;
+            
+            // 如果版本链正在进行中且不是当前事务的修改，需要跳过当前版本
+            if (version_link->in_progress_ && current_link.IsValid()) {
+                auto undo_log = context->txn_mgr_->GetUndoLogOptional(current_link);
+                if (undo_log.has_value() && current_link.prev_txn_ != context->txn_->get_transaction_id()) {
+                    // 跳过正在进行中的版本，从更早的版本开始
+                    current_link = undo_log->prev_version_;
+                }
+            }
             
             while (current_link.IsValid()) {
                 auto undo_log = context->txn_mgr_->GetUndoLogOptional(current_link);
