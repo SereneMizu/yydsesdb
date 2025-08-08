@@ -16,6 +16,7 @@ See the Mulan PSL v2 for more details. */
 #include "system/sm.h"
 #include "common/common.h"
 #include "parser/ast.h"
+#include "transaction/txn_defs.h"
 
 
 inline Value evaluate_expr(ast::Expr* expr, const TabMeta& tab_meta, const RmRecord* record) {
@@ -120,6 +121,11 @@ class UpdateExecutor : public AbstractExecutor {
         context_ = context;
     }
     std::unique_ptr<RmRecord> Next() override {
+        // 2PL: 在修改表数据前申请排他锁
+        if (!context_->lock_mgr_->lock_exclusive_on_table(context_->txn_, fh_->GetFd())) {
+            throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+        }
+        
         for (auto &it : rids_) {
             auto record = fh_->get_record(it, context_);
             RmRecord updateRecord(record->size);

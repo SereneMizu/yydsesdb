@@ -32,7 +32,7 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
         txn_id_t new_txn_id = next_txn_id_.fetch_add(1);
         txn = new Transaction(new_txn_id);
         txn->set_txn_mode(true);
-        txn->set_state(TransactionState::GROWING);
+        txn->set_state(TransactionState::DEFAULT);
         txn->set_start_ts(next_timestamp_.fetch_add(1));
     }
     txn_map[txn->get_transaction_id()] = txn;

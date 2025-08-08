@@ -8,13 +8,14 @@
 // MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 // See the Mulan PSL v2 for more details. */
 
-// #pragma once
+#pragma once
 
-// #include "execution_defs.h"
-// #include "execution_manager.h"
-// #include "executor_abstract.h"
-// #include "index/ix.h"
-// #include "system/sm.h"
+#include "execution_defs.h"
+#include "execution_manager.h"
+#include "executor_abstract.h"
+#include "index/ix.h"
+#include "system/sm.h"
+#include "transaction/txn_defs.h"
 
 class IndexScanExecutor : public AbstractExecutor {
    private:
@@ -152,6 +153,11 @@ class IndexScanExecutor : public AbstractExecutor {
         return result;
     }
     void beginTuple() override {
+        // 2PL: 在读取表数据前申请共享锁
+        if (!context_->lock_mgr_->lock_shared_on_table(context_->txn_, fh_->GetFd())) {
+            throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+        }
+        
         RmRecord lowKey(index_meta_.col_tot_len), highKey(index_meta_.col_tot_len);
 
         size_t offset = 0;

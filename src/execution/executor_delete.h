@@ -14,6 +14,7 @@ See the Mulan PSL v2 for more details. */
 #include "executor_abstract.h"
 #include "index/ix.h"
 #include "system/sm.h"
+#include "transaction/txn_defs.h"
 
 class DeleteExecutor : public AbstractExecutor {
    private:
@@ -37,6 +38,11 @@ class DeleteExecutor : public AbstractExecutor {
     }
 
     std::unique_ptr<RmRecord> Next() override {
+        // 2PL: 在修改表数据前申请排他锁
+        if (!context_->lock_mgr_->lock_exclusive_on_table(context_->txn_, fh_->GetFd())) {
+            throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+        }
+        
         for (auto it : rids_) {
             auto ridRecord = fh_->get_record(it, context_);
             RmRecord delete_record(ridRecord->size);

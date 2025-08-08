@@ -15,6 +15,7 @@ See the Mulan PSL v2 for more details. */
 #include "executor_abstract.h"
 #include "index/ix.h"
 #include "system/sm.h"
+#include "transaction/txn_defs.h"
 
 class SeqScanExecutor : public AbstractExecutor {
    private:
@@ -65,6 +66,11 @@ class SeqScanExecutor : public AbstractExecutor {
         return judgeOperator(change, cond);
     }
     void beginTuple() override {
+        // 2PL: 在读取表数据前申请共享锁
+        if (!context_->lock_mgr_->lock_shared_on_table(context_->txn_, fh_->GetFd())) {
+            throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+        }
+        
         scan_ = std::make_unique<RmScan>(fh_);
         if (scan_->is_end()) {
             return;
