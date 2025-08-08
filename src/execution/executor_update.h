@@ -153,62 +153,60 @@ class UpdateExecutor : public AbstractExecutor {
                     memcpy(newItem.get() + col_meta->offset, new_val.raw->data, col_meta->len);
                 }
             }
-            // 更新索引：先检查唯一性约束，然后删除旧索引，插入新索引
+            for (auto &indexItem : tab_.indexes) {
+                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                int length = indexItem.col_tot_len;
+                char key[length];
+                char *p = key;
+                for (int i = 0; i < indexItem.col_num; i++) {
+                    const char *move = record->data + indexItem.cols[i].offset;
+                    memcpy(p, move, indexItem.cols[i].len);
+                    p += indexItem.cols[i].len;
+                }
+                indexHandler->delete_entry(key, context_->txn_);
+                indexHandler->insert_entry(key, it, context_->txn_);
+            }
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(
                     sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-
-                // 构建新记录的索引键
-                char *new_key = new char[indexItem.col_tot_len];
-                size_t offset = 0;
+                int length = indexItem.col_tot_len;
+                char key[length];
+                char *p = key;
                 for (int i = 0; i < indexItem.col_num; i++) {
-                    memcpy(new_key + offset, newItem.get() + indexItem.cols[i].offset, indexItem.cols[i].len);
-                    offset += indexItem.cols[i].len;
+                    const char *move = newItem.get() + indexItem.cols[i].offset;
+                    memcpy(p, move, indexItem.cols[i].len);
+                    p += indexItem.cols[i].len;
                 }
 
-                // 构建旧记录的索引键
-                char *old_key = new char[indexItem.col_tot_len];
-                size_t old_offset = 0;
-                for (int i = 0; i < indexItem.col_num; i++) {
-                    memcpy(old_key + old_offset, record->data + indexItem.cols[i].offset, indexItem.cols[i].len);
-                    old_offset += indexItem.cols[i].len;
-                }
-
-                // 如果新旧索引键相同，跳过索引更新操作
-                if (memcmp(new_key, old_key, indexItem.col_tot_len) == 0) {
-                    delete[] new_key;
-                    delete[] old_key;
-                    continue;
-                }
-
-                // 检查唯一性约束
                 std::vector<Rid> exists;
-                if (indexHandler->get_value(new_key, &exists, context_->txn_)) {
+                if (indexHandler->get_value(key, &exists, context_->txn_)) {
+                    bool conflict = false;
                     for (auto &rid : exists) {
                         if (!(rid == it)) {
-                            delete[] new_key;
-                            delete[] old_key;
-                            throw RMDBError("index already exists");
+                            conflict = true;
+                            break;
                         }
                     }
+                    if (conflict) {
+                        throw RMDBError("index is exist");
+                    }
                 }
-
-
-                // 删除旧索引项
-                indexHandler->delete_entry(old_key, context_->txn_);
-                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, old_key, indexItem.col_tot_len));
-                // 插入新索引项
-                indexHandler->insert_entry(new_key, it, context_->txn_);
-                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, it, new_key, indexItem.col_tot_len));
-
-                delete[] old_key;
-                delete[] new_key;
             }
             fh_->update_record(it, newItem.get(), context_);
             // 事务
-            RmRecord newRecord(record->size);
-            memcpy(newRecord.data, newItem.get(), record->size);
             context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
+            for (auto &indexItem : tab_.indexes) {
+                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                int length = indexItem.col_tot_len;
+                char key[length];
+                char *p = key;
+                for (int i = 0; i < indexItem.col_num; i++) {
+                    const char *move = newItem.get() + indexItem.cols[i].offset;
+                    memcpy(p, move, indexItem.cols[i].len);
+                    p += indexItem.cols[i].len;
+                }
+                indexHandler->insert_entry(key, it, context_->txn_);
+            }
         }
         return nullptr;
     }
