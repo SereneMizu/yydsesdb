@@ -35,6 +35,7 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
         txn->set_state(TransactionState::DEFAULT);
         txn->set_start_ts(next_timestamp_.fetch_add(1));
     }
+    std::unique_lock<std::mutex> lock(latch_);
     txn_map[txn->get_transaction_id()] = txn;
     return txn;
 }
