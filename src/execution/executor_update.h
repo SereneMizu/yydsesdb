@@ -137,6 +137,10 @@ class UpdateExecutor : public AbstractExecutor {
 
         for (auto &it : rids_) {
             auto record = fh_->get_record(it, context_);
+            // 检查记录是否存在，如果为空则跳过
+            if (record == nullptr) {
+                continue;
+            }
             RmRecord updateRecord(record->size);
             memcpy(updateRecord.data, record->data, record->size);
             std::unique_ptr<char[]> newItem(new char[record->size]);

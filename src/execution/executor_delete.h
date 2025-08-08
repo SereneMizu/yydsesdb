@@ -55,6 +55,10 @@ class DeleteExecutor : public AbstractExecutor {
 
         for (auto it : rids_) {
             auto ridRecord = fh_->get_record(it, context_);
+            // 检查记录是否存在，如果为空则跳过
+            if (ridRecord == nullptr) {
+                continue;
+            }
             RmRecord delete_record(ridRecord->size);
             memcpy(delete_record.data, ridRecord->data, ridRecord->size);
             // 留了加索引相关的位置
