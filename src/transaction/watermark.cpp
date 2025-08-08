@@ -12,8 +12,40 @@ See the Mulan PSL v2 for more details. */
 
 
 auto Watermark::AddTxn(timestamp_t read_ts) -> void {
+    current_reads_[read_ts]++;
+    // 更新水位线为最小的读时间戳
+    if (current_reads_.empty()) {
+        watermark_ = commit_ts_;
+    } else {
+        watermark_ = current_reads_.begin()->first;
+    }
 }
 
 auto Watermark::RemoveTxn(timestamp_t read_ts) -> void {
+    auto iter = current_reads_.find(read_ts);
+    if (iter != current_reads_.end()) {
+        iter->second--;
+        if (iter->second == 0) {
+            current_reads_.erase(iter);
+        }
+    }
+    
+    // 更新水位线
+    if (current_reads_.empty()) {
+        watermark_ = commit_ts_;
+    } else {
+        watermark_ = current_reads_.begin()->first;
+    }
+}
 
+void Watermark::UpdateCommitTs(timestamp_t commit_ts) {
+    commit_ts_ = commit_ts;
+    // 如果没有活跃的读事务，水位线更新为最新的提交时间戳
+    if (current_reads_.empty()) {
+        watermark_ = commit_ts_;
+    }
+}
+
+timestamp_t Watermark::GetWatermark() {
+    return watermark_;
 }

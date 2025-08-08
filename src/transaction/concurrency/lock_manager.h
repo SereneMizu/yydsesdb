@@ -14,6 +14,10 @@ See the Mulan PSL v2 for more details. */
 #include <condition_variable>
 #include "transaction/transaction.h"
 
+// 前向声明
+class TransactionManager;
+enum class ConcurrencyMode;
+
 static const std::string GroupLockModeStr[10] = {"NON_LOCK", "IS", "IX", "S", "X", "SIX"};
 
 class LockManager {
@@ -43,9 +47,15 @@ class LockManager {
     };
 
 public:
-    LockManager() {}
+    LockManager() : txn_manager_(nullptr) {}
+    
+    LockManager(TransactionManager* txn_manager) : txn_manager_(txn_manager) {}
 
     ~LockManager() {}
+    
+    void set_transaction_manager(TransactionManager* txn_manager) {
+        txn_manager_ = txn_manager;
+    }
 
     bool lock_shared_on_record(Transaction* txn, const Rid& rid, int tab_fd);
 
@@ -64,4 +74,5 @@ public:
 private:
     std::mutex latch_;      // 用于锁表的并发
     std::unordered_map<LockDataId, LockRequestQueue> lock_table_;   // 全局锁表
+    TransactionManager* txn_manager_;   // 事务管理器指针
 };

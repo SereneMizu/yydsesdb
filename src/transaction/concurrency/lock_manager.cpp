@@ -10,6 +10,8 @@ See the Mulan PSL v2 for more details. */
 
 #include "lock_manager.h"
 
+#include "transaction/transaction_manager.h"
+
 /**
  * @description: 申请行级共享锁
  * @return {bool} 加锁是否成功
@@ -18,7 +20,38 @@ See the Mulan PSL v2 for more details. */
  * @param {int} tab_fd
  */
 bool LockManager::lock_shared_on_record(Transaction* txn, const Rid& rid, int tab_fd) {
-    return true;
+    // MV2PL模式下需要真正的行级锁
+    LockDataId lock_data_id(tab_fd, rid, LockDataType::RECORD);
+
+    std::unique_lock<std::mutex> lock(latch_);
+
+    // 检查事务是否已经持有该记录的锁
+    auto lock_set = txn->get_lock_set();
+    if (lock_set->find(lock_data_id) != lock_set->end()) {
+        return true;
+    }
+
+    // 获取或创建该记录的锁请求队列
+    auto& lock_request_queue = lock_table_[lock_data_id];
+
+    // 检查是否可以立即获得锁（共享锁与共享锁兼容）
+    bool can_grant = (lock_request_queue.group_lock_mode_ == GroupLockMode::NON_LOCK ||
+                      lock_request_queue.group_lock_mode_ == GroupLockMode::S);
+
+    if (can_grant) {
+        LockRequest lock_request(txn->get_transaction_id(), LockMode::SHARED);
+        lock_request.granted_ = true;
+        lock_request_queue.request_queue_.push_back(lock_request);
+
+        if (lock_request_queue.group_lock_mode_ == GroupLockMode::NON_LOCK) {
+            lock_request_queue.group_lock_mode_ = GroupLockMode::S;
+        }
+
+        lock_set->insert(lock_data_id);
+        return true;
+    } else {
+        return false;  // no-wait策略
+    }
 }
 
 /**
@@ -29,7 +62,36 @@ bool LockManager::lock_shared_on_record(Transaction* txn, const Rid& rid, int ta
  * @param {int} tab_fd 记录所在的表的fd
  */
 bool LockManager::lock_exclusive_on_record(Transaction* txn, const Rid& rid, int tab_fd) {
-    return true;
+    // MV2PL模式下需要真正的行级锁
+    LockDataId lock_data_id(tab_fd, rid, LockDataType::RECORD);
+
+    std::unique_lock<std::mutex> lock(latch_);
+
+    // 检查事务是否已经持有该记录的锁
+    auto lock_set = txn->get_lock_set();
+    if (lock_set->find(lock_data_id) != lock_set->end()) {
+        return true;
+    }
+
+    // 获取或创建该记录的锁请求队列
+    auto& lock_request_queue = lock_table_[lock_data_id];
+
+    // 检查是否可以立即获得锁（排他锁与所有锁都不兼容）
+    bool can_grant = (lock_request_queue.group_lock_mode_ == GroupLockMode::NON_LOCK &&
+                      lock_request_queue.request_queue_.empty());
+
+    if (can_grant) {
+        LockRequest lock_request(txn->get_transaction_id(), LockMode::EXCLUSIVE);
+        lock_request.granted_ = true;
+        lock_request_queue.request_queue_.push_back(lock_request);
+
+        lock_request_queue.group_lock_mode_ = GroupLockMode::X;
+
+        lock_set->insert(lock_data_id);
+        return true;
+    } else {
+        return false;  // no-wait策略
+    }
 }
 
 /**
@@ -66,7 +128,7 @@ bool LockManager::lock_shared_on_table(Transaction* txn, int tab_fd) {
     // 创建锁请求
     LockRequest lock_request(txn->get_transaction_id(), LockMode::SHARED);
 
-    if (can_grant && lock_request_queue.request_queue_.empty()) {
+    if (can_grant) {
         // 可以立即获得锁
         lock_request.granted_ = true;
         lock_request_queue.request_queue_.push_back(lock_request);

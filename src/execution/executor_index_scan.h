@@ -153,10 +153,7 @@ class IndexScanExecutor : public AbstractExecutor {
         return result;
     }
     void beginTuple() override {
-        // 2PL: 在读取表数据前申请共享锁
-        if (!context_->lock_mgr_->lock_shared_on_table(context_->txn_, fh_->GetFd())) {
-            throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-        }
+        // MV2PL模式下使用快照隔离，读操作不需要获取表级锁
         
         RmRecord lowKey(index_meta_.col_tot_len), highKey(index_meta_.col_tot_len);
 

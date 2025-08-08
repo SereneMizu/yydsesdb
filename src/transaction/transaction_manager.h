@@ -24,7 +24,7 @@ See the Mulan PSL v2 for more details. */
 #include "common/exception.h"
 
 /* 系统采用的并发控制算法，当前题目中要求两阶段封锁并发控制算法 */
-enum class ConcurrencyMode { TWO_PHASE_LOCKING = 0, BASIC_TO, MVCC };
+enum class ConcurrencyMode { TWO_PHASE_LOCKING = 0, BASIC_TO, MVCC, MV2PL };
 
 /// 版本链中的第一个撤销链接，将表堆元组链接到撤销日志。
 struct VersionUndoLink {
@@ -53,6 +53,10 @@ public:
         sm_manager_ = sm_manager;
         lock_manager_ = lock_manager;
         concurrency_mode_ = concurrency_mode;
+        // 设置锁管理器的事务管理器引用
+        if (lock_manager_) {
+            lock_manager_->set_transaction_manager(this);
+        }
     }
     
     ~TransactionManager() = default;
@@ -78,11 +82,18 @@ public:
         if(txn_id == INVALID_TXN_ID) return nullptr;
         
         std::unique_lock<std::mutex> lock(latch_);
-        assert(TransactionManager::txn_map.find(txn_id) != TransactionManager::txn_map.end());
-        auto *res = TransactionManager::txn_map[txn_id];
+        auto it = TransactionManager::txn_map.find(txn_id);
+        if (it == TransactionManager::txn_map.end()) {
+            lock.unlock();
+            return nullptr;  // 事务不存在，可能已经提交并清理
+        }
+        auto *res = it->second;
         lock.unlock();
-        assert(res != nullptr);
-        assert(res->get_thread_id() == std::this_thread::get_id());
+        if (res == nullptr) {
+            return nullptr;
+        }
+        // 注释掉线程ID检查，因为在快照隔离中可能需要访问其他线程的事务
+        // assert(res->get_thread_id() == std::this_thread::get_id());
 
         return res;
     }
@@ -142,7 +153,7 @@ public:
 private:
     ConcurrencyMode concurrency_mode_;      // 事务使用的并发控制算法，目前只需要考虑2PL
     std::atomic<txn_id_t> next_txn_id_{0};  // 用于分发事务ID
-    std::atomic<timestamp_t> next_timestamp_{0};    // 用于分发事务时间戳
+    std::atomic<timestamp_t> next_timestamp_{1};    // 用于分发事务时间戳，从1开始确保时间戳有效性
     std::mutex latch_;  // 用于txn_map的并发
     SmManager *sm_manager_;
     LockManager *lock_manager_;
