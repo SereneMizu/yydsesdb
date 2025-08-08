@@ -117,7 +117,7 @@ bool LockManager::lock_exclusive_on_table(Transaction* txn, int tab_fd) {
     }
 
     // 创建锁请求
-    LockRequest lock_request(txn->get_transaction_id(), LockMode::EXLUCSIVE);
+    LockRequest lock_request(txn->get_transaction_id(), LockMode::EXCLUSIVE);
 
     if (can_grant && lock_request_queue.request_queue_.empty()) {
         // 可以立即获得锁
@@ -318,7 +318,7 @@ bool LockManager::unlock(Transaction* txn, LockDataId lock_data_id) {
                     case LockMode::SHARED:
                         request_mode = GroupLockMode::S;
                         break;
-                    case LockMode::EXLUCSIVE:
+                    case LockMode::EXCLUSIVE:
                         request_mode = GroupLockMode::X;
                         break;
                     default:

@@ -75,10 +75,12 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     }
 
     auto lock_set = txn->get_lock_set();
-    for (auto lock_set_it : *lock_set) {
+    // 创建锁集合的副本，避免在遍历时修改原集合导致迭代器失效
+    std::unordered_set<LockDataId> lock_set_copy = *lock_set;
+    for (auto& lock_set_it : lock_set_copy) {
         lock_manager_->unlock(txn, lock_set_it);
     }
-    lock_set->clear();
+    // lock_set在unlock中已经被清空，这里不需要再次清空
 
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::COMMITTED);
@@ -111,10 +113,10 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                 fh->delete_record(write_record->GetRid(), context);
                 // 下面是索引
                 TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
-                for (auto index_it : tab.indexes) {
+                for (auto& index_it : tab.indexes) {
                     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
                     std::vector<char> key;
-                    for (auto col_it : index_it.cols) {
+                    for (auto& col_it : index_it.cols) {
                         key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
                     }
                     ih->delete_entry(key.data(), txn);
@@ -127,10 +129,10 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                 Rid rid = fh->insert_record(write_record_data, context);
                 // 下面是索引
                 TabMeta tab = sm_manager_->db_.get_table(write_record->GetTableName());
-                for (auto index_it : tab.indexes) {
+                for (auto& index_it : tab.indexes) {
                     IxIndexHandle* ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab.name, index_it.cols)).get();
                     std::vector<char> key;
-                    for (auto col_it : index_it.cols) {
+                    for (auto& col_it : index_it.cols) {
                         key.insert(key.end(), write_record_data + col_it.offset, write_record_data + col_it.offset + col_it.len);
                     }
                     ih->insert_entry(key.data(), rid, txn);
@@ -150,10 +152,12 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     }
 
     auto lock_set = txn->get_lock_set();
-    for (auto lock_set_it : *lock_set) {
+    // 创建锁集合的副本，避免在遍历时修改原集合导致迭代器失效
+    std::unordered_set<LockDataId> lock_set_copy = *lock_set;
+    for (auto& lock_set_it : lock_set_copy) {
         lock_manager_->unlock(txn, lock_set_it);
     }
-    lock_set->clear();
+    // lock_set在unlock中已经被清空，这里不需要再次清空
 
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::ABORTED);
