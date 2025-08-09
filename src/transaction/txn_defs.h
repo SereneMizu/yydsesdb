@@ -17,13 +17,23 @@ See the Mulan PSL v2 for more details. */
 #include "record/rm_defs.h"
 
 /* 标识事务状态 */
-enum class TransactionState { DEFAULT, GROWING, SHRINKING, COMMITTED, ABORTED };
+enum class TransactionState { DEFAULT,
+                              GROWING,
+                              SHRINKING,
+                              COMMITTED,
+                              ABORTED };
 
 /* 系统的隔离级别，当前赛题中为可串行化隔离级别 */
-enum class IsolationLevel { READ_UNCOMMITTED, REPEATABLE_READ, READ_COMMITTED, SERIALIZABLE, SNAPSHOT_ISOLATION };
+enum class IsolationLevel { READ_UNCOMMITTED,
+                            REPEATABLE_READ,
+                            READ_COMMITTED,
+                            SERIALIZABLE,
+                            SNAPSHOT_ISOLATION };
 
 /* 事务写操作类型，包括插入、删除、更新三种操作 */
-enum class WType { INSERT_TUPLE = 0, DELETE_TUPLE, UPDATE_TUPLE};
+enum class WType { INSERT_TUPLE = 0,
+                   DELETE_TUPLE,
+                   UPDATE_TUPLE };
 
 /**
  * @brief 事务的写操作记录，用于事务的回滚
@@ -42,21 +52,31 @@ class WriteRecord {
 
     // constructor for insert operation
     WriteRecord(WType wtype, const std::string &tab_name, const Rid &rid)
-        : wtype_(wtype), tab_name_(tab_name), rid_(rid) {}
+        : wtype_(wtype), tab_name_(tab_name), rid_(rid) {
+    }
 
     // constructor for delete & update operation
     WriteRecord(WType wtype, const std::string &tab_name, const Rid &rid, const RmRecord &record)
-        : wtype_(wtype), tab_name_(tab_name), rid_(rid), record_(record) {}
+        : wtype_(wtype), tab_name_(tab_name), rid_(rid), record_(record) {
+    }
 
     ~WriteRecord() = default;
 
-    inline RmRecord &GetRecord() { return record_; }
+    inline RmRecord &GetRecord() {
+        return record_;
+    }
 
-    inline Rid &GetRid() { return rid_; }
+    inline Rid &GetRid() {
+        return rid_;
+    }
 
-    inline WType &GetWriteType() { return wtype_; }
+    inline WType &GetWriteType() {
+        return wtype_;
+    }
 
-    inline std::string &GetTableName() { return tab_name_; }
+    inline std::string &GetTableName() {
+        return tab_name_;
+    }
 
    private:
     WType wtype_;
@@ -122,7 +142,8 @@ class IndexWriteRecord {
 };
 
 /* 多粒度锁，加锁对象的类型，包括记录和表 */
-enum class LockDataType { TABLE = 0, RECORD = 1 };
+enum class LockDataType { TABLE = 0,
+                          RECORD = 1 };
 
 /**
  * @description: 加锁对象的唯一标识
@@ -169,11 +190,15 @@ class LockDataId {
 
 template <>
 struct std::hash<LockDataId> {
-    size_t operator()(const LockDataId &obj) const { return std::hash<int64_t>()(obj.Get()); }
+    size_t operator()(const LockDataId &obj) const {
+        return std::hash<int64_t>()(obj.Get());
+    }
 };
 
 /* 事务回滚原因 */
-enum class AbortReason { LOCK_ON_SHIRINKING = 0, UPGRADE_CONFLICT, DEADLOCK_PREVENTION };
+enum class AbortReason { LOCK_ON_SHIRINKING = 0,
+                         UPGRADE_CONFLICT,
+                         DEADLOCK_PREVENTION };
 
 /* 事务回滚异常，在rmdb.cpp中进行处理 */
 class TransactionAbortException : public std::exception {
@@ -182,10 +207,15 @@ class TransactionAbortException : public std::exception {
 
    public:
     explicit TransactionAbortException(txn_id_t txn_id, AbortReason abort_reason)
-        : txn_id_(txn_id), abort_reason_(abort_reason) {}
+        : txn_id_(txn_id), abort_reason_(abort_reason) {
+    }
 
-    txn_id_t get_transaction_id() { return txn_id_; }
-    AbortReason GetAbortReason() { return abort_reason_; }
+    txn_id_t get_transaction_id() {
+        return txn_id_;
+    }
+    AbortReason GetAbortReason() {
+        return abort_reason_;
+    }
     std::string GetInfo() {
         switch (abort_reason_) {
             case AbortReason::LOCK_ON_SHIRINKING: {
