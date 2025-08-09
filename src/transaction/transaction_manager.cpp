@@ -84,10 +84,10 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // lock_set在unlock中已经被清空，这里不需要再次清空
 
     log_manager->flush_log_to_disk();
-    txn->set_state(TransactionState::COMMITTED);
     
-    // 从全局事务表中移除事务并释放内存
+    // 在锁保护下更新事务状态并从全局事务表中移除
     std::unique_lock<std::mutex> lock(latch_);
+    txn->set_state(TransactionState::COMMITTED);
     txn_map.erase(txn->get_transaction_id());
     lock.unlock();
     // 注释掉delete txn，避免悬空指针问题
@@ -174,10 +174,10 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // lock_set在unlock中已经被清空，这里不需要再次清空
 
     log_manager->flush_log_to_disk();
-    txn->set_state(TransactionState::ABORTED);
     
-    // 从全局事务表中移除事务并释放内存
+    // 在锁保护下更新事务状态并从全局事务表中移除
     std::unique_lock<std::mutex> lock(latch_);
+    txn->set_state(TransactionState::ABORTED);
     txn_map.erase(txn->get_transaction_id());
     lock.unlock();
     // 注释掉delete txn，避免悬空指针问题

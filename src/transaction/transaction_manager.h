@@ -78,23 +78,19 @@ public:
         if(txn_id == INVALID_TXN_ID) return nullptr;
         
         std::unique_lock<std::mutex> lock(latch_);
-        assert(TransactionManager::txn_map.find(txn_id) != TransactionManager::txn_map.end());
-        auto *res = TransactionManager::txn_map[txn_id];
+        auto it = TransactionManager::txn_map.find(txn_id);
+        if (it == TransactionManager::txn_map.end()) {
+            lock.unlock();
+            return nullptr;  // 事务不存在，返回nullptr而不是断言失败
+        }
+        auto *res = it->second;
         lock.unlock();
         assert(res != nullptr);
         assert(res->get_thread_id() == std::this_thread::get_id());
 
         return res;
     }
-    bool delete_transaction(txn_id_t txn_id) {
-        if (txn_id == INVALID_TXN_ID) false;
-        std::unique_lock lock(latch_);
-        if (txn_map.find(txn_id) != txn_map.end()) {
-            delete txn_map[txn_id];
-            txn_map.erase(txn_id);
-        }
-        return true;
-    }
+    
 
     static std::unordered_map<txn_id_t, Transaction *> txn_map;     // 全局事务表，存放事务ID与事务对象的映射关系
     std::shared_mutex txn_map_mutex_;
