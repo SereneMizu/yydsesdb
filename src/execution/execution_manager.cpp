@@ -199,7 +199,6 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
             }
             columns.push_back(col_str);
         }
-        
         rec_printer.print_record(columns, context);
         num_rec++;
 
