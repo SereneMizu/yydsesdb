@@ -46,6 +46,7 @@ struct RmPageHdr {
 
 /* 表中的记录 */
 struct RmRecord {
+    txn_id_t trx_id_;           // creating transaction id
     char* data;  // 记录的数据
     int size;    // 记录的大小
     bool allocated_ = false;    // 是否已经为数据分配空间
@@ -80,6 +81,10 @@ struct RmRecord {
         memcpy(data, data_, size_);
         allocated_ = true;
     }
+
+    txn_id_t get_trx_id() const { return trx_id_; }
+
+    void set_trx_id(txn_id_t trx_id) { trx_id_ = trx_id; }
 
     void SetData(char* data_) {
         memcpy(data, data_, size);
