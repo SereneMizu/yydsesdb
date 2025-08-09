@@ -169,5 +169,4 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
 
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::ABORTED);
-    
 }
