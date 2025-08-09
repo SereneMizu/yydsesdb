@@ -646,12 +646,15 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         
         // 获取记录缓冲区
         char* record_buf;
+        bool from_pool = false;
         if (pool_index < record_pool.size()) {
             record_buf = record_pool[pool_index].get();
+            from_pool = true;
             ++pool_index;
         } else {
             // 池用完了，动态分配
             record_buf = new char[record_size];
+            from_pool = false;
         }
         
         memset(record_buf, 0, record_size);
@@ -756,7 +759,7 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         }
         
         if (conversion_error) {
-            if (pool_index <= record_pool.size()) {
+            if (from_pool) {
                 --pool_index; // 归还到池中
             } else {
                 delete[] record_buf;
@@ -783,7 +786,7 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
                 index_handles[idx_num]->insert_entry(key, rid, nullptr);
             }
         } catch (const std::exception &e) {
-            if (pool_index <= record_pool.size()) {
+            if (from_pool) {
                 --pool_index;
             } else {
                 delete[] record_buf;
@@ -793,7 +796,7 @@ void SmManager::load_data(const std::string &tab_name, const std::string &path) 
         }
         
         // 归还缓冲区到池中
-        if (pool_index <= record_pool.size()) {
+        if (from_pool) {
             --pool_index;
         } else {
             delete[] record_buf;

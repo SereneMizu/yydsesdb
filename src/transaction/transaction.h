@@ -70,7 +70,16 @@ class Transaction {
         thread_id_ = std::this_thread::get_id();
     }
 
-    ~Transaction() = default;
+    ~Transaction() {
+        // 释放undo_logs中的tuple_test_指针
+        // 注意：write_set和index_write_set中的指针应该在commit/abort中释放
+        for (auto& undo_log : undo_logs_) {
+            if (undo_log.tuple_test_ != nullptr) {
+                delete undo_log.tuple_test_;
+                undo_log.tuple_test_ = nullptr;
+            }
+        }
+    }
 
     inline txn_id_t get_transaction_id() {
         return txn_id_;
