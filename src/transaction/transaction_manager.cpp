@@ -438,18 +438,18 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
         RmFileHandle* fh = sm_manager_->fhs_.at(write_record->GetTableName()).get();
         switch (write_record->GetWriteType()) {
             case WType::INSERT_TUPLE: {
-                // 回滚插入
-                fh->delete_record(write_record->GetRid(), context);
+                // 回滚插入 - 传递nullptr避免MVCC版本链创建
+                fh->delete_record(write_record->GetRid(), nullptr);
                 break;
             }
             case WType::DELETE_TUPLE: {
-                // 回滚删除
-                fh->insert_record(write_record_data, context);
+                // 回滚删除 - 直接物理插入记录到原位置
+                fh->insert_record(write_record->GetRid(), write_record_data);
                 break;
             }
             case WType::UPDATE_TUPLE: {
-                // 回滚更新
-                fh->update_record(write_record->GetRid(), write_record_data, context);
+                // 回滚更新 - 传递nullptr避免MVCC版本链创建
+                fh->update_record(write_record->GetRid(), write_record_data, nullptr);
                 break;
             }
         }
@@ -514,7 +514,6 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
         }
     }
 
-    log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::ABORTED);
 
     // 注意：不从txn_map中移除已中止的事务，因为快照隔离需要根据事务状态判断版本可见性
