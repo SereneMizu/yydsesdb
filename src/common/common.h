@@ -329,22 +329,6 @@ struct Value {
         }
         return result;
     }
-    bool operator==(const Value& other) const {
-        if (type != other.type) {
-            return false;
-        }
-        switch (type) {
-            case TYPE_INT:
-                return int_val == other.int_val;
-            case TYPE_FLOAT:
-                return float_val == other.float_val;
-            case TYPE_STRING:
-                return str_val == other.str_val;
-            case TYPE_NONE:
-                throw InternalError("Unknown type Error");
-        }
-        return false;
-    }
 };
 
 struct AggrValue : public Value {

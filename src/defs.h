@@ -28,13 +28,6 @@ std::istream &operator>>(std::istream &is, T &enum_val) {
     enum_val = static_cast<T>(int_val);
     return is;
 }
-inline bool checkType(ColType lhs, ColType rhs) {
-    if ((lhs == TYPE_FLOAT && rhs == TYPE_INT) || (lhs == TYPE_INT && rhs == TYPE_FLOAT)) {
-        return true;
-    } else {
-        return lhs == rhs;
-    }
-}
 struct Rid {
     int page_no;
     int slot_no;
@@ -53,6 +46,14 @@ struct Rid {
 enum ColType {
     TYPE_INT, TYPE_FLOAT, TYPE_STRING, TYPE_NONE
 };
+
+inline bool checkType(ColType lhs, ColType rhs) {
+    if ((lhs == TYPE_FLOAT && rhs == TYPE_INT) || (lhs == TYPE_INT && rhs == TYPE_FLOAT)) {
+        return true;
+    } else {
+        return lhs == rhs;
+    }
+}
 
 inline std::string coltype2str(ColType type) {
     std::map<ColType, std::string> m = {
