@@ -59,7 +59,11 @@ class DeleteExecutor : public AbstractExecutor {
                     p += indexItem.cols[i].len;
                 }
                 indexHandler->delete_entry(key, context_->txn_);
-                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record, key, indexItem.col_tot_len));
+                // 创建key的副本以避免栈变量被引用
+                char* key_copy = new char[indexItem.col_tot_len];
+                memcpy(key_copy, key, indexItem.col_tot_len);
+                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record, key_copy, indexItem.col_tot_len));
+                delete[] key_copy;  // 立即释放副本，因为IndexWriteRecord应该会复制数据
             }
             fh_->delete_record(it, context_);
             // 事务

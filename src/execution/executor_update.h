@@ -167,9 +167,17 @@ class UpdateExecutor : public AbstractExecutor {
                     p += indexItem.cols[i].len;
                 }
                 indexHandler->delete_entry(key, context_->txn_);
-                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, key, indexItem.col_tot_len));
+                // 创建key的副本以避免栈变量被引用
+                char* key_copy = new char[indexItem.col_tot_len];
+                memcpy(key_copy, key, indexItem.col_tot_len);
+                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, key_copy, indexItem.col_tot_len));
+                delete[] key_copy;
+                
                 indexHandler->insert_entry(key, it, context_->txn_);
-                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, it, key, indexItem.col_tot_len));
+                key_copy = new char[indexItem.col_tot_len];
+                memcpy(key_copy, key, indexItem.col_tot_len);
+                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, it, key_copy, indexItem.col_tot_len));
+                delete[] key_copy;
             }
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(
@@ -211,7 +219,11 @@ class UpdateExecutor : public AbstractExecutor {
                     p += indexItem.cols[i].len;
                 }
                 indexHandler->insert_entry(key, it, context_->txn_);
-                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, it, key, indexItem.col_tot_len));
+                // 创建key的副本以避免栈变量被引用
+                char* key_copy = new char[indexItem.col_tot_len];
+                memcpy(key_copy, key, indexItem.col_tot_len);
+                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, it, key_copy, indexItem.col_tot_len));
+                delete[] key_copy;
 
             }
         }

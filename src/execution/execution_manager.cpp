@@ -168,6 +168,9 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
     std::fstream outfile;
     if (write_position_output) {
         outfile.open("output.txt", std::ios::out | std::ios::app);
+        if (!outfile.is_open()) {
+            throw InternalError("Failed to open output.txt for writing");
+        }
         outfile << "|";
         for (int i = 0; i < captions.size(); ++i) {
             outfile << " " << captions[i] << " |";
@@ -210,7 +213,7 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
             outfile << "\n";
         }
     }
-    if (write_position_output) {
+    if (write_position_output && outfile.is_open()) {
         outfile.close();
     }
     // Print footer into buffer

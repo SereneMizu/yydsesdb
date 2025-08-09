@@ -86,16 +86,18 @@ class AbstractExecutor {
             }
         }
         if (left_t == ColType::TYPE_INT && right_t == ColType::TYPE_FLOAT) {
-            char *left_float_buf = new char[sizeof(float)];
-            *(float *)left_float_buf = static_cast<float>(*(int *)left);
+            // 使用栈分配避免内存泄漏风险
+            float left_float_val = static_cast<float>(*(int *)left);
+            char left_float_buf[sizeof(float)];
+            *(float *)left_float_buf = left_float_val;
             cmp = ix_compare(left_float_buf, right, right_t, leftCol.len);
-            delete[] left_float_buf;
         } 
         else if (left_t == ColType::TYPE_FLOAT && right_t == ColType::TYPE_INT) {
-            char *right_float_buf = new char[sizeof(float)];
-            *(float *)right_float_buf = static_cast<float>(*(int *)right);
+            // 使用栈分配避免内存泄漏风险
+            float right_float_val = static_cast<float>(*(int *)right);
+            char right_float_buf[sizeof(float)];
+            *(float *)right_float_buf = right_float_val;
             cmp = ix_compare(left, right_float_buf, left_t, leftCol.len);
-            delete[] right_float_buf;
         }
         else {
             cmp = ix_compare(left, right, right_t, leftCol.len);
