@@ -154,28 +154,86 @@ class IndexScanExecutor : public AbstractExecutor {
     void beginTuple() override {
         RmRecord lowKey(index_meta_.col_tot_len), highKey(index_meta_.col_tot_len);
 
+        // 按索引列顺序构建查询键值，遵循联合索引前缀匹配原理
         size_t offset = 0;
-        for (const auto &col : index_meta_.cols) {
-            Value high = create_bound_value(col.type, true, col.len);
-            Value low = create_bound_value(col.type, false, col.len);
-            for (auto cond : fed_conds_) {
-                if (cond.lhs_col.col_name == col.name && cond.is_rhs_val) {
-                    TabCol rightCol;
-                    rightCol.col_name = cond.lhs_col.col_name;
-                    rightCol.tab_name = tab_name_;
-                    auto rightColMeta = get_col(cols_, rightCol);
-                    if (cond.op == OP_EQ) {
-                        if (ix_compare(cond.rhs_val.raw->data, low.raw->data, rightColMeta->type, col.len) == 1) low = cond.rhs_val;
-                        if (ix_compare(cond.rhs_val.raw->data, high.raw->data, rightColMeta->type, col.len) == -1) high = cond.rhs_val;
-                    } else if (cond.op == OP_GT || cond.op == OP_GE) {
-                        if (ix_compare(cond.rhs_val.raw->data, low.raw->data, rightColMeta->type, col.len) == 1) low = cond.rhs_val;
-                    } else if (cond.op == OP_LT || cond.op == OP_LE) {
-                        if (ix_compare(cond.rhs_val.raw->data, high.raw->data, rightColMeta->type, col.len) == -1) high = cond.rhs_val;
-                    }
+        bool has_range_condition = false;
+        
+        for (size_t i = 0; i < index_meta_.cols.size() && !has_range_condition; ++i) {
+            const auto &col = index_meta_.cols[i];
+            
+            // 查找该列的等值条件
+            bool found_eq = false;
+            Value eq_value;
+            
+            for (const auto &cond : fed_conds_) {
+                if (cond.lhs_col.col_name == col.name && cond.is_rhs_val && cond.op == OP_EQ) {
+                    eq_value = cond.rhs_val;
+                    found_eq = true;
+                    break;
                 }
             }
-            memcpy(highKey.data + offset, high.raw->data, col.len);
-            memcpy(lowKey.data + offset, low.raw->data, col.len);
+            
+            if (found_eq) {
+                // 等值条件：low和high都设为相同值，继续处理下一列
+                memcpy(lowKey.data + offset, eq_value.raw->data, col.len);
+                memcpy(highKey.data + offset, eq_value.raw->data, col.len);
+            } else {
+                // 查找范围条件
+                Value low_val = create_bound_value(col.type, false, col.len);
+                Value high_val = create_bound_value(col.type, true, col.len);
+                bool found_range = false;
+                
+                for (const auto &cond : fed_conds_) {
+                    if (cond.lhs_col.col_name == col.name && cond.is_rhs_val) {
+                        TabCol rightCol;
+                        rightCol.col_name = cond.lhs_col.col_name;
+                        rightCol.tab_name = tab_name_;
+                        auto rightColMeta = get_col(cols_, rightCol);
+                        
+                        if (cond.op == OP_GT || cond.op == OP_GE) {
+                            if (ix_compare(cond.rhs_val.raw->data, low_val.raw->data, rightColMeta->type, col.len) == 1) {
+                                low_val = cond.rhs_val;
+                                found_range = true;
+                            }
+                        } else if (cond.op == OP_LT || cond.op == OP_LE) {
+                            if (ix_compare(cond.rhs_val.raw->data, high_val.raw->data, rightColMeta->type, col.len) == -1) {
+                                high_val = cond.rhs_val;
+                                found_range = true;
+                            }
+                        }
+                    }
+                }
+                
+                memcpy(lowKey.data + offset, low_val.raw->data, col.len);
+                memcpy(highKey.data + offset, high_val.raw->data, col.len);
+                
+                if (found_range) {
+                    has_range_condition = true;
+                    // 遇到范围条件后，后续列设为极值
+                    offset += col.len;
+                    for (size_t j = i + 1; j < index_meta_.cols.size(); ++j) {
+                        const auto &next_col = index_meta_.cols[j];
+                        Value min_val = create_bound_value(next_col.type, false, next_col.len);
+                        Value max_val = create_bound_value(next_col.type, true, next_col.len);
+                        memcpy(lowKey.data + offset, min_val.raw->data, next_col.len);
+                        memcpy(highKey.data + offset, max_val.raw->data, next_col.len);
+                        offset += next_col.len;
+                    }
+                    break;
+                } else {
+                    // 没有找到该列的条件，后续列都设为极值
+                    for (size_t j = i + 1; j < index_meta_.cols.size(); ++j) {
+                        const auto &next_col = index_meta_.cols[j];
+                        Value min_val = create_bound_value(next_col.type, false, next_col.len);
+                        Value max_val = create_bound_value(next_col.type, true, next_col.len);
+                        offset += next_col.len;
+                        memcpy(lowKey.data + offset, min_val.raw->data, next_col.len);
+                        memcpy(highKey.data + offset, max_val.raw->data, next_col.len);
+                    }
+                    break;
+                }
+            }
+            
             offset += col.len;
         }
         auto ih_ = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index_col_names_)).get();
