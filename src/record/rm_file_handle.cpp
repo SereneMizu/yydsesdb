@@ -18,146 +18,62 @@ See the Mulan PSL v2 for more details. */
  * @return {unique_ptr<RmRecord>} rid对应的记录对象
  */
 std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* context) const {
-    // Todo:
-    // 1. 获取指定记录所在的page handle
-    // 2. 初始化一个指向RmRecord的指针（赋值其内部的data和size）
-    
-    // MV2PL模式下使用快照隔离，读操作不需要获取锁
-    // 通过版本可见性判断来实现无锁读取
-    
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
-    
-    // 使用MV2PL进行版本控制读取
-    if (context && context->txn_ && context->txn_mgr_) {
-        auto version_link = context->txn_mgr_->GetVersionLink(rid);
-        timestamp_t start_ts = context->txn_->get_start_ts();
-        
-        if (version_link.has_value()) {
-            // 首先检查版本链是否正在进行中（in_progress_为true）
-            // 如果版本链正在进行中，说明有其他事务正在修改这个记录
-            // 在快照隔离中，正在进行中的事务对其他事务不可见
-            if (version_link->in_progress_) {
-                // 如果版本链正在进行中，检查是否是当前事务的修改
-                if (version_link->prev_.IsValid()) {
-                    auto undo_log = context->txn_mgr_->GetUndoLogOptional(version_link->prev_);
-                    if (undo_log.has_value() && version_link->prev_.prev_txn_ == context->txn_->get_transaction_id()) {
-                        // 这是当前事务的修改，可以看到
-                        if (undo_log->is_deleted_) {
-                            return nullptr;  // 记录被当前事务删除
-                        }
-                        // 对于当前事务的修改，返回当前记录（页面上的最新版本）
-                        return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
-                    }
-                }
-                
-                // 如果不是当前事务的修改，且版本链正在进行中，说明有其他事务正在修改
-                // 在快照隔离中，未提交的事务修改对其他事务不可见
-                // 需要跳过正在进行中的版本，从更早的版本开始查找
-                // 直接跳过当前正在进行的版本，从版本链的前一个版本开始遍历
-            }
-            
-            // 遍历版本链，寻找对当前事务可见的版本
-            auto current_link = version_link->prev_;
-            
-            // 如果版本链正在进行中且不是当前事务的修改，需要跳过当前版本
-            if (version_link->in_progress_ && current_link.IsValid()) {
-                auto undo_log = context->txn_mgr_->GetUndoLogOptional(current_link);
-                if (undo_log.has_value() && current_link.prev_txn_ != context->txn_->get_transaction_id()) {
-                    // 跳过正在进行中的版本，从更早的版本开始
-                    current_link = undo_log->prev_version_;
-                }
-            }
-            
-            while (current_link.IsValid()) {
-                auto undo_log = context->txn_mgr_->GetUndoLogOptional(current_link);
-                if (!undo_log.has_value()) {
-                    break;
-                }
-                
-                txn_id_t version_txn_id = current_link.prev_txn_;
-                
-                // 如果是当前事务的修改，直接可见
-                if (version_txn_id == context->txn_->get_transaction_id()) {
-                    if (undo_log->is_deleted_) {
-                        return nullptr;  // 记录被当前事务删除
-                    }
-                    // 对于当前事务的修改，返回当前记录（页面上的最新版本）
-                    return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
-                }
-                
-                // 检查其他事务的版本可见性
-                // 获取创建此版本的事务
-                Transaction* version_txn = context->txn_mgr_->get_transaction(current_link.prev_txn_);
-                if (version_txn != nullptr) {
-                    // 快照隔离：只能看到在当前事务开始时刻已经提交的事务的修改
-                    // 真正的快照隔离语义：事务只能看到在自己开始时刻已经提交的事务
-                    // 修复：确保版本事务在当前事务开始前就已经开始，并且已经提交
-                    // 这样可以避免看到在当前事务开始后才提交的事务的修改
-                    // 明确处理未提交事务：未提交的事务（包括正在进行中的事务）对其他事务不可见
-                    if (version_txn->get_state() == TransactionState::COMMITTED && 
-                        undo_log->ts_ != INVALID_TS && undo_log->ts_ < start_ts &&
-                        version_txn->get_start_ts() < start_ts) {
-                        if (undo_log->is_deleted_) {
-                            return nullptr;  // 记录被删除
-                        }
-                        
-                        // 对于已提交的可见版本，需要根据操作类型返回相应的记录
-                        // 检查是否有前一个版本
-                        if (undo_log->prev_version_.IsValid()) {
-                            // 这是更新或删除操作
-                            // 对于已提交的update操作，返回页面上的新记录（更新后的记录）
-                            // 这样其他事务可以看到已提交的update变化
-                            return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
-                        } else {
-                            // 这是插入操作（没有前一个版本），tuple_test_保存的是插入的记录
-                            if (undo_log->tuple_test_ != nullptr) {
-                                return std::make_unique<RmRecord>(*undo_log->tuple_test_);
-                            } else {
-                                // 如果没有保存记录数据，返回当前记录
-                                return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
-                            }
-                        }
-                    } else {
-                        // 对于未提交的事务或不满足可见性条件的事务，该版本不可见
-                        // 在快照隔离中，只有在当前事务开始前已经提交的事务才可见
-                        // 继续查找更早的版本
-                    }
-                    // 如果事务未提交或提交时间戳大于等于当前事务开始时间，版本不可见，继续查找
-                } else {
-                    // 如果找不到事务信息，可能事务已经被清理，跳过这个版本
-                }
-                
-                // 继续查找更早的版本
-                current_link = undo_log->prev_version_;
-            }
-            
-            // 没有找到可见版本
-            // 检查记录是否真的存在（slot是否被使用）
-            if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
-                return nullptr;  // 记录不存在
-            }
-            
-            // 如果记录存在但没有可见版本，说明这个记录是由其他未提交事务插入的
-            // 在快照隔离中，未提交事务的插入对当前事务不可见
-            return nullptr;
-        }
-        
-        // 没有版本链的情况
-        // 在MV2PL模式下，如果没有版本链，需要检查记录是否存在
-        if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
-            return nullptr;  // 记录不存在
-        }
-        
-        // 对于没有版本链但记录存在的情况，可能是：
-        // 1. 系统初始化时的记录（应该对所有事务可见）
-        // 2. 其他未提交事务插入的记录（应该不可见）
-        // 在严格的快照隔离中，为了保证一致性，没有版本链的记录对当前事务不可见
-        // 这样可以避免看到其他事务未提交的插入操作
-        return nullptr;
+
+    // Non-MVCC mode
+    if (context == nullptr || context->txn_ == nullptr || context->txn_mgr_ == nullptr ||
+        context->txn_mgr_->get_concurrency_mode() != ConcurrencyMode::MV2PL) {
+        return is_record(rid) ? std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no)) : nullptr;
     }
-    
-    // 非MVCC模式，直接返回当前版本
-    return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+
+    Transaction* txn = context->txn_;
+    timestamp_t start_ts = txn->get_start_ts();
+    auto version_link_opt = context->txn_mgr_->GetVersionLink(rid);
+
+    // Case 1: No version history for this record.
+    // The version on the page is the only one. Assume it's a base record visible to everyone.
+    if (!version_link_opt.has_value() || !version_link_opt->prev_.IsValid()) {
+        return is_record(rid) ? std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no)) : nullptr;
+    }
+
+    // Case 2: Traverse the version chain to find the first visible version.
+    UndoLink current_link = version_link_opt->prev_;
+    while (current_link.IsValid()) {
+        auto undo_log_opt = context->txn_mgr_->GetUndoLogOptional(current_link);
+        if (!undo_log_opt.has_value()) {
+            return nullptr; // Corrupted data
+        }
+        auto& undo_log = undo_log_opt.value();
+
+        Transaction* version_txn = context->txn_mgr_->get_transaction(current_link.prev_txn_);
+        
+        bool is_visible = false;
+        if (version_txn != nullptr) {
+            if (version_txn->get_transaction_id() == txn->get_transaction_id()) {
+                is_visible = true; // See our own writes.
+            } else if (version_txn->get_state() == TransactionState::COMMITTED && version_txn->get_commit_ts() < start_ts) {
+                is_visible = true; // See changes from transactions that committed before we started.
+            }
+        }
+
+        if (is_visible) {
+            // This is the first visible version we found. This is the version we must read.
+            if (undo_log.is_deleted_) {
+                return nullptr; // If this visible version was a delete, the record is deleted for us.
+            }
+            // If it's an insert or update, the data is on the page.
+            return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+        }
+
+        // This version is not visible to us. We need to see the state *before* this change.
+        // So, we look at the previous version in the chain.
+        current_link = undo_log.prev_version_;
+    }
+
+    // If we went through the whole chain and found no visible version,
+    // it means the record was created by a transaction not visible to us.
+    // So we shouldn't see the record at all.
+    return nullptr;
 }
 
 /**
@@ -205,7 +121,7 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
         UndoLog undo_log;
         undo_log.is_deleted_ = false;
         undo_log.ts_ = INVALID_TS; // 插入操作的时间戳在提交时设置
-        undo_log.tuple_test_ = new RmRecord(file_hdr_.record_size, buf); // 保存插入的记录
+        undo_log.old_record_ = new RmRecord(file_hdr_.record_size, buf); // 保存插入的记录
         undo_log.prev_version_ = UndoLink{}; // 新插入的记录没有前一个版本
         
         // 添加撤销日志到事务中
@@ -270,7 +186,7 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
         
         // 保存被删除的记录
         char* slot = page_handle.get_slot(rid.slot_no);
-        undo_log.tuple_test_ = new RmRecord(file_hdr_.record_size, slot);
+        undo_log.old_record_ = new RmRecord(file_hdr_.record_size, slot);
         
         // 获取当前版本链
         auto current_version_link = context->txn_mgr_->GetVersionLink(rid);
@@ -332,10 +248,10 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
         undo_log.ts_ = INVALID_TS; // 更新操作的时间戳在提交时设置
         
         // 保存旧记录
-        undo_log.tuple_test_ = new RmRecord(file_hdr_.record_size, slot);
+        undo_log.old_record_ = new RmRecord(file_hdr_.record_size, slot);
         
         // 设置修改字段标记（简化实现：标记所有字段都被修改）
-        undo_log.modified_fields_.resize(file_hdr_.record_size, true);
+        // undo_log.modified_fields_.resize(file_hdr_.record_size, true);
         
         // 获取当前版本链
         auto current_version_link = context->txn_mgr_->GetVersionLink(rid);
