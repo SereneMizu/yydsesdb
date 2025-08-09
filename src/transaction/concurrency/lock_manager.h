@@ -64,4 +64,7 @@ public:
 private:
     std::mutex latch_;      // 用于锁表的并发
     std::unordered_map<LockDataId, LockRequestQueue> lock_table_;   // 全局锁表
+    
+    // 辅助方法：尝试授予等待队列中的锁请求
+    void grant_waiting_requests(LockRequestQueue& lock_request_queue);
 };
