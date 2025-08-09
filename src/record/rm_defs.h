@@ -22,20 +22,22 @@ struct TupleMeta {
     timestamp_t ts_;
     bool is_deleted_;
 
-    friend auto operator==(const TupleMeta &a, const TupleMeta &b) {
+    friend auto operator==(const TupleMeta& a, const TupleMeta& b) {
         return a.ts_ == b.ts_ && a.is_deleted_ == b.is_deleted_;
     }
 
-    friend auto operator!=(const TupleMeta &a, const TupleMeta &b) { return !(a == b); }
+    friend auto operator!=(const TupleMeta& a, const TupleMeta& b) {
+        return !(a == b);
+    }
 };
 
 /* 文件头，记录表数据文件的元信息，写入磁盘中文件的第0号页面 */
 struct RmFileHdr {
-    int record_size;            // 表中每条记录的大小，由于不包含变长字段，因此当前字段初始化后保持不变
-    int num_pages;              // 文件中分配的页面个数（初始化为1）
-    int num_records_per_page;   // 每个页面最多能存储的元组个数
-    int first_free_page_no;     // 文件中当前第一个包含空闲空间的页面号（初始化为-1）
-    int bitmap_size;            // 每个页面bitmap大小
+    int record_size;           // 表中每条记录的大小，由于不包含变长字段，因此当前字段初始化后保持不变
+    int num_pages;             // 文件中分配的页面个数（初始化为1）
+    int num_records_per_page;  // 每个页面最多能存储的元组个数
+    int first_free_page_no;    // 文件中当前第一个包含空闲空间的页面号（初始化为-1）
+    int bitmap_size;           // 每个页面bitmap大小
 };
 
 /* 表数据文件中每个页面的页头，记录每个页面的元信息 */
@@ -46,10 +48,9 @@ struct RmPageHdr {
 
 /* 表中的记录 */
 struct RmRecord {
-    txn_id_t trx_id_;           // creating transaction id
-    char* data;  // 记录的数据
-    int size;    // 记录的大小
-    bool allocated_ = false;    // 是否已经为数据分配空间
+    char* data;               // 记录的数据
+    int size;                 // 记录的大小
+    bool allocated_ = false;  // 是否已经为数据分配空间
 
     RmRecord() = default;
 
@@ -60,8 +61,7 @@ struct RmRecord {
         allocated_ = true;
     };
 
-
-    RmRecord &operator=(const RmRecord& other) {
+    RmRecord& operator=(const RmRecord& other) {
         size = other.size;
         data = new char[size];
         memcpy(data, other.data, size);
@@ -82,17 +82,13 @@ struct RmRecord {
         allocated_ = true;
     }
 
-    txn_id_t get_trx_id() const { return trx_id_; }
-
-    void set_trx_id(txn_id_t trx_id) { trx_id_ = trx_id; }
-
     void SetData(char* data_) {
         memcpy(data, data_, size);
     }
 
     void Deserialize(const char* data_) {
         size = *reinterpret_cast<const int*>(data_);
-        if(allocated_) {
+        if (allocated_) {
             delete[] data;
         }
         data = new char[size];
@@ -100,7 +96,7 @@ struct RmRecord {
     }
 
     ~RmRecord() {
-        if(allocated_) {
+        if (allocated_) {
             delete[] data;
         }
         allocated_ = false;
