@@ -191,12 +191,14 @@ class IndexScanExecutor : public AbstractExecutor {
                         auto rightColMeta = get_col(cols_, rightCol);
                         
                         if (cond.op == OP_GT || cond.op == OP_GE) {
-                            if (ix_compare(cond.rhs_val.raw->data, low_val.raw->data, rightColMeta->type, col.len) == 1) {
+                            // 对于 > 或 >= 条件，更新下界
+                            if (ix_compare(cond.rhs_val.raw->data, low_val.raw->data, rightColMeta->type, col.len) > 0) {
                                 low_val = cond.rhs_val;
                                 found_range = true;
                             }
                         } else if (cond.op == OP_LT || cond.op == OP_LE) {
-                            if (ix_compare(cond.rhs_val.raw->data, high_val.raw->data, rightColMeta->type, col.len) == -1) {
+                            // 对于 < 或 <= 条件，更新上界
+                            if (ix_compare(cond.rhs_val.raw->data, high_val.raw->data, rightColMeta->type, col.len) < 0) {
                                 high_val = cond.rhs_val;
                                 found_range = true;
                             }
