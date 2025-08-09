@@ -120,17 +120,9 @@ class UpdateExecutor : public AbstractExecutor {
         context_ = context;
     }
     std::unique_ptr<RmRecord> Next() override {
-        // MV2PL模式下使用行级锁，其他模式使用表级锁
-        if (context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MV2PL) {
-            // MV2PL模式：对每个要更新的记录申请行级排他锁
-            for (auto &it : rids_) {
-                if (!context_->lock_mgr_->lock_exclusive_on_record(context_->txn_, it, fh_->GetFd())) {
-                    throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-                }
-            }
-        } else {
-            // 2PL: 在修改表数据前申请排他锁
-            if (!context_->lock_mgr_->lock_exclusive_on_table(context_->txn_, fh_->GetFd())) {
+        // MV2PL模式：对每个要更新的记录申请行级排他锁
+        for (auto &it : rids_) {
+            if (!context_->lock_mgr_->lock_exclusive_on_record(context_->txn_, it, fh_->GetFd())) {
                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
             }
         }

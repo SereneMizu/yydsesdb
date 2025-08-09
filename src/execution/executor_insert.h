@@ -39,13 +39,7 @@ class InsertExecutor : public AbstractExecutor {
     };
 
     std::unique_ptr<RmRecord> Next() override {
-        // MV2PL模式下使用行级锁，其他模式使用表级锁
-        if (context_->txn_mgr_->get_concurrency_mode() != ConcurrencyMode::MV2PL) {
-            // 2PL: 在修改表数据前申请排他锁
-            if (!context_->lock_mgr_->lock_exclusive_on_table(context_->txn_, fh_->GetFd())) {
-                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-            }
-        }
+        // MV2PL模式下使用行级锁，在插入时会自动获取锁
 
         // Make record buffer
         RmRecord rec(fh_->get_file_hdr().record_size);
@@ -78,14 +72,12 @@ class InsertExecutor : public AbstractExecutor {
         }
         // Insert into record file
         rid_ = fh_->insert_record(rec.data, context_);
-        
+
         // MV2PL模式：插入后对新记录申请行级排他锁
-        if (context_->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MV2PL) {
-            if (!context_->lock_mgr_->lock_exclusive_on_record(context_->txn_, rid_, fh_->GetFd())) {
-                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-            }
+        if (!context_->lock_mgr_->lock_exclusive_on_record(context_->txn_, rid_, fh_->GetFd())) {
+            throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
         }
-        
+
         // 事务
         context_->txn_->append_write_record(new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_));
         // Insert into index

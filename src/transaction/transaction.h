@@ -59,7 +59,7 @@ struct UndoLog {
 
 class Transaction {
    public:
-    explicit Transaction(txn_id_t txn_id, IsolationLevel isolation_level = IsolationLevel::SERIALIZABLE)
+    explicit Transaction(txn_id_t txn_id, IsolationLevel isolation_level = IsolationLevel::SNAPSHOT_ISOLATION)
         : state_(TransactionState::DEFAULT), isolation_level_(isolation_level), txn_id_(txn_id) {
         write_set_ = std::make_shared<std::deque<WriteRecord *>>();
         index_write_set_ = std::make_shared<std::deque<IndexWriteRecord *>>();
@@ -144,14 +144,6 @@ class Transaction {
         return lock_set_;
     }
 
-    // 注意：在当前的快照隔离实现中，read_ts和start_ts作用相同
-    // 为了简化实现，建议直接使用start_ts，这些方法保留仅为兼容性
-    inline timestamp_t get_read_ts() const {
-        return read_ts_;
-    }
-    inline void set_read_ts(timestamp_t read_ts) {
-        read_ts_ = read_ts;
-    }
     inline timestamp_t get_commit_ts() const {
         return commit_ts_;
     }
@@ -197,7 +189,6 @@ class Transaction {
     std::shared_ptr<std::deque<Page *>> index_latch_page_set_;         // 维护事务执行过程中加锁的索引页面
     std::shared_ptr<std::deque<Page *>> index_deleted_page_set_;       // 维护事务执行过程中删除的索引页面
 
-    std::atomic<timestamp_t> read_ts_{0};
     /** 提交时间戳 */
     std::atomic<timestamp_t> commit_ts_{INVALID_TS};
     /**

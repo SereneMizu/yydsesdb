@@ -9,7 +9,9 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #include "rm_file_handle.h"
+
 #include "transaction/transaction_manager.h"
+
 
 /**
  * @description: 获取当前表中记录号为rid的记录
@@ -18,65 +20,20 @@ See the Mulan PSL v2 for more details. */
  * @return {unique_ptr<RmRecord>} rid对应的记录对象
  */
 std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* context) const {
+    // First get the current record from the page
+    if (!is_record(rid)) {
+        return nullptr;
+    }
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+    RmRecord current_record(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
 
-    // Non-MVCC mode
-    if (context == nullptr || context->txn_ == nullptr || context->txn_mgr_ == nullptr ||
-        context->txn_mgr_->get_concurrency_mode() != ConcurrencyMode::MV2PL) {
-        if (!is_record(rid)) {
-            return nullptr;
-        }
-        return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+    // Use transaction manager's GetVisibleVersion function
+    if (context != nullptr && context->txn_mgr_ != nullptr) {
+        return context->txn_mgr_->GetVisibleVersion(rid, context->txn_, current_record);
     }
 
-    Transaction* txn = context->txn_;
-    timestamp_t start_ts = txn->get_start_ts();
-    auto version_link_opt = context->txn_mgr_->GetVersionLink(rid);
-
-    // If no version history, assume the record on page is visible.
-    // This is a limitation as we don't store txn_id on the page itself.
-    if (!version_link_opt.has_value() || !version_link_opt->prev_.IsValid()) {
-        return is_record(rid) ? std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no)) : nullptr;
-    }
-
-    // Start with the version on the page and undo invisible changes.
-    std::unique_ptr<RmRecord> record_snapshot = std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
-    UndoLink current_link = version_link_opt->prev_;
-
-    while (current_link.IsValid()) {
-        auto undo_log_opt = context->txn_mgr_->GetUndoLogOptional(current_link);
-        if (!undo_log_opt.has_value()) {
-            return nullptr; // Should not happen
-        }
-        auto& undo_log = undo_log_opt.value();
-        Transaction* version_txn = context->txn_mgr_->get_transaction(current_link.prev_txn_);
-
-        bool is_visible = (version_txn != nullptr) &&
-                          ((version_txn->get_transaction_id() == txn->get_transaction_id()) ||
-                           (version_txn->get_state() == TransactionState::COMMITTED && version_txn->get_commit_ts() < start_ts));
-
-        if (is_visible) {
-            // Found the first visible version. The snapshot we've reconstructed is the correct one.
-            if (undo_log.is_deleted_) {
-                return nullptr;
-            }
-            return record_snapshot;
-        }
-
-        // Version is not visible, so undo it.
-        if (undo_log.old_record_ != nullptr) {
-            record_snapshot = std::make_unique<RmRecord>(*undo_log.old_record_);
-        } else {
-            // This was an invisible INSERT. The state before was "doesn't exist".
-            return nullptr;
-        }
-
-        current_link = undo_log.prev_version_;
-    }
-
-    // If we went through the whole chain, all versions were invisible.
-    // The snapshot now holds the state from before the oldest undo log. Assume this is visible.
-    return record_snapshot;
+    // Fallback for non-MVCC mode
+    return std::make_unique<RmRecord>(current_record);
 }
 
 /**
@@ -93,7 +50,7 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
     // 4. 更新page_handle.page_hdr中的数据结构
     // 注意考虑插入一条记录后页面已满的情况，需要调用release_page_handle()
     // 5. 对于MVCC模式，需要创建版本链
-    
+
     RmPageHandle page_handle = create_page_handle();
     int slot_no = Bitmap::first_bit(0, page_handle.bitmap, file_hdr_.num_records_per_page);
     char* slot = page_handle.get_slot(slot_no);
@@ -104,41 +61,37 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
         // 满了
         file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
     }
-    
+
     Rid new_rid = {page_handle.page->get_page_id().page_no, slot_no};
-    
+
     // MV2PL模式下需要获取排他锁
-    if (context && context->txn_ && context->txn_mgr_ && 
-        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MV2PL) {
+    if (context && context->txn_ && context->txn_mgr_) {
         if (!context->lock_mgr_->lock_exclusive_on_record(context->txn_, new_rid, fd_)) {
-            // 获取锁失败，需要回滚插入操作
-            // Bitmap::reset(page_handle.bitmap, slot_no);
-            // page_handle.page_hdr->num_records--;
             throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
         }
     }
-    
+
     // 为新插入的记录创建版本链
     if (context && context->txn_ && context->txn_mgr_) {
         // 创建插入记录的撤销日志
         UndoLog undo_log;
         undo_log.is_deleted_ = false;
-        undo_log.ts_ = INVALID_TS; // 插入操作的时间戳在提交时设置
+        undo_log.ts_ = INVALID_TS;  // 插入操作的时间戳在提交时设置
         // undo_log.old_record_ = new RmRecord(file_hdr_.record_size, buf); // 保存插入的记录
-        undo_log.old_record_ = nullptr; // For insert, the old record is null
-        undo_log.prev_version_ = UndoLink{}; // 新插入的记录没有前一个版本
-        
+        undo_log.old_record_ = nullptr;       // For insert, the old record is null
+        undo_log.prev_version_ = UndoLink{};  // 新插入的记录没有前一个版本
+
         // 添加撤销日志到事务中
         UndoLink new_undo_link = context->txn_->AppendUndoLog(std::move(undo_log));
-        
+
         // 创建版本链
         VersionUndoLink new_version_link;
         new_version_link.prev_ = new_undo_link;
         new_version_link.in_progress_ = true;
-        
+
         context->txn_mgr_->UpdateVersionLink(new_rid, new_version_link);
     }
-    
+
     return new_rid;
 }
 
@@ -170,49 +123,48 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
     // 2. 更新page_handle.page_hdr中的数据结构
     // 注意考虑删除一条记录后页面未满的情况，需要调用release_page_handle()
     // 3. 对于MVCC模式，需要创建删除标记的撤销日志
-    
+
     // MV2PL模式下需要获取排他锁
-    if (context && context->txn_ && context->txn_mgr_ && 
-        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MV2PL) {
+    if (context && context->txn_ && context->txn_mgr_) {
         if (!context->lock_mgr_->lock_exclusive_on_record(context->txn_, rid, fd_)) {
             throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
         }
     }
-    
+
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
-    
+
     // 创建删除标记的撤销日志
     if (context && context->txn_ && context->txn_mgr_) {
         // 创建删除标记的撤销日志
         UndoLog undo_log;
         undo_log.is_deleted_ = true;
-        undo_log.ts_ = INVALID_TS; // 删除操作的时间戳在提交时设置
-        
+        undo_log.ts_ = INVALID_TS;  // 删除操作的时间戳在提交时设置
+
         // 保存被删除的记录
         char* slot = page_handle.get_slot(rid.slot_no);
         undo_log.old_record_ = new RmRecord(file_hdr_.record_size, slot);
-        
+
         // 获取当前版本链
         auto current_version_link = context->txn_mgr_->GetVersionLink(rid);
         if (current_version_link.has_value()) {
             undo_log.prev_version_ = current_version_link->prev_;
         }
-        
+
         // 添加撤销日志到事务中
         UndoLink new_undo_link = context->txn_->AppendUndoLog(std::move(undo_log));
-        
+
         // 更新版本链
         VersionUndoLink new_version_link;
         new_version_link.prev_ = new_undo_link;
         new_version_link.in_progress_ = true;
-        
+
         context->txn_mgr_->UpdateVersionLink(rid, new_version_link);
-        
+
         // 对于MV2PL，不立即删除记录，只是标记为删除
         // 其他事务仍能通过版本链看到删除前的快照
         return;
     }
-    
+
     bool should_release = page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page;
     Bitmap::reset(page_handle.bitmap, rid.slot_no);
     page_handle.page_hdr->num_records--;
@@ -232,48 +184,47 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
     // 1. 获取指定记录所在的page handle
     // 2. 更新记录
     // 3. 对于MVCC模式，需要创建撤销日志和版本链
-    
+
     // MV2PL模式下需要获取排他锁
-    if (context && context->txn_ && context->txn_mgr_ && 
-        context->txn_mgr_->get_concurrency_mode() == ConcurrencyMode::MV2PL) {
+    if (context && context->txn_ && context->txn_mgr_) {
         if (!context->lock_mgr_->lock_exclusive_on_record(context->txn_, rid, fd_)) {
             throw TransactionAbortException(context->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
         }
     }
-    
+
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     char* slot = page_handle.get_slot(rid.slot_no);
-    
+
     // 创建撤销日志和版本链
     if (context && context->txn_ && context->txn_mgr_) {
         // 创建撤销日志
         UndoLog undo_log;
         undo_log.is_deleted_ = false;
-        undo_log.ts_ = INVALID_TS; // 更新操作的时间戳在提交时设置
-        
+        undo_log.ts_ = INVALID_TS;  // 更新操作的时间戳在提交时设置
+
         // 保存旧记录
         undo_log.old_record_ = new RmRecord(file_hdr_.record_size, slot);
-        
+
         // 设置修改字段标记（简化实现：标记所有字段都被修改）
         // undo_log.modified_fields_.resize(file_hdr_.record_size, true);
-        
+
         // 获取当前版本链
         auto current_version_link = context->txn_mgr_->GetVersionLink(rid);
         if (current_version_link.has_value()) {
             undo_log.prev_version_ = current_version_link->prev_;
         }
-        
+
         // 添加撤销日志到事务中
         UndoLink new_undo_link = context->txn_->AppendUndoLog(std::move(undo_log));
-        
+
         // 更新版本链
         VersionUndoLink new_version_link;
         new_version_link.prev_ = new_undo_link;
         new_version_link.in_progress_ = true;
-        
+
         context->txn_mgr_->UpdateVersionLink(rid, new_version_link);
     }
-    
+
     // 执行实际的更新操作
     memcpy(slot, buf, file_hdr_.record_size);
 }

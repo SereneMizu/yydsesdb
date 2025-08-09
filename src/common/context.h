@@ -14,7 +14,6 @@ See the Mulan PSL v2 for more details. */
 #include "transaction/concurrency/lock_manager.h"
 #include "transaction/transaction.h"
 
-
 class TransactionManager;
 
 // used for data_send
@@ -27,12 +26,6 @@ class Context {
         : lock_mgr_(lock_mgr), log_mgr_(log_mgr), txn_(txn), data_send_(data_send), offset_(offset) {
         ellipsis_ = false;
         txn_mgr_ = nullptr;
-    }
-
-    Context(LockManager *lock_mgr, LogManager *log_mgr,
-            Transaction *txn, TransactionManager *txn_mgr, char *data_send = nullptr, int *offset = &const_offset)
-        : txn_mgr_(txn_mgr), lock_mgr_(lock_mgr), log_mgr_(log_mgr), txn_(txn), data_send_(data_send), offset_(offset) {
-        ellipsis_ = false;
     }
 
     TransactionManager *txn_mgr_;

@@ -11,20 +11,27 @@ See the Mulan PSL v2 for more details. */
 #pragma once
 
 #include <atomic>
-#include <unordered_map>
-#include <optional>
 #include <functional>
+#include <optional>
 #include <shared_mutex>
+#include <unordered_map>
 
+#include "common/exception.h"
+#include "concurrency/lock_manager.h"
+#include "recovery/log_manager.h"
+#include "system/sm_manager.h"
 #include "transaction.h"
 #include "watermark.h"
-#include "recovery/log_manager.h"
-#include "concurrency/lock_manager.h"
-#include "system/sm_manager.h"
-#include "common/exception.h"
+
+// Forward declarations
+class RmRecord;
+class RmFileHandle;
 
 /* 系统采用的并发控制算法，当前题目中要求两阶段封锁并发控制算法 */
-enum class ConcurrencyMode { TWO_PHASE_LOCKING = 0, BASIC_TO, MVCC, MV2PL };
+enum class ConcurrencyMode { TWO_PHASE_LOCKING = 0,
+                             BASIC_TO,
+                             MVCC,
+                             MV2PL };
 
 /// 版本链中的第一个撤销链接，将表堆元组链接到撤销日志。
 struct VersionUndoLink {
@@ -36,7 +43,9 @@ struct VersionUndoLink {
         return a.prev_ == b.prev_ && a.in_progress_ == b.in_progress_;
     }
 
-    friend auto operator!=(const VersionUndoLink &a, const VersionUndoLink &b) { return !(a == b); }
+    friend auto operator!=(const VersionUndoLink &a, const VersionUndoLink &b) {
+        return !(a == b);
+    }
 
     inline static std::optional<VersionUndoLink> FromOptionalUndoLink(std::optional<UndoLink> undo_link) {
         if (undo_link.has_value()) {
@@ -46,41 +55,41 @@ struct VersionUndoLink {
     }
 };
 
-class TransactionManager{
-public:
+class TransactionManager {
+   public:
     explicit TransactionManager(LockManager *lock_manager, SmManager *sm_manager,
-                             ConcurrencyMode concurrency_mode = ConcurrencyMode::TWO_PHASE_LOCKING) {
-        sm_manager_ = sm_manager;
-        lock_manager_ = lock_manager;
-        concurrency_mode_ = concurrency_mode;
-        // 设置锁管理器的事务管理器引用
-        if (lock_manager_) {
-            lock_manager_->set_transaction_manager(this);
-        }
+                                ConcurrencyMode concurrency_mode = ConcurrencyMode::MV2PL)
+        : sm_manager_(sm_manager), lock_manager_(lock_manager), concurrency_mode_(concurrency_mode) {
     }
-    
+
     ~TransactionManager() = default;
 
-    Transaction* begin(Transaction* txn, LogManager* log_manager);
+    Transaction *begin(Transaction *txn, LogManager *log_manager);
 
-    void commit(Transaction* txn, LogManager* log_manager);
+    void commit(Transaction *txn, LogManager *log_manager);
 
-    void abort(Transaction* txn, LogManager* log_manager);
+    void abort(Transaction *txn, LogManager *log_manager);
 
-    ConcurrencyMode get_concurrency_mode() { return concurrency_mode_; }
+    ConcurrencyMode get_concurrency_mode() {
+        return concurrency_mode_;
+    }
 
-    void set_concurrency_mode(ConcurrencyMode concurrency_mode) { concurrency_mode_ = concurrency_mode; }
+    void set_concurrency_mode(ConcurrencyMode concurrency_mode) {
+        concurrency_mode_ = concurrency_mode;
+    }
 
-    LockManager* get_lock_manager() { return lock_manager_; }
+    LockManager *get_lock_manager() {
+        return lock_manager_;
+    }
 
     /**
      * @description: 获取事务ID为txn_id的事务对象
      * @return {Transaction*} 事务对象的指针
      * @param {txn_id_t} txn_id 事务ID
-     */    
-    Transaction* get_transaction(txn_id_t txn_id) {
-        if(txn_id == INVALID_TXN_ID) return nullptr;
-        
+     */
+    Transaction *get_transaction(txn_id_t txn_id) {
+        if (txn_id == INVALID_TXN_ID) return nullptr;
+
         std::unique_lock<std::mutex> lock(latch_);
         auto it = TransactionManager::txn_map.find(txn_id);
         if (it == TransactionManager::txn_map.end()) {
@@ -98,14 +107,14 @@ public:
         return res;
     }
 
-    static std::unordered_map<txn_id_t, Transaction *> txn_map;     // 全局事务表，存放事务ID与事务对象的映射关系
+    static std::unordered_map<txn_id_t, Transaction *> txn_map;  // 全局事务表，存放事务ID与事务对象的映射关系
     std::shared_mutex txn_map_mutex_;
-    /** ------------------------以下函数仅可能在MVCC当中使用------------------------------------------*/
+    /** ------------------------版本链管理相关函数------------------------------------------*/
 
     /**
-    * @brief 更新一个撤销链接，该链接将表堆元组与第一个撤销日志连接起来。
-    * 在更新之前，将调用 `check` 函数以确保有效性。
-    */
+     * @brief 更新一个撤销链接，该链接将表堆元组与第一个撤销日志连接起来。
+     * 在更新之前，将调用 `check` 函数以确保有效性。
+     */
     bool UpdateUndoLink(Rid rid, std::optional<UndoLink> prev_link,
                         std::function<bool(std::optional<UndoLink>)> &&check = nullptr);
 
@@ -136,6 +145,12 @@ public:
     /** @brief 垃圾回收。仅在所有事务都未访问时调用。 */
     void GarbageCollection();
 
+    /** @brief 获取指定记录的可见版本 */
+    std::unique_ptr<RmRecord> GetVisibleVersion(const Rid &rid, Transaction *txn, const RmRecord &record);
+
+    /** @brief 判断指定记录是否对当前事务可见 */
+    bool IsRecordVisible(const Rid &rid, Transaction *txn);
+
     struct PageVersionInfo {
         std::shared_mutex mutex_;
         /** 存储所有槽的先前版本信息。注意：不要使用 `[x]` 来访问它，因为
@@ -149,15 +164,14 @@ public:
     /** 存储表堆中每个元组的先前版本。 */
     std::unordered_map<page_id_t, std::shared_ptr<PageVersionInfo>> version_info_;
 
-
-private:
-    ConcurrencyMode concurrency_mode_;      // 事务使用的并发控制算法，目前只需要考虑2PL
-    std::atomic<txn_id_t> next_txn_id_{0};  // 用于分发事务ID
-    std::atomic<timestamp_t> next_timestamp_{1};    // 用于分发事务时间戳，从1开始确保时间戳有效性
-    std::mutex latch_;  // 用于txn_map的并发
+   private:
+    ConcurrencyMode concurrency_mode_;            // 事务使用的并发控制算法，使用MV2PL
+    std::atomic<txn_id_t> next_txn_id_{0};        // 用于分发事务ID
+    std::atomic<timestamp_t> next_timestamp_{1};  // 用于分发事务时间戳，从1开始确保时间戳有效性
+    std::mutex latch_;                            // 用于txn_map的并发
     SmManager *sm_manager_;
     LockManager *lock_manager_;
 
-    std::atomic<timestamp_t> last_commit_ts_{0};    // 最后提交的时间戳,仅用于MVCC
-    Watermark running_txns_{0};             // 存储所有正在运行事务的读取时间戳，以便于垃圾回收，仅用于MVCC
+    std::atomic<timestamp_t> last_commit_ts_{0};  // 最后提交的时间戳
+    Watermark running_txns_{0};                   // 存储所有正在运行事务的读取时间戳，以便于垃圾回收
 };

@@ -153,7 +153,7 @@ class IndexScanExecutor : public AbstractExecutor {
         return result;
     }
     void beginTuple() override {
-        // MV2PL模式下使用快照隔离，读操作不需要获取表级锁
+        // 使用快照隔离，读操作不需要获取表级锁
         
         RmRecord lowKey(index_meta_.col_tot_len), highKey(index_meta_.col_tot_len);
 
@@ -191,6 +191,18 @@ class IndexScanExecutor : public AbstractExecutor {
         while (!scan_->is_end()) {
             bool judge = true;
             rid_ = scan_->rid();
+            
+            // 检查记录可见性
+            if (context_ != nullptr && context_->txn_mgr_ != nullptr && context_->txn_ != nullptr) {
+                if (!context_->txn_mgr_->IsRecordVisible(rid_, context_->txn_)) {
+                    scan_->next();
+                    if (scan_->is_end()) {
+                        break;
+                    }
+                    continue;
+                }
+            }
+            
             auto RecordPtr = fh_->get_record(rid_, context_);
             // 检查记录是否存在，如果为空则跳过
             if (RecordPtr == nullptr) {
@@ -225,6 +237,18 @@ class IndexScanExecutor : public AbstractExecutor {
         while (!scan_->is_end()) {
             bool judge = true;
             rid_ = scan_->rid();
+            
+            // 检查记录可见性
+            if (context_ != nullptr && context_->txn_mgr_ != nullptr && context_->txn_ != nullptr) {
+                if (!context_->txn_mgr_->IsRecordVisible(rid_, context_->txn_)) {
+                    scan_->next();
+                    if (scan_->is_end()) {
+                        break;
+                    }
+                    continue;
+                }
+            }
+            
             auto RecordPtr = fh_->get_record(rid_, context_);
             // 检查记录是否存在，如果为空则跳过
             if (RecordPtr == nullptr) {

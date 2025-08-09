@@ -30,24 +30,15 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
     // 如果需要支持MVCC请在上述过程中添加代码
     if (txn == nullptr) {
         txn_id_t new_txn_id = next_txn_id_.fetch_add(1);
-        // 根据并发控制模式设置隔离级别
-        IsolationLevel isolation_level = IsolationLevel::SERIALIZABLE;
-        if (concurrency_mode_ == ConcurrencyMode::MV2PL) {
-            // MV2PL模式使用快照隔离级别，结合锁机制
-            isolation_level = IsolationLevel::SNAPSHOT_ISOLATION;
-        }
-        txn = new Transaction(new_txn_id, isolation_level);
+        // MV2PL模式使用快照隔离级别，结合锁机制
+        txn = new Transaction(new_txn_id);
         txn->set_txn_mode(true);
         txn->set_state(TransactionState::DEFAULT);
-
-        // MVCC和MV2PL模式需要时间戳管理
-        if (concurrency_mode_ == ConcurrencyMode::MV2PL) {
-            timestamp_t start_ts = next_timestamp_.fetch_add(1);
-            txn->set_start_ts(start_ts);
-            // 在快照隔离中，start_ts和read_ts作用相同，只使用start_ts即可
-            running_txns_.AddTxn(start_ts);
-        }
     }
+    // MV2PL模式需要时间戳管理
+    timestamp_t start_ts = next_timestamp_.fetch_add(1);
+    txn->set_start_ts(start_ts);
+    running_txns_.AddTxn(start_ts);
     std::unique_lock<std::mutex> lock(latch_);
     txn_map[txn->get_transaction_id()] = txn;
     lock.unlock();
@@ -86,34 +77,32 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::COMMITTED);
 
-    // 对于MV2PL模式，需要分配提交时间戳并更新版本信息
-    if (concurrency_mode_ == ConcurrencyMode::MV2PL) {
-        timestamp_t commit_ts = next_timestamp_.fetch_add(1);
-        txn->set_commit_ts(commit_ts);
-        last_commit_ts_.store(commit_ts);
-        // 更新水位线的提交时间戳
-        running_txns_.UpdateCommitTs(commit_ts);
-        // 从运行事务水位线中移除事务
-        running_txns_.RemoveTxn(txn->get_start_ts());
+    // MV2PL模式需要分配提交时间戳并更新版本信息
+    timestamp_t commit_ts = next_timestamp_.fetch_add(1);
+    txn->set_commit_ts(commit_ts);
+    last_commit_ts_.store(commit_ts);
+    // 更新水位线的提交时间戳
+    running_txns_.UpdateCommitTs(commit_ts);
+    // 从运行事务水位线中移除事务
+    running_txns_.RemoveTxn(txn->get_start_ts());
 
-        // 遍历事务的所有undo_log，更新提交时间戳
-        size_t undo_log_num = txn->GetUndoLogNum();
-        for (size_t i = 0; i < undo_log_num; i++) {
-            UndoLog undo_log = txn->GetUndoLog(i);
-            undo_log.ts_ = commit_ts;         // 设置提交时间戳
-            txn->ModifyUndoLog(i, undo_log);  // 更新undo_log
-        }
+    // 遍历事务的所有undo_log，更新提交时间戳
+    size_t undo_log_num = txn->GetUndoLogNum();
+    for (size_t i = 0; i < undo_log_num; i++) {
+        UndoLog undo_log = txn->GetUndoLog(i);
+        undo_log.ts_ = commit_ts;         // 设置提交时间戳
+        txn->ModifyUndoLog(i, undo_log);  // 更新undo_log
+    }
 
-        // 遍历所有版本信息，将该事务创建的版本标记为已提交
-        std::shared_lock<std::shared_mutex> version_guard(version_info_mutex_);
-        for (auto& [page_id, page_version_info] : version_info_) {
-            std::unique_lock<std::shared_mutex> page_guard(page_version_info->mutex_);
-            for (auto& [slot_no, version_link] : page_version_info->prev_version_) {
-                if (version_link.prev_.IsValid() &&
-                    version_link.prev_.prev_txn_ == txn->get_transaction_id() &&
-                    version_link.in_progress_) {
-                    version_link.in_progress_ = false;  // 标记为已提交
-                }
+    // 遍历所有版本信息，将该事务创建的版本标记为已提交
+    std::shared_lock<std::shared_mutex> version_guard(version_info_mutex_);
+    for (auto& [page_id, page_version_info] : version_info_) {
+        std::unique_lock<std::shared_mutex> page_guard(page_version_info->mutex_);
+        for (auto& [slot_no, version_link] : page_version_info->prev_version_) {
+            if (version_link.prev_.IsValid() &&
+                version_link.prev_.prev_txn_ == txn->get_transaction_id() &&
+                version_link.in_progress_) {
+                version_link.in_progress_ = false;  // 标记为已提交
             }
         }
     }
@@ -292,6 +281,113 @@ void TransactionManager::GarbageCollection() {
 }
 
 /**
+ * @brief 获取指定记录的可见版本
+ * @param rid 记录标识符
+ * @param txn 当前事务
+ * @param file_handle 文件句柄
+ * @return 可见的记录版本，如果不存在则返回nullptr
+ */
+std::unique_ptr<RmRecord> TransactionManager::GetVisibleVersion(const Rid& rid, Transaction* txn, const RmRecord& record) {
+    if (txn == nullptr) {
+        // Non-MVCC mode, return the record directly
+        return std::make_unique<RmRecord>(record);
+    }
+
+    timestamp_t start_ts = txn->get_start_ts();
+    auto version_link_opt = GetVersionLink(rid);
+
+    // If no version history, assume the record on page is visible.
+    if (!version_link_opt.has_value() || !version_link_opt->prev_.IsValid()) {
+        return std::make_unique<RmRecord>(record);
+    }
+
+    // Start with the version on the page and undo invisible changes.
+    std::unique_ptr<RmRecord> record_snapshot = std::make_unique<RmRecord>(record);
+    UndoLink current_link = version_link_opt->prev_;
+
+    while (current_link.IsValid()) {
+        auto undo_log_opt = GetUndoLogOptional(current_link);
+        if (!undo_log_opt.has_value()) {
+            return nullptr;  // Should not happen
+        }
+        auto& undo_log = undo_log_opt.value();
+        Transaction* version_txn = get_transaction(current_link.prev_txn_);
+
+        bool is_visible = (version_txn != nullptr) &&
+                          ((version_txn->get_transaction_id() == txn->get_transaction_id()) ||
+                           (version_txn->get_state() == TransactionState::COMMITTED && version_txn->get_commit_ts() < start_ts));
+
+        if (is_visible) {
+            // Found the first visible version. The snapshot we've reconstructed is the correct one.
+            if (undo_log.is_deleted_) {
+                return nullptr;
+            }
+            return record_snapshot;
+        }
+
+        // Version is not visible, so undo it.
+        if (undo_log.old_record_ != nullptr) {
+            record_snapshot = std::make_unique<RmRecord>(*undo_log.old_record_);
+        } else {
+            // This was an invisible INSERT. The state before was "doesn't exist".
+            return nullptr;
+        }
+
+        current_link = undo_log.prev_version_;
+    }
+
+    // If we went through the whole chain, all versions were invisible.
+    // The snapshot now holds the state from before the oldest undo log. Assume this is visible.
+    return record_snapshot;
+}
+
+/**
+ * @brief 判断指定记录是否对当前事务可见
+ * @param rid 记录标识符
+ * @param txn 当前事务
+ * @return 如果记录可见返回true，否则返回false
+ */
+bool TransactionManager::IsRecordVisible(const Rid& rid, Transaction* txn) {
+    if (txn == nullptr) {
+        return true;  // Non-MVCC mode, all records are visible
+    }
+
+    timestamp_t start_ts = txn->get_start_ts();
+    auto version_link_opt = GetVersionLink(rid);
+
+    // If no version history, assume the record is visible.
+    if (!version_link_opt.has_value() || !version_link_opt->prev_.IsValid()) {
+        return true;
+    }
+
+    UndoLink current_link = version_link_opt->prev_;
+
+    while (current_link.IsValid()) {
+        auto undo_log_opt = GetUndoLogOptional(current_link);
+        if (!undo_log_opt.has_value()) {
+            return false;  // Should not happen
+        }
+        auto& undo_log = undo_log_opt.value();
+        Transaction* version_txn = get_transaction(current_link.prev_txn_);
+
+        bool is_visible = (version_txn != nullptr) &&
+                          ((version_txn->get_transaction_id() == txn->get_transaction_id()) ||
+                           (version_txn->get_state() == TransactionState::COMMITTED && version_txn->get_commit_ts() < start_ts));
+
+        if (is_visible) {
+            // Found the first visible version.
+            return !undo_log.is_deleted_;
+        }
+
+        current_link = undo_log.prev_version_;
+    }
+
+    // If we went through the whole chain, all versions were invisible.
+    // Assume the record is visible.
+    return true;
+}
+
+/**
  * @description: 事务的终止（回滚）方法
  * @param {Transaction *} txn 需要回滚的事务
  * @param {LogManager} *log_manager 日志管理器指针
@@ -338,6 +434,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
         WriteRecord* write_record = write_set->back();
         char* write_record_data = write_record->GetRecord().data;
         Context* context = new Context(lock_manager_, log_manager, txn);
+
         RmFileHandle* fh = sm_manager_->fhs_.at(write_record->GetTableName()).get();
         switch (write_record->GetWriteType()) {
             case WType::INSERT_TUPLE: {
@@ -370,51 +467,49 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     }
     // lock_set在unlock中已经被清空，这里不需要再次清空
 
-    // 对于MVCC模式，从运行事务水位线中移除事务
+    // MV2PL模式从运行事务水位线中移除事务
     running_txns_.RemoveTxn(txn->get_start_ts());
 
-    // 对于MV2PL模式，需要回滚该事务的所有操作
-    if (concurrency_mode_ == ConcurrencyMode::MV2PL) {
-        // 遍历该事务的所有undo_log，执行回滚操作
-        auto undo_log_num = txn->GetUndoLogNum();
-        for (int i = undo_log_num - 1; i >= 0; i--) {
-            auto undo_log = txn->GetUndoLog(i);
-            // 根据undo_log的类型执行相应的回滚操作
-            // 注意：这里需要根据具体的记录位置信息来执行回滚
-            // 由于当前设计中undo_log没有保存rid信息，这里只能清理版本链
-        }
+    // MV2PL模式需要回滚该事务的所有操作
+    // 遍历该事务的所有undo_log，执行回滚操作
+    auto undo_log_num = txn->GetUndoLogNum();
+    for (int i = undo_log_num - 1; i >= 0; i--) {
+        auto undo_log = txn->GetUndoLog(i);
+        // 根据undo_log的类型执行相应的回滚操作
+        // 注意：这里需要根据具体的记录位置信息来执行回滚
+        // 由于当前设计中undo_log没有保存rid信息，这里只能清理版本链
+    }
 
-        // 遍历所有版本信息，清理该事务创建的未提交版本
-        std::shared_lock<std::shared_mutex> version_guard(version_info_mutex_);
-        for (auto& [page_id, page_version_info] : version_info_) {
-            std::unique_lock<std::shared_mutex> page_guard(page_version_info->mutex_);
-            auto iter = page_version_info->prev_version_.begin();
-            while (iter != page_version_info->prev_version_.end()) {
-                auto& version_link = iter->second;
-                if (version_link.prev_.IsValid() &&
-                    version_link.prev_.prev_txn_ == txn->get_transaction_id() &&
-                    version_link.in_progress_) {
-                    // 对于该事务创建的未提交版本，需要回滚到前一个版本
-                    // 获取该事务的撤销日志
-                    auto undo_log_opt = GetUndoLogOptional(version_link.prev_);
-                    if (undo_log_opt.has_value()) {
-                        auto& undo_log = undo_log_opt.value();
-                        if (undo_log.prev_version_.IsValid()) {
-                            // 恢复到前一个版本
-                            version_link.prev_ = undo_log.prev_version_;
-                            version_link.in_progress_ = false;
-                            ++iter;
-                        } else {
-                            // 没有前一个版本，移除版本链
-                            iter = page_version_info->prev_version_.erase(iter);
-                        }
+    // 遍历所有版本信息，清理该事务创建的未提交版本
+    std::shared_lock<std::shared_mutex> version_guard(version_info_mutex_);
+    for (auto& [page_id, page_version_info] : version_info_) {
+        std::unique_lock<std::shared_mutex> page_guard(page_version_info->mutex_);
+        auto iter = page_version_info->prev_version_.begin();
+        while (iter != page_version_info->prev_version_.end()) {
+            auto& version_link = iter->second;
+            if (version_link.prev_.IsValid() &&
+                version_link.prev_.prev_txn_ == txn->get_transaction_id() &&
+                version_link.in_progress_) {
+                // 对于该事务创建的未提交版本，需要回滚到前一个版本
+                // 获取该事务的撤销日志
+                auto undo_log_opt = GetUndoLogOptional(version_link.prev_);
+                if (undo_log_opt.has_value()) {
+                    auto& undo_log = undo_log_opt.value();
+                    if (undo_log.prev_version_.IsValid()) {
+                        // 恢复到前一个版本
+                        version_link.prev_ = undo_log.prev_version_;
+                        version_link.in_progress_ = false;
+                        ++iter;
                     } else {
-                        // 无法获取撤销日志，直接移除
+                        // 没有前一个版本，移除版本链
                         iter = page_version_info->prev_version_.erase(iter);
                     }
                 } else {
-                    ++iter;
+                    // 无法获取撤销日志，直接移除
+                    iter = page_version_info->prev_version_.erase(iter);
                 }
+            } else {
+                ++iter;
             }
         }
     }
