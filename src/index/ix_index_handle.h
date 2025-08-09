@@ -264,9 +264,9 @@ public:
     bool coalesce(IxNodeHandle **neighbor_node, IxNodeHandle **node, IxNodeHandle **parent, int index,
                   Transaction *transaction, bool *root_is_latched);
 
-    Iid lower_bound(const char *key);
+    Iid lower_bound(const char *key, Transaction *transaction = nullptr);
 
-    Iid upper_bound(const char *key);
+    Iid upper_bound(const char *key, Transaction *transaction = nullptr);
 
     Iid leaf_end() const;
 

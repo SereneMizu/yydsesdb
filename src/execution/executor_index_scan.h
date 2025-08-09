@@ -179,9 +179,9 @@ class IndexScanExecutor : public AbstractExecutor {
             offset += col.len;
         }
         auto ih_ = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, index_col_names_)).get();
-        left = ih_->lower_bound(lowKey.data);
-        right = ih_->upper_bound(highKey.data);
-        scan_ = std::make_unique<IxScan>(ih_, left, right, sm_manager_->get_bpm());
+        left = ih_->lower_bound(lowKey.data, context_->txn_);
+        right = ih_->upper_bound(highKey.data, context_->txn_);
+        scan_ = std::make_unique<IxScan>(ih_, left, right, sm_manager_->get_bpm(), context_->txn_);
         if (scan_->is_end()) {
             return;
         }

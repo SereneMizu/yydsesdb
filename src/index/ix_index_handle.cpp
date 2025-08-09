@@ -714,8 +714,8 @@ Rid IxIndexHandle::get_rid(const Iid &iid) const {
  * @note 上层传入的key本来是int类型，通过(const char *)&key进行了转换
  * 可用*(int *)key转换回去
  */
-Iid IxIndexHandle::lower_bound(const char *key) {
-    auto page = find_leaf_page(key, Operation::FIND, nullptr).first;
+Iid IxIndexHandle::lower_bound(const char *key, Transaction *transaction) {
+    auto page = find_leaf_page(key, Operation::FIND, transaction).first;
     if (!page) {
         return Iid{-1, -1};
     }
@@ -739,8 +739,8 @@ Iid IxIndexHandle::lower_bound(const char *key) {
  * @param key
  * @return Iid
  */
-Iid IxIndexHandle::upper_bound(const char *key) {
-    auto page = find_leaf_page(key, Operation::FIND, nullptr).first;
+Iid IxIndexHandle::upper_bound(const char *key, Transaction *transaction) {
+    auto page = find_leaf_page(key, Operation::FIND, transaction).first;
     if (!page) {
         return Iid{-1, -1};
     }

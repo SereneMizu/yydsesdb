@@ -11,14 +11,24 @@ See the Mulan PSL v2 for more details. */
 #include "ix_scan.h"
 
 /**
- * @brief 
- * @todo 加上读锁（需要使用缓冲池得到page）
+ * @brief 遍历到下一个索引项，支持MVCC并发控制
+ * 如果有事务，使用支持MVCC的页面获取方法
  */
 void IxScan::next() {
     assert(!is_end());
-    IxNodeHandle *node = ih_->fetch_node(iid_.page_no);
+    
+    IxNodeHandle *node = nullptr;
+    if (transaction_ != nullptr) {
+        // 使用支持MVCC的方法获取页面，加读锁
+        node = ih_->fetch_node_with_latch(iid_.page_no, LatchMode::SHARED, transaction_);
+    } else {
+        // 向后兼容，使用原有方法
+        node = ih_->fetch_node(iid_.page_no);
+    }
+    
     assert(node->is_leaf_page());
     assert(iid_.slot_no < node->get_size());
+    
     // increment slot no
     iid_.slot_no++;
     if (iid_.page_no != ih_->file_hdr_->last_leaf_ && iid_.slot_no == node->get_size()) {
@@ -26,8 +36,15 @@ void IxScan::next() {
         iid_.slot_no = 0;
         iid_.page_no = node->get_next_leaf();
     }
-    ih_->buffer_pool_manager_->unpin_page(node->get_page_id(), false);
-    delete node;  // 释放IxNodeHandle对象
+    
+    if (transaction_ != nullptr) {
+        // 使用安全的释放方法
+        ih_->safe_release_node_handle(*node, transaction_);
+    } else {
+        // 向后兼容，使用原有方法
+        ih_->buffer_pool_manager_->unpin_page(node->get_page_id(), false);
+        delete node;  // 释放IxNodeHandle对象
+    }
 }
 
 Rid IxScan::rid() const {
