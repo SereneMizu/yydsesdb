@@ -90,7 +90,8 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     std::unique_lock<std::mutex> lock(latch_);
     txn_map.erase(txn->get_transaction_id());
     lock.unlock();
-    delete txn;
+    // 注释掉delete txn，避免悬空指针问题
+    // delete txn;
 }
 
 /**
@@ -179,5 +180,6 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     std::unique_lock<std::mutex> lock(latch_);
     txn_map.erase(txn->get_transaction_id());
     lock.unlock();
-    delete txn;
+    // 注释掉delete txn，避免悬空指针问题
+    // delete txn;
 }
