@@ -185,7 +185,150 @@ struct Value {
         }
         return hash;
     }
+    bool operator>(const Value &rhs) const {
+        if (!checkType(type, rhs.type)) {
+            throw RMDBError("类型不一致");
+        }
 
+        switch (type) {
+            case TYPE_INT:
+                if (rhs.type == TYPE_INT) {
+                    return int_val > rhs.int_val;
+                } else if (rhs.type == TYPE_FLOAT) {
+                    return int_val > rhs.float_val;
+                }
+            case TYPE_FLOAT:
+                if (rhs.type == TYPE_INT) {
+                    return float_val > rhs.int_val;
+                } else if (rhs.type == TYPE_FLOAT) {
+                    return float_val > rhs.float_val;
+                }
+            case TYPE_STRING:
+                return strcmp(str_val.c_str(), rhs.str_val.c_str()) > 0;
+        }
+        throw RMDBError("类型不一致");
+    }
+
+    bool operator<(const Value &rhs) const {
+        if (!checkType(type, rhs.type)) {
+            throw RMDBError("类型不一致");
+        }
+
+        switch (type) {
+            case TYPE_INT:
+                if (rhs.type == TYPE_INT) {
+                    return int_val < rhs.int_val;
+                } else if (rhs.type == TYPE_FLOAT) {
+                    return int_val < rhs.float_val;
+                }
+            case TYPE_FLOAT:
+                if (rhs.type == TYPE_INT) {
+                    return float_val < rhs.int_val;
+                } else if (rhs.type == TYPE_FLOAT) {
+                    return float_val < rhs.float_val;
+                }
+            case TYPE_STRING:
+                return strcmp(str_val.c_str(), rhs.str_val.c_str()) < 0;
+        }
+
+        throw RMDBError("类型不一致");
+    }
+
+    bool operator==(const Value &rhs) const {
+        if (!checkType(type, rhs.type)) {
+            return false;
+        }
+
+        switch (type) {
+            case TYPE_INT:
+                if (rhs.type == TYPE_INT) {
+                    return int_val == rhs.int_val;
+                } else if (rhs.type == TYPE_FLOAT) {
+                    return int_val == rhs.float_val;
+                }
+            case TYPE_FLOAT:
+                if (rhs.type == TYPE_INT) {
+                    return float_val == rhs.int_val;
+                } else if (rhs.type == TYPE_FLOAT) {
+                    return float_val == rhs.float_val;
+                }
+            case TYPE_STRING:
+                return strcmp(str_val.c_str(), rhs.str_val.c_str()) == 0;
+        }
+
+        throw RMDBError("类型不一致");
+    }
+
+    bool operator!=(const Value &rhs) const {
+        return !(*this == rhs);
+    }
+
+    bool operator>=(const Value &rhs) const {
+        if (!checkType(type, rhs.type)) {
+            throw RMDBError("类型不一致");
+        }
+
+        switch (type) {
+            case TYPE_INT:
+                if (rhs.type == TYPE_INT) {
+                    return int_val >= rhs.int_val;
+                } else if (rhs.type == TYPE_FLOAT) {
+                    return int_val >= rhs.float_val;
+                }
+            case TYPE_FLOAT:
+                if (rhs.type == TYPE_INT) {
+                    return float_val >= rhs.int_val;
+                } else if (rhs.type == TYPE_FLOAT) {
+                    return float_val >= rhs.float_val;
+                }
+            case TYPE_STRING:
+                return strcmp(str_val.c_str(), rhs.str_val.c_str()) >= 0;
+        }
+
+        throw RMDBError("类型不一致");
+    }
+
+    bool operator<=(const Value &rhs) const {
+        if (!checkType(type, rhs.type)) {
+            throw RMDBError("类型不一致");
+        }
+
+        switch (type) {
+            case TYPE_INT:
+                if (rhs.type == TYPE_INT) {
+                    return int_val <= rhs.int_val;
+                } else if (rhs.type == TYPE_FLOAT) {
+                    return int_val <= rhs.float_val;
+                }
+            case TYPE_FLOAT:
+                if (rhs.type == TYPE_INT) {
+                    return float_val <= rhs.int_val;
+                } else if (rhs.type == TYPE_FLOAT) {
+                    return float_val <= rhs.float_val;
+                }
+            case TYPE_STRING:
+                return strcmp(str_val.c_str(), rhs.str_val.c_str()) <= 0;
+        }
+
+        throw RMDBError("类型不一致");
+    }
+
+    Value add(const Value &rhs) const {
+        if (!checkType(type, rhs.type)) {
+            throw RMDBError("类型不一致");
+        }
+
+        Value result;
+        switch (type) {
+            case TYPE_INT:
+                result.set_int(int_val + rhs.int_val);
+                break;
+            case TYPE_FLOAT:
+                result.set_float(float_val + rhs.float_val);
+                break;
+        }
+        return result;
+    }
     bool operator==(const Value& other) const {
         if (type != other.type) {
             return false;

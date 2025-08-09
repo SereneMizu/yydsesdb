@@ -125,7 +125,55 @@ class AbstractExecutor {
         }
       return res;
     }
+    bool compareValue(const Value &leftValue, const Value &rightValue, CompOp op) const {
+        if (!checkType(leftValue.type, rightValue.type)) {
+            throw RMDBError("类型不一致");
+        }
+        switch (op) {
+            case OP_EQ:
+                return leftValue == rightValue;
+            case OP_NE:
+                return leftValue != rightValue;
+            case OP_LT:
+                return leftValue < rightValue;
+            case OP_GT:
+                return leftValue > rightValue;
+            case OP_LE:
+                return leftValue <= rightValue;
+            case OP_GE:
+                return leftValue >= rightValue;
+            default:
+                throw RMDBError("类型不一致");
+        }
+    }
 
+    Value fetchValue(const std::unique_ptr<RmRecord> &record, const ColMeta &columnMeta) const {
+        char *data = record->data + columnMeta.offset;
+        size_t len = columnMeta.len;
+        Value result;
+        result.type = columnMeta.type;
+        switch (columnMeta.type) {
+            case TYPE_INT: {
+                int tmp_int;
+                memcpy((char *) &tmp_int, data, len);
+                result.set_int(tmp_int);
+                break;
+            }
+            case TYPE_FLOAT: {
+                float tmp_float;
+                memcpy((char *) &tmp_float, data, len);
+                result.set_float(tmp_float);
+                break;
+            }
+            case TYPE_STRING: {
+                std::string tmp_string(data, len);
+                result.set_str(tmp_string);
+                break;
+            }
+        }
+        result.init_raw(len);
+        return result;
+    }
     bool Check(const std::vector<ColMeta>& rec_cols,
                const std::vector<Condition> &conds,
                const std::unique_ptr<RmRecord> &rec) {

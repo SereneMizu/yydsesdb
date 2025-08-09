@@ -28,7 +28,13 @@ std::istream &operator>>(std::istream &is, T &enum_val) {
     enum_val = static_cast<T>(int_val);
     return is;
 }
-
+inline bool checkType(ColType lhs, ColType rhs) {
+    if ((lhs == TYPE_FLOAT && rhs == TYPE_INT) || (lhs == TYPE_INT && rhs == TYPE_FLOAT)) {
+        return true;
+    } else {
+        return lhs == rhs;
+    }
+}
 struct Rid {
     int page_no;
     int slot_no;
