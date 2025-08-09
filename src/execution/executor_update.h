@@ -179,29 +179,45 @@ class UpdateExecutor : public AbstractExecutor {
                 context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, it, key_copy, indexItem.col_tot_len));
                 delete[] key_copy;
             }
+            // 只对被修改的索引属性进行唯一性检测
             for (auto &indexItem : tab_.indexes) {
-                auto &indexHandler = sm_manager_->ihs_.at(
-                    sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-                int length = indexItem.col_tot_len;
-                char key[length];
-                char *p = key;
+                // 检查当前索引是否包含被修改的列
+                bool index_affected = false;
                 for (int i = 0; i < indexItem.col_num; i++) {
-                    const char *move = newItem.get() + indexItem.cols[i].offset;
-                    memcpy(p, move, indexItem.cols[i].len);
-                    p += indexItem.cols[i].len;
-                }
-
-                std::vector<Rid> exists;
-                if (indexHandler->get_value(key, &exists, context_->txn_)) {
-                    bool conflict = false;
-                    for (auto &rid : exists) {
-                        if (!(rid == it)) {
-                            conflict = true;
+                    for (const auto &setItem : set_clauses_) {
+                        if (indexItem.cols[i].name == setItem->col_name) {
+                            index_affected = true;
                             break;
                         }
                     }
-                    if (conflict) {
-                        throw RMDBError("index is exist");
+                    if (index_affected) break;
+                }
+                
+                // 只有当索引包含被修改的列时才进行唯一性检测
+                if (index_affected) {
+                    auto &indexHandler = sm_manager_->ihs_.at(
+                        sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
+                    int length = indexItem.col_tot_len;
+                    char key[length];
+                    char *p = key;
+                    for (int i = 0; i < indexItem.col_num; i++) {
+                        const char *move = newItem.get() + indexItem.cols[i].offset;
+                        memcpy(p, move, indexItem.cols[i].len);
+                        p += indexItem.cols[i].len;
+                    }
+
+                    std::vector<Rid> exists;
+                    if (indexHandler->get_value(key, &exists, context_->txn_)) {
+                        bool conflict = false;
+                        for (auto &rid : exists) {
+                            if (!(rid == it)) {
+                                conflict = true;
+                                break;
+                            }
+                        }
+                        if (conflict) {
+                            throw RMDBError("index is exist");
+                        }
                     }
                 }
             }
