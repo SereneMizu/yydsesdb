@@ -12,10 +12,30 @@ See the Mulan PSL v2 for more details. */
 
 #include "ix_defs.h"
 #include "transaction/transaction.h"
+#include <shared_mutex>
+#include <unordered_map>
+#include <atomic>
 
 enum class Operation { FIND = 0, INSERT, DELETE };  // 三种操作：查找、插入、删除
+enum class LatchMode { SHARED = 0, EXCLUSIVE };     // 页面锁模式：共享锁、排他锁
 
 static const bool binary_search = true;
+
+// 页面锁管理结构
+struct PageLatch {
+    std::shared_mutex latch_;           // 页面读写锁
+    std::atomic<int> ref_count_{0};     // 引用计数
+    timestamp_t version_{0};            // 页面版本号，用于MVCC
+    
+    PageLatch() = default;
+    ~PageLatch() = default;
+    
+    // 禁止拷贝和移动
+    PageLatch(const PageLatch&) = delete;
+    PageLatch& operator=(const PageLatch&) = delete;
+    PageLatch(PageLatch&&) = delete;
+    PageLatch& operator=(PageLatch&&) = delete;
+};
 
 /**
  * a < b : -1
@@ -63,11 +83,19 @@ private:
     IxPageHdr *page_hdr;            // page->data的第一部分，指针指向首地址，长度为sizeof(IxPageHdr)
     char *keys;                     // page->data的第二部分，指针指向首地址，长度为file_hdr->keys_size，每个key的长度为file_hdr->col_len
     Rid *rids;                      // page->data的第三部分，指针指向首地址
+    
+    // MVCC和并发控制相关
+    timestamp_t read_ts_;           // 读取时间戳
+    timestamp_t write_ts_;          // 写入时间戳
+    LatchMode latch_mode_;          // 当前持有的锁模式
+    bool is_latched_;               // 是否已加锁
 
 public:
     IxNodeHandle() = default;
 
-    IxNodeHandle(const IxFileHdr *file_hdr_, Page *page_) : file_hdr(file_hdr_), page(page_) {
+    IxNodeHandle(const IxFileHdr *file_hdr_, Page *page_, timestamp_t read_ts = 0) 
+        : file_hdr(file_hdr_), page(page_), read_ts_(read_ts), write_ts_(0), 
+          latch_mode_(LatchMode::SHARED), is_latched_(false) {
         page_hdr = reinterpret_cast<IxPageHdr *>(page->get_data());
         keys = page->get_data() + sizeof(IxPageHdr);
         rids = reinterpret_cast<Rid *>(keys + file_hdr->keys_size_);
@@ -113,6 +141,23 @@ public:
     void set_key(int key_idx, const char *key) { memcpy(keys + key_idx * file_hdr->col_tot_len_, key, file_hdr->col_tot_len_); }
 
     void set_rid(int rid_idx, const Rid &rid) { rids[rid_idx] = rid; }
+
+    // MVCC和并发控制方法
+    timestamp_t get_read_ts() const { return read_ts_; }
+    timestamp_t get_write_ts() const { return write_ts_; }
+    void set_read_ts(timestamp_t ts) { read_ts_ = ts; }
+    void set_write_ts(timestamp_t ts) { write_ts_ = ts; }
+    
+    LatchMode get_latch_mode() const { return latch_mode_; }
+    void set_latch_mode(LatchMode mode) { latch_mode_ = mode; }
+    
+    bool is_latched() const { return is_latched_; }
+    void set_latched(bool latched) { is_latched_ = latched; }
+    
+    // 检查是否可以被指定时间戳的事务读取
+    bool is_visible_to(timestamp_t read_ts) const {
+        return write_ts_ <= read_ts;
+    }
 
     bool is_exist_key(const char *key) const;
 
@@ -174,19 +219,31 @@ public:
     DiskManager *disk_manager_;
     BufferPoolManager *buffer_pool_manager_;
     int fd_;                                    // 存储B+树的文件
-    std::mutex root_latch_;
+    
+    // 改进的并发控制
+    std::shared_mutex root_latch_;              // 根节点读写锁
+    std::mutex page_latch_map_mutex_;           // 页面锁映射表的互斥锁
+    std::unordered_map<page_id_t, std::unique_ptr<PageLatch>> page_latch_map_;  // 页面锁映射表
+    std::atomic<timestamp_t> global_version_{1}; // 全局版本号
 
     IxFileHdr *file_hdr_;                       // 存了root_page，但其初始化为2（第0页存FILE_HDR_PAGE，第1页存LEAF_HEADER_PAGE）
     IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd);
-
-    // 析构函数
     ~IxIndexHandle();
 
-    // for search
+    // for search (with MVCC support)
     bool get_value(const char *key, std::vector<Rid> *result, Transaction *transaction);
 
     std::pair<IxNodeHandle *, bool> find_leaf_page(const char *key, Operation operation, Transaction *transaction,
                                                    bool find_first = false);
+    
+    // 改进的并发控制方法
+    bool latch_page(page_id_t page_id, LatchMode mode, Transaction *transaction);
+    void unlatch_page(page_id_t page_id, LatchMode mode);
+    PageLatch* get_page_latch(page_id_t page_id);
+    
+    // MVCC版本管理
+    timestamp_t get_next_version() { return global_version_.fetch_add(1); }
+    bool is_page_visible(page_id_t page_id, timestamp_t read_ts);
 
     // for insert
     page_id_t insert_entry(const char *key, const Rid &value, Transaction *transaction);
@@ -221,10 +278,16 @@ private:
 
     bool is_empty() const { return file_hdr_->root_page_ == IX_NO_PAGE; }
 
-    // for get/create node
+    // for get/create node (with concurrency control)
     IxNodeHandle* fetch_node(int page_no) const;
+    IxNodeHandle* fetch_node_with_latch(int page_no, LatchMode mode, Transaction *transaction);
 
     IxNodeHandle* create_node();
+    IxNodeHandle* create_node_with_latch(LatchMode mode, Transaction *transaction);
+    
+    // 安全的页面管理
+    void safe_release_node_handle(IxNodeHandle &node, Transaction *transaction);
+    void cleanup_page_latches();
 
     // for maintain data structure
     void maintain_parent(IxNodeHandle *node);
