@@ -30,13 +30,12 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
     timestamp_t start_ts = txn->get_start_ts();
     auto version_link_opt = context->txn_mgr_->GetVersionLink(rid);
 
-    // Case 1: No version history for this record.
-    // The version on the page is the only one. Assume it's a base record visible to everyone.
+    // Case 1: No version history for this record (base record).
     if (!version_link_opt.has_value() || !version_link_opt->prev_.IsValid()) {
         return is_record(rid) ? std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no)) : nullptr;
     }
 
-    // Case 2: Traverse the version chain to find the first visible version.
+    // Case 2: Traverse the version chain.
     UndoLink current_link = version_link_opt->prev_;
     while (current_link.IsValid()) {
         auto undo_log_opt = context->txn_mgr_->GetUndoLogOptional(current_link);
@@ -49,31 +48,37 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
         
         bool is_visible = false;
         if (version_txn != nullptr) {
-            if (version_txn->get_transaction_id() == txn->get_transaction_id()) {
-                is_visible = true; // See our own writes.
-            } else if (version_txn->get_state() == TransactionState::COMMITTED && version_txn->get_commit_ts() < start_ts) {
-                is_visible = true; // See changes from transactions that committed before we started.
+            if (version_txn->get_transaction_id() == txn->get_transaction_id() ||
+                (version_txn->get_state() == TransactionState::COMMITTED && version_txn->get_commit_ts() < start_ts)) {
+                is_visible = true;
             }
         }
 
-        if (is_visible) {
-            // This is the first visible version we found. This is the version we must read.
-            if (undo_log.is_deleted_) {
-                return nullptr; // If this visible version was a delete, the record is deleted for us.
+        if (!is_visible) {
+            // Found the first invisible version. The state we need is the one *before* this change.
+            if (undo_log.old_record_ != nullptr) {
+                // This was an UPDATE or DELETE. The state before is the old record.
+                return std::make_unique<RmRecord>(*undo_log.old_record_);
+            } else {
+                // This was an INSERT. The state before an invisible insert is "doesn't exist".
+                return nullptr;
             }
-            // If it's an insert or update, the data is on the page.
-            return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
         }
-
-        // This version is not visible to us. We need to see the state *before* this change.
-        // So, we look at the previous version in the chain.
+        
+        // This version is visible. Continue to the next older one.
         current_link = undo_log.prev_version_;
     }
 
-    // If we went through the whole chain and found no visible version,
-    // it means the record was created by a transaction not visible to us.
-    // So we shouldn't see the record at all.
-    return nullptr;
+    // If we get here, all versions in the chain are visible.
+    // So the state on the page is the one we should see.
+    // But we must check if the latest visible version was a delete.
+    auto head_undo_log_opt = context->txn_mgr_->GetUndoLogOptional(version_link_opt->prev_);
+    if (head_undo_log_opt.has_value() && head_undo_log_opt.value().is_deleted_) {
+        return nullptr; // The latest visible version was a delete.
+    }
+
+    // Otherwise, the latest visible version is an insert/update, data is on the page.
+    return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
 }
 
 /**
