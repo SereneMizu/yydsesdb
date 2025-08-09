@@ -86,6 +86,15 @@ public:
 
         return res;
     }
+    bool delete_transaction(txn_id_t txn_id) {
+        if (txn_id == INVALID_TXN_ID) false;
+        std::unique_lock lock(latch_);
+        if (txn_map.find(txn_id) != txn_map.end()) {
+            delete txn_map[txn_id];
+            txn_map.erase(txn_id);
+        }
+        return true;
+    }
 
     static std::unordered_map<txn_id_t, Transaction *> txn_map;     // 全局事务表，存放事务ID与事务对象的映射关系
     std::shared_mutex txn_map_mutex_;

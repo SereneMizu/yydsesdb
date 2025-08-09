@@ -86,6 +86,12 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::COMMITTED);
     
+    // 从全局事务表中移除事务并释放内存
+    std::unique_lock<std::mutex> lock(latch_);
+    txn_map.erase(txn->get_transaction_id());
+    lock.unlock();
+    // 注释掉delete txn，避免悬空指针问题
+    // delete txn;
 }
 
 /**
@@ -170,4 +176,10 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::ABORTED);
     
+    // 从全局事务表中移除事务并释放内存
+    std::unique_lock<std::mutex> lock(latch_);
+    txn_map.erase(txn->get_transaction_id());
+    lock.unlock();
+    // 注释掉delete txn，避免悬空指针问题
+    // delete txn;
 }
