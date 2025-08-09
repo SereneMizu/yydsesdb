@@ -210,25 +210,26 @@ class IndexScanExecutor : public AbstractExecutor {
                 if (found_range) {
                     has_range_condition = true;
                     // 遇到范围条件后，后续列设为极值
-                    offset += col.len;
+                    size_t temp_offset = offset + col.len;
                     for (size_t j = i + 1; j < index_meta_.cols.size(); ++j) {
                         const auto &next_col = index_meta_.cols[j];
                         Value min_val = create_bound_value(next_col.type, false, next_col.len);
                         Value max_val = create_bound_value(next_col.type, true, next_col.len);
-                        memcpy(lowKey.data + offset, min_val.raw->data, next_col.len);
-                        memcpy(highKey.data + offset, max_val.raw->data, next_col.len);
-                        offset += next_col.len;
+                        memcpy(lowKey.data + temp_offset, min_val.raw->data, next_col.len);
+                        memcpy(highKey.data + temp_offset, max_val.raw->data, next_col.len);
+                        temp_offset += next_col.len;
                     }
                     break;
                 } else {
                     // 没有找到该列的条件，后续列都设为极值
+                    size_t temp_offset = offset + col.len;
                     for (size_t j = i + 1; j < index_meta_.cols.size(); ++j) {
                         const auto &next_col = index_meta_.cols[j];
                         Value min_val = create_bound_value(next_col.type, false, next_col.len);
                         Value max_val = create_bound_value(next_col.type, true, next_col.len);
-                        offset += next_col.len;
-                        memcpy(lowKey.data + offset, min_val.raw->data, next_col.len);
-                        memcpy(highKey.data + offset, max_val.raw->data, next_col.len);
+                        memcpy(lowKey.data + temp_offset, min_val.raw->data, next_col.len);
+                        memcpy(highKey.data + temp_offset, max_val.raw->data, next_col.len);
+                        temp_offset += next_col.len;
                     }
                     break;
                 }
