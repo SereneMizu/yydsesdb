@@ -150,10 +150,13 @@ class TransactionManager {
     /** @brief 清理指定事务的版本链 */
     void CleanupVersionChains(const std::vector<txn_id_t> &txn_ids);
 
+    /** @brief 清理过期的删除写入冲突记录 */
+    void CleanupExpiredConflictRecords(timestamp_t watermark);
+
+
+
     /** @brief 获取指定记录的可见版本 */
     std::unique_ptr<RmRecord> GetVisibleVersion(const Rid &rid, Transaction *txn, const RmRecord &record);
-
-
 
     /** @brief 为事务创建ReadView，用于快照隔离 */
     std::shared_ptr<ReadView> CreateReadView(Transaction *txn);
@@ -200,4 +203,6 @@ class TransactionManager {
     std::atomic<int> commit_count_{0};                // commit操作计数器
     std::atomic<int> abort_count_{0};                 // abort操作计数器
     static constexpr int GC_TRIGGER_THRESHOLD = 100;  // 每100次操作触发一次GC
+
+
 };
