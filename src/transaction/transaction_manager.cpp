@@ -74,7 +74,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     }
     // lock_set在unlock中已经被清空，这里不需要再次清空
 
-    log_manager->flush_log_to_disk();
+    // log_manager->flush_log_to_disk();
     txn->set_state(TransactionState::COMMITTED);
 
     // MV2PL模式需要分配提交时间戳并更新版本信息
