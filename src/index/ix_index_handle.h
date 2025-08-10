@@ -74,7 +74,6 @@ class IxNodeHandle {
 
    public:
     IxNodeHandle() = default;
-
     IxNodeHandle(const IxFileHdr *file_hdr_, Page *page_)
         : file_hdr(file_hdr_), page(page_) {
         page_hdr = reinterpret_cast<IxPageHdr *>(page->get_data());
