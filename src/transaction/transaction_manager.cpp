@@ -127,7 +127,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // 增加commit计数器，每100次commit触发一次垃圾回收
     int current_commit_count = commit_count_.fetch_add(1) + 1;
     if (current_commit_count % GC_TRIGGER_THRESHOLD == 0) {
-        GarbageCollection();
+        // GarbageCollection();
     }
 }
 
@@ -257,7 +257,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // 增加abort计数器，每100次abort触发一次垃圾回收
     int current_abort_count = abort_count_.fetch_add(1) + 1;
     if (current_abort_count % GC_TRIGGER_THRESHOLD == 0) {
-        GarbageCollection();
+        // GarbageCollection();
     }
 }
 
@@ -487,24 +487,51 @@ bool TransactionManager::CanImmediateClean(Transaction* txn) {
  * @param {timestamp_t} watermark 水位线时间戳
  */
 void TransactionManager::CleanupTransactionVersions(txn_id_t txn_id, timestamp_t watermark) {
-    // 遍历所有页面的版本信息，清理过期的版本
-    std::unique_lock<std::shared_mutex> version_guard(version_info_mutex_);
-    for (auto& [page_id, page_version_info] : version_info_) {
-        std::unique_lock<std::shared_mutex> page_guard(page_version_info->mutex_);
-
-        auto iter = page_version_info->prev_version_.begin();
-        while (iter != page_version_info->prev_version_.end()) {
-            auto& version_link = iter->second;
-
-            // 检查版本是否属于指定事务且可以被垃圾回收
-            if (version_link.prev_.IsValid() && version_link.prev_.prev_txn_ == txn_id) {
-                auto undo_log = GetUndoLogOptional(version_link.prev_);
-                if (undo_log.has_value() && undo_log->ts_ < watermark) {
-                    iter = page_version_info->prev_version_.erase(iter);
-                    continue;
+    // 收集需要清理的页面版本信息的智能指针，避免重新获取全局锁
+    std::vector<std::pair<std::shared_ptr<PageVersionInfo>, std::vector<int>>> pages_to_clean;
+    
+    {
+        std::shared_lock<std::shared_mutex> version_guard(version_info_mutex_);
+        for (auto& [page_id, page_version_info] : version_info_) {
+            std::shared_lock<std::shared_mutex> page_guard(page_version_info->mutex_);
+            
+            std::vector<int> slots_to_clean;
+            for (auto& [slot_no, version_link] : page_version_info->prev_version_) {
+                if (version_link.prev_.IsValid() && version_link.prev_.prev_txn_ == txn_id) {
+                    // 在持有锁的情况下直接检查undo log，避免后续重新获取锁
+                    // 这里不调用GetUndoLogOptional，而是直接访问事务的undo log
+                    bool should_clean = false;
+                    
+                    // 直接检查事务状态和时间戳
+                    std::unique_lock<std::mutex> txn_lock(latch_);
+                    auto txn_iter = txn_map.find(txn_id);
+                    if (txn_iter != txn_map.end()) {
+                        auto txn = txn_iter->second;
+                        if (txn->get_state() == TransactionState::COMMITTED && 
+                            txn->get_commit_ts() < watermark) {
+                            should_clean = true;
+                        }
+                    }
+                    txn_lock.unlock();
+                    
+                    if (should_clean) {
+                        slots_to_clean.push_back(slot_no);
+                    }
                 }
             }
-            ++iter;
+            
+            if (!slots_to_clean.empty()) {
+                pages_to_clean.emplace_back(page_version_info, std::move(slots_to_clean));
+            }
+        }
+    }
+    
+    // 直接在页面级别进行清理，避免重新获取全局锁
+    for (auto& [page_version_info, slots_to_clean] : pages_to_clean) {
+        std::unique_lock<std::shared_mutex> page_guard(page_version_info->mutex_);
+        
+        for (int slot_no : slots_to_clean) {
+            page_version_info->prev_version_.erase(slot_no);
         }
     }
 }
