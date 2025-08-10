@@ -146,19 +146,8 @@ class TransactionManager {
     /** @brief 垃圾回收。仅在所有事务都未访问时调用。 */
     void GarbageCollection();
 
-    /**
-     * @description: 检查事务是否可以立即清理（纯INSERT操作）
-     * @param {Transaction*} txn 事务指针
-     * @return {bool} 是否可以立即清理
-     */
-    bool CanImmediateClean(Transaction *txn);
-
-    /**
-     * @description: 清理指定事务的版本链
-     * @param {txn_id_t} txn_id 事务ID
-     * @param {timestamp_t} watermark 水位线时间戳
-     */
-    void CleanupTransactionVersions(txn_id_t txn_id, timestamp_t watermark);
+    /** @brief 清理指定事务的版本链 */
+    void CleanupVersionChains(const std::vector<txn_id_t>& txn_ids);
 
     /** @brief 获取指定记录的可见版本 */
     std::unique_ptr<RmRecord> GetVisibleVersion(const Rid &rid, Transaction *txn, const RmRecord &record);
