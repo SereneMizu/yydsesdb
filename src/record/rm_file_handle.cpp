@@ -23,13 +23,20 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
     // 2. 初始化一个指向RmRecord的指针（赋值其内部的data和size）
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
 
+    std::unique_ptr<RmRecord> result;
+    
     // MV2PL模式：获取可见版本
     if (context != nullptr && context->txn_ != nullptr) {
         RmRecord current_record(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
-        return context->txn_mgr_->GetVisibleVersion(rid, context->txn_, current_record);
+        result = context->txn_mgr_->GetVisibleVersion(rid, context->txn_, current_record);
+    } else {
+        result = std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
     }
-
-    return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+    
+    // 手动unpin页面
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+    
+    return result;
 }
 
 /**
@@ -57,6 +64,9 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
         file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
     }
 
+    // 显式标记页面为脏页，因为修改了页面内容
+    BufferPoolManager::mark_dirty(page_handle.page);
+
     Rid new_rid{page_handle.page->get_page_id().page_no, slot_no};
 
     // MV2PL模式：创建版本链和undo log
@@ -77,6 +87,9 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
         // 更新版本链
         context->txn_mgr_->UpdateVersionLink(new_rid, version_link);
     }
+    
+    // 手动unpin页面
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 
     return new_rid;
 }
@@ -96,6 +109,12 @@ void RmFileHandle::insert_record(const Rid& rid, char* buf) {
         // 满了
         file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
     }
+    
+    // 显式标记页面为脏页，因为修改了页面内容
+    BufferPoolManager::mark_dirty(page_handle.page);
+    
+    // 手动unpin页面
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 }
 
 /**
@@ -140,12 +159,20 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
         context->txn_mgr_->UpdateVersionLink(rid, version_link);
 
         // MV2PL模式下不进行物理删除，删除信息完全通过UndoLog管理
+        // 手动unpin页面（MV2PL模式下只读取，不修改页面）
+        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
         return;
     }
 
     // 非MV2PL模式或回滚时的物理删除
     Bitmap::reset(page_handle.bitmap, rid.slot_no);
     page_handle.page_hdr->num_records--;
+    
+    // 显式标记页面为脏页，因为修改了页面内容
+    BufferPoolManager::mark_dirty(page_handle.page);
+    
+    // 手动unpin页面
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 
     if (should_release) release_page_handle(page_handle);
 }
@@ -193,6 +220,12 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
     }
 
     memcpy(slot, buf, file_hdr_.record_size);
+    
+    // 显式标记页面为脏页，因为修改了页面内容
+    BufferPoolManager::mark_dirty(page_handle.page);
+    
+    // 手动unpin页面
+    buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);
 }
 
 /**

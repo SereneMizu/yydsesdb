@@ -23,23 +23,18 @@ class RmManager;
 
 /* 对表数据文件中的页面进行封装 */
 // ======================修改======================
-class RmPageHandle { // 2. 从 struct 改为 class
-public: // 3. 成员变为 public
+class RmPageHandle {  // 2. 从 struct 改为 class
+   public:            // 3. 成员变为 public
     const RmFileHdr *file_hdr;
     Page *page;
     RmPageHdr *page_hdr;
     char *bitmap;
     char *slots;
-    
-    // ====================== 关键修改 ======================
-private:
-    // 4. 添加 bpm 指针，用于在析构时 unpin 页面
-    BufferPoolManager* buffer_pool_manager_;
-    // ====================================================
+    BufferPoolManager *buffer_pool_manager_;
 
-public:
+   public:
     // 5. 修改构造函数，接收 BufferPoolManager*
-    RmPageHandle(const RmFileHdr *fhdr, Page *page, BufferPoolManager *bpm) 
+    RmPageHandle(const RmFileHdr *fhdr, Page *page, BufferPoolManager *bpm)
         : file_hdr(fhdr), page(page), buffer_pool_manager_(bpm) {
         if (page != nullptr) {
             page_hdr = reinterpret_cast<RmPageHdr *>(page->get_data() + page->OFFSET_PAGE_HDR);
@@ -48,16 +43,10 @@ public:
         }
     }
 
-    // 6. 添加析构函数，实现自动 unpin
-    ~RmPageHandle() {
-        if (page != nullptr && buffer_pool_manager_ != nullptr) {
-            // 每次插入都是脏页
-            buffer_pool_manager_->unpin_page(page->get_page_id(), true);
-        }
-    }
     // ====================================================
+    // 注意：RmPageHandle不再自动unpin页面，需要手动管理页面的pin/unpin
 
-    char* get_slot(int slot_no) const {
+    char *get_slot(int slot_no) const {
         return slots + slot_no * file_hdr->record_size;
     }
 };
@@ -84,15 +73,15 @@ public:
 // };
 
 /* 每个RmFileHandle对应一个表的数据文件，里面有多个page，每个page的数据封装在RmPageHandle中 */
-class RmFileHandle {      
-    friend class RmScan;    
+class RmFileHandle {
+    friend class RmScan;
     friend class RmManager;
 
    private:
     DiskManager *disk_manager_;
     BufferPoolManager *buffer_pool_manager_;
-    int fd_;        // 打开文件后产生的文件句柄
-    RmFileHdr file_hdr_;    // 文件头，维护当前表文件的元数据
+    int fd_;              // 打开文件后产生的文件句柄
+    RmFileHdr file_hdr_;  // 文件头，维护当前表文件的元数据
 
    public:
     RmFileHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd)
@@ -105,13 +94,22 @@ class RmFileHandle {
         disk_manager_->set_fd2pageno(fd, file_hdr_.num_pages);
     }
 
-    RmFileHdr get_file_hdr() { return file_hdr_; }
-    int GetFd() { return fd_; }
+    RmFileHdr get_file_hdr() {
+        return file_hdr_;
+    }
+    int GetFd() {
+        return fd_;
+    }
 
     /* 判断指定位置上是否已经存在一条记录，通过Bitmap来判断 */
     bool is_record(const Rid &rid) const {
         RmPageHandle page_handle = fetch_page_handle(rid.page_no);
-        return Bitmap::is_set(page_handle.bitmap, rid.slot_no);  // page的slot_no位置上是否有record
+        bool result = Bitmap::is_set(page_handle.bitmap, rid.slot_no);  // page的slot_no位置上是否有record
+
+        // 手动unpin页面（只读操作）
+        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+
+        return result;
     }
 
     std::unique_ptr<RmRecord> get_record(const Rid &rid, Context *context) const;
