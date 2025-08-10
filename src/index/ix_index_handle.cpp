@@ -480,6 +480,8 @@ bool IxIndexHandle::adjust_root(IxNodeHandle *old_root_node) {
     } else if (old_root_node->is_leaf_page() && old_root_node->get_size() == 0) {
         release_node_handle(*old_root_node);
         file_hdr_->root_page_ = IX_NO_PAGE;
+        file_hdr_->first_leaf_ = IX_NO_PAGE;
+        file_hdr_->last_leaf_ = IX_NO_PAGE;
         return true;
     }
     return false;
