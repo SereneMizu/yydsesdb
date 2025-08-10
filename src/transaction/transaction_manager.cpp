@@ -127,7 +127,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // 增加commit计数器，每100次commit触发一次垃圾回收
     int current_commit_count = commit_count_.fetch_add(1) + 1;
     if (current_commit_count % GC_TRIGGER_THRESHOLD == 0) {
-        // GarbageCollection();
+        GarbageCollection();
     }
 }
 
@@ -257,7 +257,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // 增加abort计数器，每100次abort触发一次垃圾回收
     int current_abort_count = abort_count_.fetch_add(1) + 1;
     if (current_abort_count % GC_TRIGGER_THRESHOLD == 0) {
-        // GarbageCollection();
+        GarbageCollection();
     }
 }
 
@@ -441,6 +441,12 @@ std::optional<UndoLog> TransactionManager::GetUndoLogOptional(UndoLink link) {
         return std::nullopt;
     }
     auto txn = txn_iter->second;
+    
+    // 检查事务对象是否为空，防止访问已删除的事务对象
+    if (txn == nullptr) {
+        lock.unlock();
+        return std::nullopt;
+    }
     lock.unlock();
 
     if (link.prev_log_idx_ >= static_cast<int>(txn->GetUndoLogNum())) {
@@ -465,77 +471,56 @@ timestamp_t TransactionManager::GetWatermark() {
 void TransactionManager::GarbageCollection() {
     // 阶段1: 获取水位线
     timestamp_t watermark = running_txns_.GetWatermark();
-    
-    // 阶段2: 收集可清理的事务ID
-    std::vector<txn_id_t> immediate_cleanup_txns;  // 纯INSERT事务，立即清理
-    std::vector<txn_id_t> delayed_cleanup_txns;    // UPDATE/DELETE事务，延迟清理
-    std::vector<Transaction*> txns_to_delete;      // 需要删除的事务对象
-    
+
+    // 阶段2: 收集所有需要清理的事务ID和对应的Transaction*指针
+    std::vector<txn_id_t> txns_to_cleanup_ids;
+    std::vector<Transaction*> txns_to_delete_objects; // Store pointers to be deleted later
+
     {
-        std::unique_lock<std::mutex> txn_lock(latch_);
-        
-        auto it = txn_map.begin();
-        while (it != txn_map.end()) {
-            Transaction* txn = it->second;
-            
-            // 只处理已提交或已中止的事务
-            if (txn->get_state() != TransactionState::COMMITTED && 
-                txn->get_state() != TransactionState::ABORTED) {
-                ++it;
-                continue;
-            }
-            
-            txn_id_t txn_id = it->first;
-            bool can_cleanup = false;
-            
-            if (txn->get_state() == TransactionState::ABORTED) {
-                // 中止的事务可以立即清理
-                can_cleanup = true;
-                immediate_cleanup_txns.push_back(txn_id);
-            } else if (txn->get_state() == TransactionState::COMMITTED) {
-                // 检查是否为纯INSERT事务
+        std::unique_lock<std::mutex> lock(latch_);
+        // 使用基于范围的for循环遍历map，避免迭代器失效问题
+        for (auto const& [txn_id, txn] : txn_map) {
+            bool should_cleanup = false;
+            if (txn->get_state() == TransactionState::COMMITTED) {
                 bool is_pure_insert = true;
-                auto write_set = txn->get_write_set();
-                for (const auto& write_record : *write_set) {
+                for (const auto& write_record : *txn->get_write_set()) {
                     if (write_record->GetWriteType() != WType::INSERT_TUPLE) {
                         is_pure_insert = false;
                         break;
                     }
                 }
-                
+
                 if (is_pure_insert) {
-                    // 纯INSERT事务立即清理
-                    can_cleanup = true;
-                    immediate_cleanup_txns.push_back(txn_id);
-                } else {
-                    // UPDATE/DELETE事务需要检查水位线
-                    if (txn->get_commit_ts() < watermark) {
-                        can_cleanup = true;
-                        delayed_cleanup_txns.push_back(txn_id);
-                    }
+                    should_cleanup = true; // Pure INSERT, immediate cleanup
+                } else if (txn->get_commit_ts() < watermark) {
+                    should_cleanup = true; // UPDATE/DELETE, delayed cleanup (below watermark)
                 }
+            } else if (txn->get_state() == TransactionState::ABORTED) {
+                should_cleanup = true; // Aborted, immediate cleanup
             }
-            
-            if (can_cleanup) {
-                txns_to_delete.push_back(txn);
-                it = txn_map.erase(it);
-            } else {
-                ++it;
+
+            if (should_cleanup) {
+                txns_to_cleanup_ids.push_back(txn_id);
+                txns_to_delete_objects.push_back(txn); // Collect for deletion
             }
         }
+    } // Release latch_
+
+    // 阶段3: 清理版本链 (此时txn_map仍然包含所有事务，CleanupVersionChains可以正常访问UndoLog)
+    if (!txns_to_cleanup_ids.empty()) {
+        CleanupVersionChains(txns_to_cleanup_ids);
     }
-    
-    // 阶段3: 清理版本链（在释放txn_map锁后进行）
-    std::vector<txn_id_t> all_cleanup_txns;
-    all_cleanup_txns.insert(all_cleanup_txns.end(), immediate_cleanup_txns.begin(), immediate_cleanup_txns.end());
-    all_cleanup_txns.insert(all_cleanup_txns.end(), delayed_cleanup_txns.begin(), delayed_cleanup_txns.end());
-    
-    if (!all_cleanup_txns.empty()) {
-        CleanupVersionChains(all_cleanup_txns);
-    }
-    
-    // 阶段4: 删除事务对象
-    for (Transaction* txn : txns_to_delete) {
+
+    // 阶段4: 从txn_map中移除已清理的事务，并删除事务对象
+    {
+        std::unique_lock<std::mutex> lock(latch_); // Re-acquire lock to modify txn_map
+        for (txn_id_t id : txns_to_cleanup_ids) {
+            txn_map.erase(id);
+        }
+    } // Release latch_
+
+    // 阶段5: 删除事务对象
+    for (Transaction* txn : txns_to_delete_objects) {
         delete txn;
     }
 }

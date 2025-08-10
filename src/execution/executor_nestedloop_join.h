@@ -62,10 +62,19 @@ public:
         for (; !left_->is_end(); left_->nextTuple())
         {
             auto leftRecord = left_->Next();
+            // 检查左表记录是否为空
+            if (leftRecord == nullptr) {
+                continue;
+            }
 
             for (; !right_->is_end() && !result; right_->nextTuple())
             {
                 auto rightRecord = right_->Next();
+                // 检查右表记录是否为空
+                if (rightRecord == nullptr) {
+                    continue;
+                }
+                
                 bool middle = true;
                 if (!fed_conds_.empty())
                 {
