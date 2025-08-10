@@ -200,8 +200,12 @@ class UpdateExecutor : public AbstractExecutor {
                     bool conflict = false;
                     for (auto &rid : exists) {
                         if (!(rid == it)) {
-                            conflict = true;
-                            break;
+                            // 检查对应记录的可见性
+                            auto existing_record = fh_->get_record(rid, context_);
+                            if (existing_record != nullptr) {
+                                conflict = true;
+                                break;
+                            }
                         }
                     }
                     if (conflict) {
