@@ -12,6 +12,7 @@ See the Mulan PSL v2 for more details. */
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <shared_mutex>
 #include <unordered_map>
@@ -145,11 +146,32 @@ class TransactionManager {
     /** @brief 垃圾回收。仅在所有事务都未访问时调用。 */
     void GarbageCollection();
 
+    /**
+     * @description: 检查事务是否可以立即清理（纯INSERT操作）
+     * @param {Transaction*} txn 事务指针
+     * @return {bool} 是否可以立即清理
+     */
+    bool CanImmediateClean(Transaction *txn);
+
+    /**
+     * @description: 清理指定事务的版本链
+     * @param {txn_id_t} txn_id 事务ID
+     * @param {timestamp_t} watermark 水位线时间戳
+     */
+    void CleanupTransactionVersions(txn_id_t txn_id, timestamp_t watermark);
+
     /** @brief 获取指定记录的可见版本 */
     std::unique_ptr<RmRecord> GetVisibleVersion(const Rid &rid, Transaction *txn, const RmRecord &record);
 
     /** @brief 判断指定记录是否对当前事务可见 */
     bool IsRecordVisible(const Rid &rid, Transaction *txn);
+
+    /** @brief 为事务创建ReadView，用于快照隔离 */
+    std::shared_ptr<ReadView> CreateReadView(Transaction *txn);
+
+    /** @brief 基于ReadView判断版本可见性 */
+    bool IsVisibleWithReadView(txn_id_t version_txn_id, timestamp_t version_commit_ts,
+                               Transaction *current_txn) const;
 
     struct PageVersionInfo {
         std::shared_mutex mutex_;
@@ -173,5 +195,10 @@ class TransactionManager {
     LockManager *lock_manager_;
 
     std::atomic<timestamp_t> last_commit_ts_{0};  // 最后提交的时间戳
-    Watermark running_txns_{0};                   // 存储所有正在运行事务的读取时间戳，以便于垃圾回收
+    Watermark running_txns_{0};                   // 存储所有正在运行事务的开始时间戳，以便于垃圾回收
+
+    // GC触发计数器
+    std::atomic<int> commit_count_{0};                // commit操作计数器
+    std::atomic<int> abort_count_{0};                 // abort操作计数器
+    static constexpr int GC_TRIGGER_THRESHOLD = 100;  // 每100次操作触发一次GC
 };

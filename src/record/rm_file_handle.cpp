@@ -9,6 +9,8 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 #include "rm_file_handle.h"
 
+#include "transaction/transaction_manager.h"
+
 /**
  * @description: 获取当前表中记录号为rid的记录
  * @param {Rid&} rid 记录号，指定记录的位置
@@ -20,6 +22,13 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
     // 1. 获取指定记录所在的page handle
     // 2. 初始化一个指向RmRecord的指针（赋值其内部的data和size）
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
+
+    // MV2PL模式：获取可见版本
+    if (context != nullptr && context->txn_ != nullptr) {
+        RmRecord current_record(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+        return context->txn_mgr_->GetVisibleVersion(rid, context->txn_, current_record);
+    }
+
     return std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
 }
 
@@ -47,7 +56,29 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
         // 满了
         file_hdr_.first_free_page_no = page_handle.page_hdr->next_free_page_no;
     }
-    return Rid{page_handle.page->get_page_id().page_no, slot_no};
+
+    Rid new_rid{page_handle.page->get_page_id().page_no, slot_no};
+
+    // MV2PL模式：创建版本链和undo log
+    if (context != nullptr && context->txn_ != nullptr) {
+        // 为插入操作创建undo log
+        UndoLog undo_log;
+        undo_log.is_deleted_ = false;
+        undo_log.ts_ = context->txn_->get_begin_ts();
+        undo_log.prev_version_ = UndoLink{INVALID_TXN_ID, 0};  // 插入操作没有前一个版本
+        undo_log.old_record_ = nullptr;                        // 插入操作没有旧记录
+
+        // 添加undo log到事务
+        UndoLink new_link = context->txn_->AppendUndoLog(undo_log);
+
+        // 创建版本链链接
+        VersionUndoLink version_link{new_link, true};  // in_progress = true
+
+        // 更新版本链
+        context->txn_mgr_->UpdateVersionLink(new_rid, version_link);
+    }
+
+    return new_rid;
 }
 
 /**
@@ -80,6 +111,39 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     bool should_release = page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page;
 
+    // MV2PL模式：通过UndoLog实现逻辑删除
+    if (context != nullptr && context->txn_ != nullptr) {
+        // 保存当前记录作为旧版本
+        std::unique_ptr<RmRecord> old_record = std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+
+        // 获取当前版本链
+        auto current_version_link = context->txn_mgr_->GetVersionLink(rid);
+        UndoLink prev_version = UndoLink{INVALID_TXN_ID, 0};
+        if (current_version_link.has_value()) {
+            prev_version = current_version_link->prev_;
+        }
+
+        // 创建删除操作的undo log
+        UndoLog undo_log;
+        undo_log.is_deleted_ = true;  // 标记为删除操作
+        undo_log.ts_ = context->txn_->get_begin_ts();
+        undo_log.prev_version_ = prev_version;
+        undo_log.old_record_ = new RmRecord(*old_record);  // 保存旧记录
+
+        // 添加undo log到事务
+        UndoLink new_link = context->txn_->AppendUndoLog(undo_log);
+
+        // 创建版本链链接
+        VersionUndoLink version_link{new_link, true};  // in_progress = true
+
+        // 更新版本链
+        context->txn_mgr_->UpdateVersionLink(rid, version_link);
+
+        // MV2PL模式下不进行物理删除，删除信息完全通过UndoLog管理
+        return;
+    }
+
+    // 非MV2PL模式或回滚时的物理删除
     Bitmap::reset(page_handle.bitmap, rid.slot_no);
     page_handle.page_hdr->num_records--;
 
@@ -98,6 +162,36 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
     // 2. 更新记录
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     char* slot = page_handle.get_slot(rid.slot_no);
+
+    // MV2PL模式：在更新前保存旧记录用于版本链
+    if (context != nullptr && context->txn_ != nullptr) {
+        // 保存当前记录作为旧版本
+        std::unique_ptr<RmRecord> old_record = std::make_unique<RmRecord>(file_hdr_.record_size, slot);
+
+        // 获取当前版本链
+        auto current_version_link = context->txn_mgr_->GetVersionLink(rid);
+        UndoLink prev_version = UndoLink{INVALID_TXN_ID, 0};
+        if (current_version_link.has_value()) {
+            prev_version = current_version_link->prev_;
+        }
+
+        // 创建更新操作的undo log
+        UndoLog undo_log;
+        undo_log.is_deleted_ = false;
+        undo_log.ts_ = context->txn_->get_begin_ts();
+        undo_log.prev_version_ = prev_version;
+        undo_log.old_record_ = new RmRecord(*old_record);  // 保存旧记录
+
+        // 添加undo log到事务
+        UndoLink new_link = context->txn_->AppendUndoLog(undo_log);
+
+        // 创建版本链链接
+        VersionUndoLink version_link{new_link, true};  // in_progress = true
+
+        // 更新版本链
+        context->txn_mgr_->UpdateVersionLink(rid, version_link);
+    }
+
     memcpy(slot, buf, file_hdr_.record_size);
 }
 
@@ -124,7 +218,7 @@ RmPageHandle RmFileHandle::fetch_page_handle(int page_no) const {
 
     // ======================修改======================
     if (page == nullptr) {
-        throw OutOfBufferError(); // 或者其他合适的错误
+        throw OutOfBufferError();  // 或者其他合适的错误
     }
     // 将 buffer_pool_manager_ 传递给 RmPageHandle
     return RmPageHandle(&file_hdr_, page, buffer_pool_manager_);

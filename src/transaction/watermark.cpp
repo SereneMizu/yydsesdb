@@ -10,26 +10,28 @@ See the Mulan PSL v2 for more details. */
 
 #include "transaction/watermark.h"
 
-
-auto Watermark::AddTxn(timestamp_t read_ts) -> void {
-    current_reads_[read_ts]++;
-    // 更新水位线为最小的读时间戳
+auto Watermark::AddTxn(timestamp_t begin_ts) -> void {
+    std::lock_guard<std::mutex> lock(latch_);
+    // 添加事务的开始时间戳到跟踪映射中
+    current_reads_[begin_ts]++;
     if (current_reads_.empty()) {
         watermark_ = commit_ts_;
     } else {
-        watermark_ = current_reads_.begin()->first;
+        watermark_ = std::min(watermark_, current_reads_.begin()->first);
     }
 }
 
-auto Watermark::RemoveTxn(timestamp_t read_ts) -> void {
-    auto iter = current_reads_.find(read_ts);
+auto Watermark::RemoveTxn(timestamp_t begin_ts) -> void {
+    std::lock_guard<std::mutex> lock(latch_);
+
+    auto iter = current_reads_.find(begin_ts);
     if (iter != current_reads_.end()) {
         iter->second--;
         if (iter->second == 0) {
             current_reads_.erase(iter);
         }
     }
-    
+
     // 更新水位线
     if (current_reads_.empty()) {
         watermark_ = commit_ts_;
@@ -39,8 +41,10 @@ auto Watermark::RemoveTxn(timestamp_t read_ts) -> void {
 }
 
 void Watermark::UpdateCommitTs(timestamp_t commit_ts) {
+    std::lock_guard<std::mutex> lock(latch_);
+
     commit_ts_ = commit_ts;
-    // 如果没有活跃的读事务，水位线更新为最新的提交时间戳
+    // 如果没有活跃的事务，水位线更新为最新的提交时间戳
     if (current_reads_.empty()) {
         watermark_ = commit_ts_;
     }

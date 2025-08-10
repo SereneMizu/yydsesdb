@@ -10,7 +10,9 @@ See the Mulan PSL v2 for more details. */
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
+#include <vector>
 
 #include "common/config.h"
 #include "defs.h"
@@ -237,4 +239,66 @@ class TransactionAbortException : public std::exception {
             } break;
         }
     }
+};
+
+/**
+ * @brief ReadView类，用于MVCC中判断版本可见性
+ * ReadView记录了事务开始时的活跃事务信息，用于判断某个版本是否对当前事务可见
+ */
+class ReadView {
+public:
+    /**
+     * @brief 构造函数
+     * @param txn_id 当前事务ID
+     * @param active_txns 活跃事务ID列表（已排序）
+     * @param min_active_txn_id 最小活跃事务ID
+     * @param max_active_txn_id 最大活跃事务ID
+     */
+    ReadView(txn_id_t txn_id, const std::vector<txn_id_t>& active_txns, 
+             txn_id_t min_active_txn_id, txn_id_t max_active_txn_id)
+        : txn_id_(txn_id), active_txns_(active_txns), 
+          min_active_txn_id_(min_active_txn_id), max_active_txn_id_(max_active_txn_id) {
+    }
+
+    /**
+     * @brief 判断指定事务ID的版本是否对当前事务可见
+     * @param version_txn_id 版本对应的事务ID
+     * @return true表示可见，false表示不可见
+     */
+    bool IsVisible(txn_id_t version_txn_id) const {
+        // 如果是当前事务创建的版本，直接可见
+        if (version_txn_id == txn_id_) {
+            return true;
+        }
+        
+        // 如果版本事务ID小于最小活跃事务ID，说明该事务在当前事务开始前已提交，可见
+        if (version_txn_id < min_active_txn_id_) {
+            return true;
+        }
+        
+        // 如果版本事务ID大于等于最大活跃事务ID，说明该事务在当前事务开始后才开始，不可见
+        if (version_txn_id >= max_active_txn_id_) {
+            return false;
+        }
+        
+        // 如果版本事务ID在活跃事务列表中，说明该事务在当前事务开始时还未提交，不可见
+        if (std::binary_search(active_txns_.begin(), active_txns_.end(), version_txn_id)) {
+            return false;
+        }
+        
+        // 其他情况下，该事务在当前事务开始前已提交，可见
+        return true;
+    }
+    
+    // Getter方法
+    txn_id_t GetTxnId() const { return txn_id_; }
+    const std::vector<txn_id_t>& GetActiveTxns() const { return active_txns_; }
+    txn_id_t GetMinActiveTxnId() const { return min_active_txn_id_; }
+    txn_id_t GetMaxActiveTxnId() const { return max_active_txn_id_; }
+    
+private:
+    txn_id_t txn_id_;                    // 当前事务ID
+    std::vector<txn_id_t> active_txns_;  // 活跃事务ID列表（已排序）
+    txn_id_t min_active_txn_id_;         // 最小活跃事务ID
+    txn_id_t max_active_txn_id_;         // 最大活跃事务ID
 };

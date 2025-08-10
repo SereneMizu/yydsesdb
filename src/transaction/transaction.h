@@ -22,6 +22,9 @@ See the Mulan PSL v2 for more details. */
 #include "record/rm_defs.h"
 #include "transaction/txn_defs.h"
 
+// 前向声明
+class ReadView;
+
 /** 表示此tuple的前一个版本的链接 */
 struct UndoLink {
     /* 之前的版本可以在其中的事务中找到 */
@@ -87,11 +90,11 @@ class Transaction {
         return txn_mode_;
     }
 
-    inline void set_start_ts(timestamp_t start_ts) {
-        start_ts_ = start_ts;
+    inline void set_begin_ts(timestamp_t begin_ts) {
+        begin_ts_ = begin_ts;
     }
-    inline timestamp_t get_start_ts() {
-        return start_ts_;
+    inline timestamp_t get_begin_ts() {
+        return begin_ts_;
     }
 
     inline IsolationLevel get_isolation_level() {
@@ -174,6 +177,21 @@ class Transaction {
         return undo_logs_.size();
     }
 
+    /** 设置事务的ReadView */
+    inline void SetReadView(std::shared_ptr<ReadView> read_view) {
+        read_view_ = read_view;
+    }
+
+    /** 获取事务的ReadView */
+    inline std::shared_ptr<ReadView> GetReadView() const {
+        return read_view_;
+    }
+
+    /** 判断是否已创建ReadView */
+    inline bool HasReadView() const {
+        return read_view_ != nullptr;
+    }
+
    private:
     bool txn_mode_;                   // 用于标识当前事务为显式事务还是单条SQL语句的隐式事务
     TransactionState state_;          // 事务状态
@@ -181,7 +199,7 @@ class Transaction {
     std::thread::id thread_id_;       // 当前事务对应的线程id
     lsn_t prev_lsn_;                  // 当前事务执行的最后一条操作对应的lsn，用于系统故障恢复
     txn_id_t txn_id_;                 // 事务的ID，唯一标识符
-    timestamp_t start_ts_;            // 事务的开始时间戳
+    timestamp_t begin_ts_;            // 事务的开始时间戳
 
     std::shared_ptr<std::deque<WriteRecord *>> write_set_;             // 事务包含的所有写操作
     std::shared_ptr<std::deque<IndexWriteRecord *>> index_write_set_;  // 事务包含的所有索引写操作
@@ -198,4 +216,6 @@ class Transaction {
     std::vector<UndoLog> undo_logs_;
     /** 用于访问事务级撤销日志的锁。 */
     std::mutex latch_;
+    /** 事务的ReadView，用于MVCC可见性判断 */
+    std::shared_ptr<ReadView> read_view_;
 };

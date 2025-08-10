@@ -78,12 +78,19 @@ bool LockManager::lock_exclusive_on_record(Transaction* txn, const Rid& rid, int
         while (!can_grant) {
             lock_request_queue.cv_.wait(lock);
             
-            // 重新检查是否可以获得锁
+            // 重新检查是否可以获得锁，并应用wait-die策略
             can_grant = true;
             for (auto& request : lock_request_queue.request_queue_) {
-                if (request.granted_ && request.txn_id_ != current_txn_id) {
-                    can_grant = false;
-                    break;
+                if (request.granted_ && request.lock_mode_ == LockMode::EXCLUSIVE) {
+                    // 已有排他锁，需要等待或abort
+                    if (current_txn_id < request.txn_id_) {
+                        // wait-die: 当前事务更老，等待
+                        can_grant = false;
+                        break;
+                    } else if (current_txn_id > request.txn_id_) {
+                        // wait-die: 当前事务更年轻，abort
+                        throw TransactionAbortException(current_txn_id, AbortReason::DEADLOCK_PREVENTION);
+                    }
                 }
             }
         }
@@ -183,14 +190,23 @@ bool LockManager::lock_intention_exclusive_on_table(Transaction* txn, int tab_fd
         while (!can_grant) {
             lock_request_queue.cv_.wait(lock);
             
-            // 重新检查是否可以获得锁
+            // 重新检查是否可以获得锁，并应用wait-die策略
             can_grant = true;
             for (auto& request : lock_request_queue.request_queue_) {
-                if (request.granted_ && request.txn_id_ != current_txn_id) {
+                if (request.granted_) {
+                    // IX锁与其他锁的兼容性检查
                     if (request.lock_mode_ == LockMode::EXCLUSIVE) {
-                        can_grant = false;
-                        break;
+                        // IX锁与X锁不兼容
+                        if (current_txn_id < request.txn_id_) {
+                            // wait-die: 当前事务更老，等待
+                            can_grant = false;
+                            break;
+                        } else {
+                            // wait-die: 当前事务更年轻，abort
+                            throw TransactionAbortException(current_txn_id, AbortReason::DEADLOCK_PREVENTION);
+                        }
                     }
+                    // IX锁与IS、IX锁兼容，可以继续
                 }
             }
         }
