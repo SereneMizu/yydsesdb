@@ -298,12 +298,15 @@ IxNodeHandle *IxIndexHandle::split(IxNodeHandle *node) {
     node->page_hdr->num_key = leftLength;
     if (nextNode->is_leaf_page()) {
         nextNode->page_hdr->next_leaf = node->get_next_leaf();
-        auto nextLeaf = fetch_node(nextNode->get_next_leaf());
+        // 检查next_leaf是否有效，避免段错误
+        if (nextNode->get_next_leaf() != IX_NO_PAGE) {
+            auto nextLeaf = fetch_node(nextNode->get_next_leaf());
+            nextLeaf->page_hdr->prev_leaf = nextNode->get_page_no();
+            buffer_pool_manager_->unpin_page(nextLeaf->get_page_id(), true);
+            delete nextLeaf;  // 释放IxNodeHandle对象
+        }
         node->page_hdr->next_leaf = nextNode->get_page_no();
         nextNode->page_hdr->prev_leaf = node->get_page_no();
-        nextLeaf->page_hdr->prev_leaf = nextNode->get_page_no();
-        buffer_pool_manager_->unpin_page(nextLeaf->get_page_id(), true);
-        delete nextLeaf;  // 释放IxNodeHandle对象
     } else {
         for (auto i = 0; i < nextNode->get_size(); i++) {
             maintain_child(nextNode, i);
@@ -349,7 +352,10 @@ void IxIndexHandle::insert_into_parent(IxNodeHandle *old_node, const char *key, 
         buffer_pool_manager_->unpin_page(newRootNode->get_page_id(), true);
     } else {
         auto newRootNode = fetch_node(old_node->page_hdr->parent);
-        newRootNode->insert_pair(newRootNode->find_child(old_node) + 1, key, {new_node->get_page_no(), -1});
+        // 确保new_node的父节点信息正确设置
+        new_node->page_hdr->parent = old_node->page_hdr->parent;
+        int child_idx = newRootNode->find_child(old_node);
+        newRootNode->insert_pair(child_idx + 1, key, {new_node->get_page_no(), -1});
         if (newRootNode->get_size() == newRootNode->get_max_size()) {
             auto newRootNodeNext = split(newRootNode);
             insert_into_parent(newRootNode, newRootNodeNext->get_key(0), newRootNodeNext, transaction);
@@ -670,7 +676,14 @@ Iid IxIndexHandle::leaf_begin() const {
  * @note pin the page, remember to unpin it outside!
  */
 IxNodeHandle *IxIndexHandle::fetch_node(int page_no) const {
+    // 检查页面号是否有效
+    if (page_no == IX_NO_PAGE || page_no == INVALID_PAGE_ID) {
+        throw std::runtime_error("Invalid page number in fetch_node");
+    }
     Page *page = buffer_pool_manager_->fetch_page(PageId{fd_, page_no});
+    if (page == nullptr) {
+        throw std::runtime_error("Failed to fetch page from buffer pool");
+    }
     IxNodeHandle *node = new IxNodeHandle(file_hdr_, page);
 
     return node;
@@ -754,12 +767,14 @@ void IxIndexHandle::release_node_handle(IxNodeHandle &node) {
  * @brief 将node的第child_idx个孩子结点的父节点置为node
  */
 void IxIndexHandle::maintain_child(IxNodeHandle *node, int child_idx) {
-    if (!node->is_leaf_page()) {
+    if (!node->is_leaf_page() && child_idx < node->get_size()) {
         //  Current node is inner node, load its child and set its parent to current node
         int child_page_no = node->value_at(child_idx);
-        IxNodeHandle *child = fetch_node(child_page_no);
-        child->set_parent_page_no(node->get_page_no());
-        buffer_pool_manager_->unpin_page(child->get_page_id(), true);
-        delete child;  // 释放IxNodeHandle对象
+        if (child_page_no != IX_NO_PAGE) {
+            IxNodeHandle *child = fetch_node(child_page_no);
+            child->set_parent_page_no(node->get_page_no());
+            buffer_pool_manager_->unpin_page(child->get_page_id(), true);
+            delete child;  // 释放IxNodeHandle对象
+        }
     }
 }

@@ -567,7 +567,6 @@ void TransactionManager::CleanupVersionChains(const std::vector<txn_id_t>& txn_i
                         // 更新版本链头部
                         version_link.prev_ = next_link.value_or(UndoLink{});
                     }
-                    
                     current_link = next_link;
                 } else {
                     prev_link = current_link;

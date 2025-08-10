@@ -12,6 +12,7 @@ See the Mulan PSL v2 for more details. */
 
 #include "ix_defs.h"
 #include "transaction/transaction.h"
+#include "common/config.h"
 
 enum class Operation {
     FIND = 0,
@@ -208,7 +209,10 @@ class IxNodeHandle {
                 break;
             }
         }
-        assert(rid_idx < page_hdr->num_key);
+        // 添加更好的错误处理，避免段错误
+        if (rid_idx >= page_hdr->num_key) {
+            throw std::runtime_error("Child node not found in parent node");
+        }
         return rid_idx;
     }
 };

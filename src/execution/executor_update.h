@@ -132,6 +132,8 @@ class UpdateExecutor : public AbstractExecutor {
             }
         }
 
+        // 批量处理所有更新操作，确保原子性
+
         for (auto &it : rids_) {
             auto record = fh_->get_record(it, context_);
             // 检查记录是否存在，如果为空则跳过
@@ -178,10 +180,11 @@ class UpdateExecutor : public AbstractExecutor {
                     memcpy(p, move, indexItem.cols[i].len);
                     p += indexItem.cols[i].len;
                 }
-                indexHandler->delete_entry(old_key, context_->txn_);
+                // 先记录事务操作，再执行删除
                 context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, old_key, indexItem.col_tot_len));
+                indexHandler->delete_entry(old_key, context_->txn_);
             }
-            
+
             // 2. 检查新索引键是否冲突
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(
@@ -209,13 +212,6 @@ class UpdateExecutor : public AbstractExecutor {
                     }
                 }
             }
-            
-            // 3. 更新记录
-            fh_->update_record(it, newItem.get(), context_);
-            // 事务
-            context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
-            
-            // 4. 插入基于新数据的索引项
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
                 int length = indexItem.col_tot_len;
@@ -226,9 +222,15 @@ class UpdateExecutor : public AbstractExecutor {
                     memcpy(p, move, indexItem.cols[i].len);
                     p += indexItem.cols[i].len;
                 }
-                indexHandler->insert_entry(new_key, it, context_->txn_);
+                // 先记录事务操作，再执行插入
                 context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, it, new_key, indexItem.col_tot_len));
+                indexHandler->insert_entry(new_key, it, context_->txn_);
             }
+
+            // 3. 更新记录
+            fh_->update_record(it, newItem.get(), context_);
+            // 事务
+            context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
         }
         return nullptr;
     }
