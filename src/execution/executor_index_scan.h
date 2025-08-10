@@ -191,7 +191,13 @@ class IndexScanExecutor : public AbstractExecutor {
         while (!scan_->is_end()) {
             bool judge = true;
             rid_ = scan_->rid();
-            
+            if (rid_.page_no == 0 && rid_.slot_no == 0) {
+                scan_->next();
+                if (scan_->is_end()) {
+                    break;
+                }
+                continue;
+            }
             auto RecordPtr = fh_->get_record(rid_, context_);
             // 检查记录是否存在或可见，如果为空则跳过
             if (RecordPtr == nullptr) {

@@ -243,6 +243,12 @@ std::pair<IxNodeHandle *, bool> IxIndexHandle::find_leaf_page(const char *key, O
     // 1. 获取根节点
     // 2. 从根节点开始不断向下查找目标key
     // 3. 找到包含该key值的叶子结点停止查找，并返回叶子节点
+    
+    // 检查索引是否为空
+    if (file_hdr_->root_page_ == IX_NO_PAGE) {
+        return std::make_pair(nullptr, false);
+    }
+    
     bool root_is_latch = true;
     auto CurrentPageNumber = file_hdr_->root_page_;
     auto CurrentNodeHandler = fetch_node(CurrentPageNumber);
@@ -382,6 +388,18 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
     std::scoped_lock latch(root_latch_);
 
     auto leafNode = find_leaf_page(key, Operation::INSERT, transaction).first;
+    
+    // 如果索引为空，创建第一个根节点
+    if (leafNode == nullptr) {
+        leafNode = create_node();
+        leafNode->page_hdr->is_leaf = true;
+        leafNode->page_hdr->parent = IX_NO_PAGE;
+        leafNode->page_hdr->next_leaf = IX_NO_PAGE;
+        leafNode->page_hdr->prev_leaf = IX_NO_PAGE;
+        file_hdr_->root_page_ = leafNode->get_page_no();
+        file_hdr_->first_leaf_ = leafNode->get_page_no();
+        file_hdr_->last_leaf_ = leafNode->get_page_no();
+    }
     bool judge = leafNode->get_size() != leafNode->insert(key, value);
     maintain_parent(leafNode);
     bool isFulled = leafNode->get_size() == leafNode->get_max_size();
