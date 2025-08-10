@@ -192,19 +192,8 @@ class IndexScanExecutor : public AbstractExecutor {
             bool judge = true;
             rid_ = scan_->rid();
             
-            // 检查记录可见性
-            if (context_ != nullptr && context_->txn_mgr_ != nullptr && context_->txn_ != nullptr) {
-                if (!context_->txn_mgr_->IsRecordVisible(rid_, context_->txn_)) {
-                    scan_->next();
-                    if (scan_->is_end()) {
-                        break;
-                    }
-                    continue;
-                }
-            }
-            
             auto RecordPtr = fh_->get_record(rid_, context_);
-            // 检查记录是否存在，如果为空则跳过
+            // 检查记录是否存在或可见，如果为空则跳过
             if (RecordPtr == nullptr) {
                 scan_->next();
                 if (scan_->is_end()) {
@@ -238,19 +227,8 @@ class IndexScanExecutor : public AbstractExecutor {
             bool judge = true;
             rid_ = scan_->rid();
             
-            // 检查记录可见性
-            if (context_ != nullptr && context_->txn_mgr_ != nullptr && context_->txn_ != nullptr) {
-                if (!context_->txn_mgr_->IsRecordVisible(rid_, context_->txn_)) {
-                    scan_->next();
-                    if (scan_->is_end()) {
-                        break;
-                    }
-                    continue;
-                }
-            }
-            
             auto RecordPtr = fh_->get_record(rid_, context_);
-            // 检查记录是否存在，如果为空则跳过
+            // 检查记录是否存在或可见，如果为空则跳过
             if (RecordPtr == nullptr) {
                 scan_->next();
                 if (scan_->is_end()) {

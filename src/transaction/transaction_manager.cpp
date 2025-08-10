@@ -11,6 +11,7 @@ See the Mulan PSL v2 for more details. */
 #include "transaction_manager.h"
 
 #include <algorithm>
+#include <cassert>
 #include <memory>
 
 #include "record/rm_file_handle.h"
@@ -45,9 +46,10 @@ Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager
     txn->set_begin_ts(begin_ts);
     running_txns_.AddTxn(begin_ts);
 
-    // 将事务加入全局事务表
+    // 将事务加入全局事务表和活跃事务集合
     std::unique_lock<std::mutex> lock(latch_);
     txn_map[txn->get_transaction_id()] = txn;
+    AddActiveTxn(txn->get_transaction_id());
     lock.unlock();
 
     // 为事务创建ReadView，实现快照隔离
@@ -123,6 +125,7 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // std::unique_lock<std::mutex> lock(latch_);
     // txn_map.erase(txn->get_transaction_id());
     // lock.unlock();
+    RemoveActiveTxn(txn->get_transaction_id());
 
     // 增加commit计数器，每100次commit触发一次垃圾回收
     int current_commit_count = commit_count_.fetch_add(1) + 1;
@@ -253,6 +256,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // std::unique_lock<std::mutex> lock(latch_);
     // txn_map.erase(txn->get_transaction_id());
     // lock.unlock();
+    RemoveActiveTxn(txn->get_transaction_id());
 
     // 增加abort计数器，每100次abort触发一次垃圾回收
     int current_abort_count = abort_count_.fetch_add(1) + 1;
@@ -267,36 +271,18 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
  * @return ReadView的共享指针
  */
 std::shared_ptr<ReadView> TransactionManager::CreateReadView(Transaction* txn) {
-    std::vector<txn_id_t> active_txns;
+    std::unique_lock<std::mutex> lock(active_txn_ids_latch_);
+    std::vector<txn_id_t> active_txns = std::vector<txn_id_t>(active_txn_ids_.begin(), active_txn_ids_.end());
+    lock.unlock();
     txn_id_t min_active_txn_id = INVALID_TXN_ID;
     txn_id_t max_active_txn_id = INVALID_TXN_ID;
 
-    // 获取当前所有活跃事务的ID
-    std::unique_lock<std::mutex> lock(latch_);
-    for (const auto& [txn_id, transaction] : txn_map) {
-        // 排除当前事务，只考虑其他活跃事务
-        if (txn_id != txn->get_transaction_id() &&
-            transaction != nullptr &&
-            (transaction->get_state() == TransactionState::DEFAULT ||
-             transaction->get_state() == TransactionState::GROWING ||
-             transaction->get_state() == TransactionState::SHRINKING)) {
-            active_txns.push_back(txn_id);
-        }
-    }
-    lock.unlock();
-
     // 对活跃事务ID进行排序，便于后续的二分查找
     std::sort(active_txns.begin(), active_txns.end());
-
+    assert(!active_txns.empty());
     // 计算最小和最大活跃事务ID
-    if (!active_txns.empty()) {
-        min_active_txn_id = active_txns.front();
-        max_active_txn_id = active_txns.back() + 1;  // +1确保范围正确
-    } else {
-        // 如果没有活跃事务，使用当前事务ID作为边界
-        min_active_txn_id = txn->get_transaction_id();
-        max_active_txn_id = txn->get_transaction_id();
-    }
+    min_active_txn_id = active_txns.front();
+    max_active_txn_id = txn->get_transaction_id();
 
     return std::make_shared<ReadView>(txn->get_transaction_id(), active_txns,
                                       min_active_txn_id, max_active_txn_id);
@@ -309,17 +295,6 @@ std::shared_ptr<ReadView> TransactionManager::CreateReadView(Transaction* txn) {
  * @param current_txn 当前事务
  * @return true表示可见，false表示不可见
  */
-bool TransactionManager::IsVisibleWithReadView(txn_id_t version_txn_id, timestamp_t version_commit_ts,
-                                               Transaction* current_txn) const {
-    if (current_txn == nullptr || !current_txn->HasReadView()) {
-        return true;  // 如果没有ReadView，默认可见
-    }
-
-    auto read_view = current_txn->GetReadView();
-
-    // 只使用基于事务ID的判断
-    return read_view->IsVisible(version_txn_id);
-}
 
 // MVCC相关方法实现
 bool TransactionManager::UpdateUndoLink(Rid rid, std::optional<UndoLink> prev_link,
@@ -441,7 +416,7 @@ std::optional<UndoLog> TransactionManager::GetUndoLogOptional(UndoLink link) {
         return std::nullopt;
     }
     auto txn = txn_iter->second;
-    
+
     // 检查事务对象是否为空，防止访问已删除的事务对象
     if (txn == nullptr) {
         lock.unlock();
@@ -474,7 +449,7 @@ void TransactionManager::GarbageCollection() {
 
     // 阶段2: 收集所有需要清理的事务ID和对应的Transaction*指针
     std::vector<txn_id_t> txns_to_cleanup_ids;
-    std::vector<Transaction*> txns_to_delete_objects; // Store pointers to be deleted later
+    std::vector<Transaction*> txns_to_delete_objects;  // Store pointers to be deleted later
 
     {
         std::unique_lock<std::mutex> lock(latch_);
@@ -491,20 +466,20 @@ void TransactionManager::GarbageCollection() {
                 }
 
                 if (is_pure_insert) {
-                    should_cleanup = true; // Pure INSERT, immediate cleanup
+                    should_cleanup = true;  // Pure INSERT, immediate cleanup
                 } else if (txn->get_commit_ts() < watermark) {
-                    should_cleanup = true; // UPDATE/DELETE, delayed cleanup (below watermark)
+                    should_cleanup = true;  // UPDATE/DELETE, delayed cleanup (below watermark)
                 }
             } else if (txn->get_state() == TransactionState::ABORTED) {
-                should_cleanup = true; // Aborted, immediate cleanup
+                should_cleanup = true;  // Aborted, immediate cleanup
             }
 
             if (should_cleanup) {
                 txns_to_cleanup_ids.push_back(txn_id);
-                txns_to_delete_objects.push_back(txn); // Collect for deletion
+                txns_to_delete_objects.push_back(txn);  // Collect for deletion
             }
         }
-    } // Release latch_
+    }  // Release latch_
 
     // 阶段3: 清理版本链 (此时txn_map仍然包含所有事务，CleanupVersionChains可以正常访问UndoLog)
     if (!txns_to_cleanup_ids.empty()) {
@@ -513,11 +488,11 @@ void TransactionManager::GarbageCollection() {
 
     // 阶段4: 从txn_map中移除已清理的事务，并删除事务对象
     {
-        std::unique_lock<std::mutex> lock(latch_); // Re-acquire lock to modify txn_map
+        std::unique_lock<std::mutex> lock(latch_);  // Re-acquire lock to modify txn_map
         for (txn_id_t id : txns_to_cleanup_ids) {
             txn_map.erase(id);
         }
-    } // Release latch_
+    }  // Release latch_
 
     // 阶段5: 删除事务对象
     for (Transaction* txn : txns_to_delete_objects) {
@@ -528,23 +503,23 @@ void TransactionManager::GarbageCollection() {
 void TransactionManager::CleanupVersionChains(const std::vector<txn_id_t>& txn_ids) {
     // 创建事务ID集合用于快速查找
     std::unordered_set<txn_id_t> cleanup_txn_set(txn_ids.begin(), txn_ids.end());
-    
+
     // 获取版本信息的共享锁
     std::shared_lock<std::shared_mutex> version_guard(version_info_mutex_);
-    
+
     // 遍历所有页面的版本信息
     for (auto& [page_id, page_version_info] : version_info_) {
         std::unique_lock<std::shared_mutex> page_guard(page_version_info->mutex_);
-        
+
         // 遍历页面中的所有槽位
         auto slot_it = page_version_info->prev_version_.begin();
         while (slot_it != page_version_info->prev_version_.end()) {
             auto& version_link = slot_it->second;
-            
+
             // 清理版本链中属于待清理事务的版本
             std::optional<UndoLink> current_link = version_link.prev_;
             std::optional<UndoLink> prev_link = std::nullopt;
-            
+
             while (current_link.has_value()) {
                 // 检查当前版本是否属于待清理的事务
                 if (cleanup_txn_set.count(current_link->prev_txn_) > 0) {
@@ -554,7 +529,7 @@ void TransactionManager::CleanupVersionChains(const std::vector<txn_id_t>& txn_i
                     if (undo_log.has_value()) {
                         next_link = undo_log->prev_version_;
                     }
-                    
+
                     // 从版本链中移除当前版本
                     if (prev_link.has_value()) {
                         // 更新前一个版本的链接
@@ -567,7 +542,7 @@ void TransactionManager::CleanupVersionChains(const std::vector<txn_id_t>& txn_i
                         // 更新版本链头部
                         version_link.prev_ = next_link.value_or(UndoLink{});
                     }
-                    
+
                     current_link = next_link;
                 } else {
                     prev_link = current_link;
@@ -579,7 +554,7 @@ void TransactionManager::CleanupVersionChains(const std::vector<txn_id_t>& txn_i
                     }
                 }
             }
-            
+
             // 如果版本链为空，移除整个槽位条目
             if (!version_link.prev_.IsValid()) {
                 slot_it = page_version_info->prev_version_.erase(slot_it);
@@ -603,7 +578,12 @@ std::unique_ptr<RmRecord> TransactionManager::GetVisibleVersion(const Rid& rid, 
         return std::make_unique<RmRecord>(record);
     }
 
-    timestamp_t begin_ts = txn->get_begin_ts();
+    // 确保事务有ReadView（在begin方法中已经创建）
+    if (!txn->HasReadView()) {
+        // 这种情况不应该发生，因为在begin中已经创建了ReadView
+        return std::make_unique<RmRecord>(record);
+    }
+
     auto version_link_opt = GetVersionLink(rid);
 
     // If no version history, assume the record on page is visible.
@@ -621,23 +601,16 @@ std::unique_ptr<RmRecord> TransactionManager::GetVisibleVersion(const Rid& rid, 
             return nullptr;  // Should not happen
         }
         auto& undo_log = undo_log_opt.value();
-        Transaction* version_txn = get_transaction(current_link.prev_txn_);
 
         // 使用ReadView进行可见性判断
         bool is_visible = false;
-        if (version_txn != nullptr) {
-            if (version_txn->get_transaction_id() == txn->get_transaction_id()) {
-                // 自己的修改总是可见
-                is_visible = true;
-            } else if (txn->HasReadView()) {
-                // 使用ReadView判断可见性
-                is_visible = IsVisibleWithReadView(version_txn->get_transaction_id(),
-                                                   version_txn->get_commit_ts(), txn);
-            } else {
-                // 回退到原有逻辑
-                is_visible = (version_txn->get_state() == TransactionState::COMMITTED &&
-                              version_txn->get_commit_ts() < begin_ts);
-            }
+        if (current_link.prev_txn_ == txn->get_transaction_id()) {
+            // 自己的修改总是可见
+            is_visible = true;
+        } else {
+            // 使用ReadView判断可见性
+            auto read_view = txn->GetReadView();
+            is_visible = read_view->IsVisible(current_link.prev_txn_);
         }
 
         if (is_visible) {
@@ -662,63 +635,4 @@ std::unique_ptr<RmRecord> TransactionManager::GetVisibleVersion(const Rid& rid, 
     // If we went through the whole chain, all versions were invisible.
     // The snapshot now holds the state from before the oldest undo log. Assume this is visible.
     return record_snapshot;
-}
-
-/**
- * @brief 判断指定记录是否对当前事务可见
- * @param rid 记录标识符
- * @param txn 当前事务
- * @return 如果记录可见返回true，否则返回false
- */
-bool TransactionManager::IsRecordVisible(const Rid& rid, Transaction* txn) {
-    if (txn == nullptr) {
-        return true;  // Non-MVCC mode, all records are visible
-    }
-
-    timestamp_t begin_ts = txn->get_begin_ts();
-    auto version_link_opt = GetVersionLink(rid);
-
-    // If no version history, assume the record is visible.
-    if (!version_link_opt.has_value() || !version_link_opt->prev_.IsValid()) {
-        return true;
-    }
-
-    UndoLink current_link = version_link_opt->prev_;
-
-    while (current_link.IsValid()) {
-        auto undo_log_opt = GetUndoLogOptional(current_link);
-        if (!undo_log_opt.has_value()) {
-            return false;  // Should not happen
-        }
-        auto& undo_log = undo_log_opt.value();
-        Transaction* version_txn = get_transaction(current_link.prev_txn_);
-
-        // 使用ReadView进行可见性判断
-        bool is_visible = false;
-        if (version_txn != nullptr) {
-            if (version_txn->get_transaction_id() == txn->get_transaction_id()) {
-                // 自己的修改总是可见
-                is_visible = true;
-            } else if (txn->HasReadView()) {
-                // 使用ReadView判断可见性
-                is_visible = IsVisibleWithReadView(version_txn->get_transaction_id(),
-                                                   version_txn->get_commit_ts(), txn);
-            } else {
-                // 回退到原有逻辑
-                is_visible = (version_txn->get_state() == TransactionState::COMMITTED &&
-                              version_txn->get_commit_ts() < begin_ts);
-            }
-        }
-
-        if (is_visible) {
-            // Found the first visible version.
-            return !undo_log.is_deleted_;
-        }
-
-        current_link = undo_log.prev_version_;
-    }
-
-    // If we went through the whole chain, all versions were invisible.
-    // Assume the record is visible.
-    return true;
 }

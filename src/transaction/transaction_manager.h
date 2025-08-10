@@ -14,6 +14,7 @@ See the Mulan PSL v2 for more details. */
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <shared_mutex>
 #include <unordered_map>
 
@@ -147,13 +148,12 @@ class TransactionManager {
     void GarbageCollection();
 
     /** @brief 清理指定事务的版本链 */
-    void CleanupVersionChains(const std::vector<txn_id_t>& txn_ids);
+    void CleanupVersionChains(const std::vector<txn_id_t> &txn_ids);
 
     /** @brief 获取指定记录的可见版本 */
     std::unique_ptr<RmRecord> GetVisibleVersion(const Rid &rid, Transaction *txn, const RmRecord &record);
 
-    /** @brief 判断指定记录是否对当前事务可见 */
-    bool IsRecordVisible(const Rid &rid, Transaction *txn);
+
 
     /** @brief 为事务创建ReadView，用于快照隔离 */
     std::shared_ptr<ReadView> CreateReadView(Transaction *txn);
@@ -161,6 +161,14 @@ class TransactionManager {
     /** @brief 基于ReadView判断版本可见性 */
     bool IsVisibleWithReadView(txn_id_t version_txn_id, timestamp_t version_commit_ts,
                                Transaction *current_txn) const;
+    void AddActiveTxn(txn_id_t txn_id) {
+        std::unique_lock<std::mutex> lock(active_txn_ids_latch_);
+        active_txn_ids_.insert(txn_id);
+    }
+    void RemoveActiveTxn(txn_id_t txn_id) {
+        std::unique_lock<std::mutex> lock(active_txn_ids_latch_);
+        active_txn_ids_.erase(txn_id);
+    }
 
     struct PageVersionInfo {
         std::shared_mutex mutex_;
@@ -185,8 +193,10 @@ class TransactionManager {
 
     std::atomic<timestamp_t> last_commit_ts_{0};  // 最后提交的时间戳
     Watermark running_txns_{0};                   // 存储所有正在运行事务的开始时间戳，以便于垃圾回收
+    std::mutex active_txn_ids_latch_;
+    std::set<txn_id_t> active_txn_ids_;  // 存储活跃事务ID，用于快速创建ReadView
 
-    // GC触发计数器
+    // 垃圾回收相关
     std::atomic<int> commit_count_{0};                // commit操作计数器
     std::atomic<int> abort_count_{0};                 // abort操作计数器
     static constexpr int GC_TRIGGER_THRESHOLD = 100;  // 每100次操作触发一次GC
