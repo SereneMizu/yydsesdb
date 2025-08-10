@@ -299,31 +299,36 @@ std::shared_ptr<ReadView> TransactionManager::CreateReadView(Transaction* txn) {
 // MVCC相关方法实现
 bool TransactionManager::UpdateUndoLink(Rid rid, std::optional<UndoLink> prev_link,
                                         std::function<bool(std::optional<UndoLink>)>&& check) {
-    // 获取页面版本信息
-    std::shared_lock<std::shared_mutex> version_guard(version_info_mutex_);
-    auto page_version_info_iter = version_info_.find(rid.page_no);
-    if (page_version_info_iter == version_info_.end()) {
-        version_guard.unlock();
-        std::unique_lock<std::shared_mutex> version_write_guard(version_info_mutex_);
-        version_info_[rid.page_no] = std::make_shared<PageVersionInfo>();
-        page_version_info_iter = version_info_.find(rid.page_no);
-        version_write_guard.unlock();
-        version_guard.lock();
-    }
-    auto page_version_info = page_version_info_iter->second;
-    version_guard.unlock();
+    // 获取或创建页面版本信息
+    std::shared_ptr<PageVersionInfo> page_version_info;
+    {
+        std::unique_lock<std::shared_mutex> version_guard(version_info_mutex_);
+        auto page_version_info_iter = version_info_.find(rid.page_no);
+        if (page_version_info_iter != version_info_.end()) {
+            page_version_info = page_version_info_iter->second;
+        } else {
+            // 页面不存在，创建新的页面版本信息
+            version_info_[rid.page_no] = std::make_shared<PageVersionInfo>();
+            page_version_info = version_info_[rid.page_no];
+        }
+    }  // 释放version_info_mutex_
 
+    // 在页面级别加锁，操作版本链
     std::unique_lock<std::shared_mutex> page_guard(page_version_info->mutex_);
+
+    // 查找当前undo链接
     auto version_iter = page_version_info->prev_version_.find(rid.slot_no);
     std::optional<UndoLink> current_link = std::nullopt;
     if (version_iter != page_version_info->prev_version_.end()) {
         current_link = version_iter->second.prev_;
     }
 
+    // 执行检查函数（如果提供）
     if (check && !check(current_link)) {
         return false;
     }
 
+    // 更新undo链接
     if (prev_link.has_value()) {
         page_version_info->prev_version_[rid.slot_no] = VersionUndoLink{*prev_link, true};
     } else {
@@ -335,31 +340,37 @@ bool TransactionManager::UpdateUndoLink(Rid rid, std::optional<UndoLink> prev_li
 
 bool TransactionManager::UpdateVersionLink(Rid rid, std::optional<VersionUndoLink> prev_version,
                                            std::function<bool(std::optional<VersionUndoLink>)>&& check) {
-    // 获取页面版本信息
-    std::shared_lock<std::shared_mutex> version_guard(version_info_mutex_);
-    auto page_version_info_iter = version_info_.find(rid.page_no);
-    if (page_version_info_iter == version_info_.end()) {
-        version_guard.unlock();
-        std::unique_lock<std::shared_mutex> version_write_guard(version_info_mutex_);
-        version_info_[rid.page_no] = std::make_shared<PageVersionInfo>();
-        page_version_info_iter = version_info_.find(rid.page_no);
-        version_write_guard.unlock();
-        version_guard.lock();
-    }
-    auto page_version_info = page_version_info_iter->second;
-    version_guard.unlock();
+    // 获取或创建页面版本信息
+    std::shared_ptr<PageVersionInfo> page_version_info;
+    {
+        std::unique_lock<std::shared_mutex> version_guard(version_info_mutex_);
+        auto page_version_info_iter = version_info_.find(rid.page_no);
+        if (page_version_info_iter != version_info_.end()) {
+            page_version_info = page_version_info_iter->second;
 
+        } else {
+            // 页面不存在，创建新的页面版本信息
+            version_info_[rid.page_no] = std::make_shared<PageVersionInfo>();
+            page_version_info = version_info_[rid.page_no];
+        }
+    }  // 释放version_info_mutex_
+
+    // 在页面级别加锁，操作版本链
     std::unique_lock<std::shared_mutex> page_guard(page_version_info->mutex_);
+
+    // 查找当前版本
     auto version_iter = page_version_info->prev_version_.find(rid.slot_no);
     std::optional<VersionUndoLink> current_version = std::nullopt;
     if (version_iter != page_version_info->prev_version_.end()) {
         current_version = version_iter->second;
     }
 
+    // 执行检查函数（如果提供）
     if (check && !check(current_version)) {
         return false;
     }
 
+    // 更新版本链
     if (prev_version.has_value()) {
         page_version_info->prev_version_[rid.slot_no] = *prev_version;
     } else {
@@ -370,32 +381,26 @@ bool TransactionManager::UpdateVersionLink(Rid rid, std::optional<VersionUndoLin
 }
 
 std::optional<UndoLink> TransactionManager::GetUndoLink(Rid rid) {
-    std::shared_lock<std::shared_mutex> version_guard(version_info_mutex_);
-    auto page_version_info_iter = version_info_.find(rid.page_no);
-    if (page_version_info_iter == version_info_.end()) {
+    auto version_link = GetVersionLink(rid);
+    if (!version_link.has_value()) {
         return std::nullopt;
     }
-    auto page_version_info = page_version_info_iter->second;
-    version_guard.unlock();
-
-    std::shared_lock<std::shared_mutex> page_guard(page_version_info->mutex_);
-    auto version_iter = page_version_info->prev_version_.find(rid.slot_no);
-    if (version_iter == page_version_info->prev_version_.end()) {
-        return std::nullopt;
-    }
-
-    return version_iter->second.prev_;
+    return version_link->prev_;
 }
 
 std::optional<VersionUndoLink> TransactionManager::GetVersionLink(Rid rid) {
-    std::shared_lock<std::shared_mutex> version_guard(version_info_mutex_);
-    auto page_version_info_iter = version_info_.find(rid.page_no);
-    if (page_version_info_iter == version_info_.end()) {
-        return std::nullopt;
-    }
-    auto page_version_info = page_version_info_iter->second;
-    version_guard.unlock();
+    // 获取页面版本信息
+    std::shared_ptr<PageVersionInfo> page_version_info;
+    {
+        std::shared_lock<std::shared_mutex> version_guard(version_info_mutex_);
+        auto page_version_info_iter = version_info_.find(rid.page_no);
+        if (page_version_info_iter == version_info_.end()) {
+            return std::nullopt;
+        }
+        page_version_info = page_version_info_iter->second;
+    }  // 释放version_info_mutex_
 
+    // 在页面级别加共享锁，读取版本链
     std::shared_lock<std::shared_mutex> page_guard(page_version_info->mutex_);
     auto version_iter = page_version_info->prev_version_.find(rid.slot_no);
     if (version_iter == page_version_info->prev_version_.end()) {
@@ -410,21 +415,13 @@ std::optional<UndoLog> TransactionManager::GetUndoLogOptional(UndoLink link) {
         return std::nullopt;
     }
 
-    std::unique_lock<std::mutex> lock(latch_);
-    auto txn_iter = txn_map.find(link.prev_txn_);
-    if (txn_iter == txn_map.end()) {
-        return std::nullopt;
-    }
-    auto txn = txn_iter->second;
+    auto txn = get_transaction(link.prev_txn_);
 
-    // 检查事务对象是否为空，防止访问已删除的事务对象
     if (txn == nullptr) {
-        lock.unlock();
         return std::nullopt;
     }
-    lock.unlock();
 
-    if (link.prev_log_idx_ >= static_cast<int>(txn->GetUndoLogNum())) {
+    if (link.prev_log_idx_ >= txn->GetUndoLogNum()) {
         return std::nullopt;
     }
 
@@ -486,7 +483,7 @@ void TransactionManager::GarbageCollection() {
         CleanupVersionChains(txns_to_cleanup_ids);
     }
 
-    // 阶段4: 从txn_map中移除已清理的事务，并删除事务对象
+    // 阶段4: 从txn_map中移除已清理的事务
     {
         std::unique_lock<std::mutex> lock(latch_);  // Re-acquire lock to modify txn_map
         for (txn_id_t id : txns_to_cleanup_ids) {
@@ -494,9 +491,12 @@ void TransactionManager::GarbageCollection() {
         }
     }  // Release latch_
 
-    // 阶段5: 删除事务对象
+    // 阶段5: 删除事务对象 (延迟删除，确保没有其他线程在访问)
     for (Transaction* txn : txns_to_delete_objects) {
-        delete txn;
+        // 确保事务对象不为空
+        if (txn != nullptr) {
+            delete txn;
+        }
     }
 }
 
@@ -535,12 +535,13 @@ void TransactionManager::CleanupVersionChains(const std::vector<txn_id_t>& txn_i
                         // 更新前一个版本的链接
                         std::optional<UndoLog> prev_undo_log = GetUndoLogOptional(*prev_link);
                         if (prev_undo_log.has_value()) {
-                            prev_undo_log->prev_version_ = next_link.value_or(UndoLink{});
-                            // 这里需要更新undo_log，但由于事务可能已被删除，我们跳过更新
+                            // 由于事务可能正在被清理，我们需要安全地更新undo_log
+                            // 这里暂时跳过更新，因为前一个版本的事务可能也在清理列表中
+                            // prev_undo_log->prev_version_ = next_link.value_or(UndoLink{});
                         }
                     } else {
                         // 更新版本链头部
-                        version_link.prev_ = next_link.value_or(UndoLink{});
+                        version_link.prev_ = next_link.has_value() ? *next_link : UndoLink{};
                     }
 
                     current_link = next_link;

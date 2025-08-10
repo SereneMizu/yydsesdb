@@ -56,7 +56,6 @@ class LockManager {
 
     ~LockManager() {
     }
-    // 其它的是不是用不到了？
 
     bool lock_exclusive_on_record(Transaction* txn, const Rid& rid, int tab_fd);
 
