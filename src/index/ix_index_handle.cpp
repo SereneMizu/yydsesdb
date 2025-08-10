@@ -22,6 +22,7 @@ int IxNodeHandle::lower_bound(const char *target) const {
     // Todo:
     // 查找当前节点中第一个大于等于target的key，并返回key的位置给上层
     // 提示: 可以采用多种查找方式，如顺序遍历、二分查找等；使用ix_compare()函数进行比较
+    if (target == nullptr) return page_hdr->num_key;
     int low = 0;
     int high = page_hdr->num_key - 1;
     int result = page_hdr->num_key;
@@ -50,6 +51,7 @@ int IxNodeHandle::upper_bound(const char *target) const {
     // Todo:
     // 查找当前节点中第一个大于target的key，并返回key的位置给上层
     // 提示: 可以采用多种查找方式：顺序遍历、二分查找等；使用ix_compare()函数进行比较
+    if (target == nullptr) return page_hdr->num_key;
     int low = 1;
     int high = page_hdr->num_key - 1;
     int result = page_hdr->num_key;
@@ -82,8 +84,8 @@ bool IxNodeHandle::leaf_lookup(const char *key, Rid **value) {
     // 2. 判断目标key是否存在
     // 3. 如果存在，获取key对应的Rid，并赋值给传出参数value
     // 提示：可以调用lower_bound()和get_rid()函数。
-    int idx = lower_bound(key);
     if (key == nullptr) return false;
+    int idx = lower_bound(key);
     if (idx == page_hdr->num_key || ix_compare(key, get_key(idx), file_hdr->col_types_, file_hdr->col_lens_) != 0) {
         return false;
     }
@@ -102,6 +104,7 @@ page_id_t IxNodeHandle::internal_lookup(const char *key) {
     // 2. 获取该孩子节点（子树）所在页面的编号
     // 3. 返回页面编号
     // 获取key的下一个位置，即子树的位置
+    if (key == nullptr) return false;
     int idx = upper_bound(key);
     page_id_t id;
     id = value_at(idx - 1);
@@ -156,6 +159,7 @@ int IxNodeHandle::insert(const char *key, const Rid &value) {
     // 3. 如果key不重复则插入键值对
     // 4. 返回完成插入操作之后的键值对数量
     // 感觉不太对，先打个标*******************************************************************
+    if (key == nullptr) return page_hdr->num_key;
     int idx = lower_bound(key);
     if (idx == page_hdr->num_key) {
         insert_pair(idx, key, value);
@@ -200,6 +204,7 @@ int IxNodeHandle::remove(const char *key) {
     // 1. 查找要删除键值对的位置
     // 2. 如果要删除的键值对存在，删除键值对
     // 3. 返回完成删除操作后的键值对数量
+    if (key == nullptr) return page_hdr->num_key;
     int idx = lower_bound(key);
     if (idx == get_size()) return page_hdr->num_key;
     auto lens = file_hdr->col_lens_;
@@ -265,6 +270,7 @@ bool IxIndexHandle::get_value(const char *key, std::vector<Rid> *result, Transac
     // 2. 在叶子节点中查找目标key值的位置，并读取key对应的rid
     // 3. 把rid存入result参数中
     // 提示：使用完buffer_pool提供的page之后，记得unpin page；记得处理并发的上锁
+    if (key == nullptr) return false;
     auto curLeafPage = find_leaf_page(key, Operation::FIND, transaction);
     auto leafHandler = curLeafPage.first;
     Rid *rid;

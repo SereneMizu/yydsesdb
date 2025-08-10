@@ -23,6 +23,13 @@ std::unique_ptr<RmRecord> RmFileHandle::get_record(const Rid& rid, Context* cont
     // 2. 初始化一个指向RmRecord的指针（赋值其内部的data和size）
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
 
+    // 检查记录是否存在（通过Bitmap判断）
+    if (!Bitmap::is_set(page_handle.bitmap, rid.slot_no)) {
+        // 记录已被物理删除，返回nullptr
+        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+        return nullptr;
+    }
+
     std::unique_ptr<RmRecord> result;
     
     // MV2PL模式：获取可见版本
@@ -167,9 +174,7 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
     // 非MV2PL模式或回滚时的物理删除
     Bitmap::reset(page_handle.bitmap, rid.slot_no);
     page_handle.page_hdr->num_records--;
-    
-    // 显式标记页面为脏页，因为修改了页面内容
-    BufferPoolManager::mark_dirty(page_handle.page);
+
     
     // 手动unpin页面
     buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), true);

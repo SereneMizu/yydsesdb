@@ -22,6 +22,10 @@ enum class Operation {
 static const bool binary_search = false;
 // int,float,string中的类型比较
 inline int ix_compare(const char *a, const char *b, ColType type, int col_len) {
+    if (a == nullptr || b == nullptr) {
+        if (a == nullptr && b == nullptr) return 0;
+        return (a == nullptr) ? -1 : 1;
+    }
     switch (type) {
         case TYPE_INT: {
             int ia = *(int *)a;
@@ -34,10 +38,9 @@ inline int ix_compare(const char *a, const char *b, ColType type, int col_len) {
             return (fa < fb) ? -1 : ((fa > fb) ? 1 : 0);
         }
         case TYPE_STRING: {
-            if(memcmp(a, b, col_len)<0){
+            if (memcmp(a, b, col_len) < 0) {
                 return -1;
-            }
-            else if(memcmp(a, b, col_len)>0){
+            } else if (memcmp(a, b, col_len) > 0) {
                 return 1;
             }
             return 0;
@@ -49,6 +52,10 @@ inline int ix_compare(const char *a, const char *b, ColType type, int col_len) {
 }
 
 inline int ix_compare(const char *a, const char *b, const std::vector<ColType> &col_types, const std::vector<int> &col_lens) {
+    if (a == nullptr || b == nullptr) {
+        if (a == nullptr && b == nullptr) return 0;
+        return (a == nullptr) ? -1 : 1;
+    }
     int offset = 0;
     for (size_t i = 0; i < col_types.size(); ++i) {
         int res = ix_compare(a + offset, b + offset, col_types[i], col_lens[i]);
@@ -221,15 +228,14 @@ class IxIndexHandle {
    private:
     DiskManager *disk_manager_;
     BufferPoolManager *buffer_pool_manager_;
-    int fd_;                 // 存储B+树的文件
-    
+    int fd_;  // 存储B+树的文件
+
     std::mutex root_latch_;  // 根节点操作锁
     IxFileHdr *file_hdr_;    // 存了root_page，但其初始化为2（第0页存FILE_HDR_PAGE，第1页存LEAF_HEADER_PAGE）
 
    public:
-
     IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd);
-    
+
     ~IxIndexHandle() {
         delete file_hdr_;  // 释放动态分配的IxFileHdr对象
     }
@@ -294,5 +300,5 @@ class IxIndexHandle {
 
     // for index test
     Rid get_rid(const Iid &iid) const;
-    int count_leaf_pages()const;
+    int count_leaf_pages() const;
 };
