@@ -344,6 +344,9 @@ std::unique_ptr<ExplainPlanNode> Planner::CreateExplainPlan(const ast::SelectStm
 }
 
 // 目前的索引匹配规则为：完全匹配索引字段，且全部为单点查询，不会自动调整where条件的顺序
+
+
+// 目前的索引匹配规则为：完全匹配索引字段，且全部为单点查询，不会自动调整where条件的顺序
 bool Planner::get_index_cols(std::string tab_name, std::vector<Condition> curr_conds, std::vector<std::string> &index_col_names) {
     index_col_names.clear();
     for (auto &cond : curr_conds) {
@@ -402,8 +405,8 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
             isBetween = true;
             isNotPosition++;
         }
-        if (curPosition > max) {
-            max = curPosition;
+        if (curPosition + isNotPosition > max) {
+            max = curPosition + isNotPosition;
             index_col_names = std::move(middleColomnNames);
             left_conds.clear();
             if (isBetween) {
@@ -411,7 +414,11 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
                     left_conds.push_back(curr_conds[isEqual[i].condId]);
                 }
                 for (unsigned long i = 0; i < isNotPosition; i++) {
-                    left_conds.push_back(curr_conds[isNotEqual[i + curPosition].condId]);
+                    for(auto it:curr_conds){
+                        if(it.lhs_col.col_name == index_col_names[i+curPosition]){
+                            left_conds.push_back(it);
+                        }
+                    }  
                 }
             } else {
                 for (unsigned long i = 0; i < curPosition; i++) {
@@ -423,6 +430,7 @@ bool Planner::get_index_cols_left(std::string tab_name, std::vector<Condition> c
     }
     return !index_col_names.empty();
 }
+
 
 /**
  * @brief 表算子条件谓词生成
