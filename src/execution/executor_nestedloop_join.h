@@ -25,6 +25,9 @@ private:
 
     std::vector<Condition> fed_conds_; // join条件
     bool isend;
+    
+    // 标记当前是否有有效的连接位置
+    bool has_valid_join_;
 
 public:
     NestedLoopJoinExecutor(std::unique_ptr<AbstractExecutor> left, std::unique_ptr<AbstractExecutor> right,
@@ -50,58 +53,97 @@ public:
         left_->beginTuple();
         right_->beginTuple();
         isend = false;
-    }
-
-    void nextTuple() override
-    {
-        bool result = false;
-        if (!right_->is_end())
+        has_valid_join_ = false;
+        
+        // 初始化后需要定位到第一个有效的连接位置
+        if (!left_->is_end() && !right_->is_end())
         {
-            right_->nextTuple();
-        }
-        for (; !left_->is_end(); left_->nextTuple())
-        {
+            // 检查当前位置是否就是有效的连接
             auto leftRecord = left_->Next();
-            // 检查左表记录是否为空
-            if (leftRecord == nullptr) {
-                continue;
-            }
-
-            for (; !right_->is_end() && !result; right_->nextTuple())
+            auto rightRecord = right_->Next();
+            
+            if (leftRecord != nullptr && rightRecord != nullptr)
             {
-                auto rightRecord = right_->Next();
-                // 检查右表记录是否为空
-                if (rightRecord == nullptr) {
-                    continue;
-                }
-                
-                bool middle = true;
+                bool match = true;
                 if (!fed_conds_.empty())
                 {
-                    for (auto &it : fed_conds_)
+                    for (auto &cond : fed_conds_)
                     {
-                        if (!mainJudge(it, leftRecord.get(), rightRecord.get()))
+                        if (!mainJudge(cond, leftRecord.get(), rightRecord.get()))
                         {
-                            middle = false;
+                            match = false;
                             break;
                         }
                     }
                 }
-
-                if (middle)
+                
+                if (match)
                 {
-                    result = true;
+                    has_valid_join_ = true;
                     return;
                 }
             }
-            if (result)
+            
+            // 如果当前位置不匹配，调用nextTuple()找到第一个匹配位置
+            nextTuple();
+        }
+        else
+        {
+            isend = true;
+        }
+    }
+
+    void nextTuple() override
+    {
+        has_valid_join_ = false;
+        
+        // 从当前位置开始查找下一个匹配的连接
+        while (!left_->is_end())
+        {
+            // 如果右表还没结束，先尝试右表的下一个记录
+            if (!right_->is_end())
             {
-                break;
+                right_->nextTuple();
             }
+            
+            // 在当前左表记录下遍历右表
+            while (!right_->is_end())
+            {
+                auto leftRecord = left_->Next();
+                auto rightRecord = right_->Next();
+                
+                if (leftRecord != nullptr && rightRecord != nullptr)
+                {
+                    bool match = true;
+                    if (!fed_conds_.empty())
+                    {
+                        for (auto &cond : fed_conds_)
+                        {
+                            if (!mainJudge(cond, leftRecord.get(), rightRecord.get()))
+                            {
+                                match = false;
+                                break;
+                            }
+                        }
+                    }
+                    
+                    if (match)
+                    {
+                        has_valid_join_ = true;
+                        return;
+                    }
+                }
+                
+                right_->nextTuple();
+            }
+            
+            // 右表遍历完毕，移动到下一个左表记录
+            left_->nextTuple();
             right_->beginTuple();
         }
+        
+        // 所有记录都遍历完毕
         isend = true;
-        return;
     }
     bool mainJudge(Condition &cond, RmRecord *leftRecord, RmRecord *rightRecord)
     {
@@ -174,12 +216,25 @@ public:
     }
     std::unique_ptr<RmRecord> Next() override
     {
+        // 检查是否已经到达末尾或没有有效的连接位置
+        if (isend || !has_valid_join_) {
+            return nullptr;
+        }
+        
+        // 获取当前位置的左右记录
         auto leftRecord = left_->Next();
         auto rightRecord = right_->Next();
-        auto curRecord = std::make_unique<RmRecord>(len_);
-        memcpy(curRecord->data, leftRecord->data, leftRecord->size);
-        memcpy(curRecord->data + leftRecord->size, rightRecord->data, rightRecord->size);
-        return curRecord;
+        
+        // 检查记录是否为空
+        if (leftRecord == nullptr || rightRecord == nullptr) {
+            return nullptr;
+        }
+        
+        // 构造连接结果
+        auto ret = std::make_unique<RmRecord>(len_);
+        memcpy(ret->data, leftRecord->data, left_->tupleLen());
+        memcpy(ret->data + left_->tupleLen(), rightRecord->data, right_->tupleLen());
+        return ret;
     }
 
     Rid &rid() override { return _abstract_rid; }

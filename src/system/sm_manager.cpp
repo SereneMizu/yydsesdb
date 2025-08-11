@@ -476,8 +476,6 @@ int SmManager::get_table_cardinality(const std::string &tab_name) {
     return total_records;
 }
 void SmManager::load_data(const std::string &tab_name, const std::string &path) {
-
-    
     // 检查表是否存在
     if (!db_.is_table(tab_name)) {
 
