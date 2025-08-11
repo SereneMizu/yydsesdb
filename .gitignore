@@ -2,5 +2,6 @@
 .vscode
 **/*.swp
 **/*.pdf
+**/*.csv
 .DS_Store
 
