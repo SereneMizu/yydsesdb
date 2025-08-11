@@ -80,9 +80,8 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
         delete write_record;  // 释放WriteRecord对象内存
     }
 
-    auto lock_set = txn->get_lock_set();
     // 创建锁集合的副本，避免在遍历时修改原集合导致迭代器失效
-    std::unordered_set<LockDataId> lock_set_copy = *lock_set;
+    std::unordered_set<LockDataId> lock_set_copy = txn->get_lock_set_copy();
     for (auto& lock_set_it : lock_set_copy) {
         lock_manager_->unlock(txn, lock_set_it);
     }
@@ -238,9 +237,8 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     }
 
     // 第三步：释放所有锁
-    auto lock_set = txn->get_lock_set();
     // 创建锁集合的副本，避免在遍历时修改原集合导致迭代器失效
-    std::unordered_set<LockDataId> lock_set_copy = *lock_set;
+    std::unordered_set<LockDataId> lock_set_copy = txn->get_lock_set_copy();
     for (auto& lock_set_it : lock_set_copy) {
         lock_manager_->unlock(txn, lock_set_it);
     }
@@ -443,15 +441,15 @@ timestamp_t TransactionManager::GetWatermark() {
 void TransactionManager::GarbageCollection() {
     // 基于MVCC的分层垃圾回收机制
     // 通过水位线跟踪最小活跃事务的读时间戳，确保只有提交时间戳小于水位线的事务才能被安全清理
-    
+
     // 阶段1: 获取水位线 - 跟踪最小活跃事务的读时间戳
     timestamp_t watermark = running_txns_.GetWatermark();
-    
+
     // 分层清理策略：收集立即清理和延迟清理的事务
     std::vector<txn_id_t> immediate_cleanup_txns;  // 纯INSERT事务和ABORTED事务
     std::vector<txn_id_t> delayed_cleanup_txns;    // 包含UPDATE/DELETE的已提交事务
     std::vector<Transaction*> txns_to_delete_objects;
-    
+
     {
         std::unique_lock<std::mutex> lock(latch_);
         // 遍历事务映射表，根据分层策略分类事务
@@ -465,7 +463,7 @@ void TransactionManager::GarbageCollection() {
                         break;
                     }
                 }
-                
+
                 if (is_pure_insert) {
                     // 纯INSERT事务标记为立即清理
                     immediate_cleanup_txns.push_back(txn_id);
@@ -482,23 +480,23 @@ void TransactionManager::GarbageCollection() {
             }
         }
     }  // Release latch_
-    
+
     // 合并所有需要清理的事务ID
     std::vector<txn_id_t> all_cleanup_txns;
     all_cleanup_txns.reserve(immediate_cleanup_txns.size() + delayed_cleanup_txns.size());
     all_cleanup_txns.insert(all_cleanup_txns.end(), immediate_cleanup_txns.begin(), immediate_cleanup_txns.end());
     all_cleanup_txns.insert(all_cleanup_txns.end(), delayed_cleanup_txns.begin(), delayed_cleanup_txns.end());
-    
+
     if (all_cleanup_txns.empty()) {
         return;  // 没有需要清理的事务
     }
-    
+
     // 四阶段清理流程：
-    
+
     // 阶段1: 清理版本链中的引用关系
     // 此时txn_map仍然包含所有事务，CleanupVersionChains可以正常访问UndoLog
     CleanupVersionChains(all_cleanup_txns);
-    
+
     // 阶段2: 释放事务占用的内存资源
     // 清理事务的写集合和锁集合等内存资源
     {
@@ -514,19 +512,17 @@ void TransactionManager::GarbageCollection() {
                     write_set->pop_front();
                     delete write_record;
                 }
-                // 清理锁集合（通常在commit/abort时已清理）
-                txn->get_lock_set()->clear();
             }
         }
     }
-    
+
     // 阶段3: 对非立即清理的事务执行物理删除操作
     // 对于延迟清理的事务，确保其版本数据已经不再被任何活跃事务访问
     if (!delayed_cleanup_txns.empty()) {
         // 这里可以添加额外的物理删除逻辑，如清理磁盘上的数据页等
         // 当前实现中，物理删除主要通过版本链清理完成
     }
-    
+
     // 阶段4: 清理事务对象本身
     // 从txn_map中移除已清理的事务并删除事务对象
     {
@@ -535,14 +531,14 @@ void TransactionManager::GarbageCollection() {
             txn_map.erase(txn_id);
         }
     }
-    
+
     // 延迟删除事务对象，确保没有其他线程在访问
     for (Transaction* txn : txns_to_delete_objects) {
         if (txn != nullptr) {
             delete txn;
         }
     }
-    
+
     // 额外清理：清理过期的删除写入冲突记录
     CleanupExpiredConflictRecords(watermark);
 }
@@ -583,7 +579,7 @@ void TransactionManager::CleanupVersionChains(const std::vector<txn_id_t>& txn_i
                     if (prev_valid_link.has_value()) {
                         // 更新前一个有效版本的链接，跳过当前被清理的版本
                         std::optional<UndoLog> prev_undo_log = GetUndoLogOptional(*prev_valid_link);
-                        if (prev_undo_log.has_value() && 
+                        if (prev_undo_log.has_value() &&
                             cleanup_txn_set.count(prev_valid_link->prev_txn_) == 0) {
                             // 只有当前一个版本不在清理列表中时才安全更新
                             // 这里需要实际修改UndoLog，但由于GetUndoLogOptional返回副本，
@@ -618,7 +614,7 @@ void TransactionManager::CleanupVersionChains(const std::vector<txn_id_t>& txn_i
             }
         }
     }
-    
+
     // 清理完成后，可以考虑压缩版本信息结构以释放内存
     // 这是分层垃圾回收的一部分，有助于提高内存使用效率
 }
@@ -628,18 +624,18 @@ void TransactionManager::CleanupVersionChains(const std::vector<txn_id_t>& txn_i
  * @param rid 记录标识符
  * @param txn 当前事务
  * @param file_handle 文件句柄
-  * @return 可见的记录版本，如果不存在则返回nullptr
-  */
+ * @return 可见的记录版本，如果不存在则返回nullptr
+ */
 
 void TransactionManager::CleanupExpiredConflictRecords(timestamp_t watermark) {
     // 清理过期的删除写入冲突记录
     // 这个函数用于清理那些提交时间戳小于水位线的删除操作产生的冲突记录
     // 在当前实现中，冲突检测主要通过锁管理器处理，这里可以添加额外的清理逻辑
-    
+
     // Todo: 如果系统中维护了专门的冲突记录表或缓存，可以在这里清理
     // 例如：清理写-写冲突检测表中的过期记录
     // 当前实现中暂时为空，因为冲突检测主要依赖锁机制
-    
+
     // 示例逻辑（如果有冲突记录表）：
     // std::unique_lock<std::mutex> conflict_lock(conflict_records_mutex_);
     // auto it = conflict_records_.begin();

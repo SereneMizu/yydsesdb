@@ -144,7 +144,29 @@ class Transaction {
     }
 
     inline std::shared_ptr<std::unordered_set<LockDataId>> get_lock_set() {
+        std::lock_guard<std::mutex> lock(lock_set_mutex_);
         return lock_set_;
+    }
+
+    // 线程安全的lock_set操作方法
+    inline bool has_lock(const LockDataId& lock_data_id) {
+        std::lock_guard<std::mutex> lock(lock_set_mutex_);
+        return lock_set_->find(lock_data_id) != lock_set_->end();
+    }
+
+    inline void insert_lock(const LockDataId& lock_data_id) {
+        std::lock_guard<std::mutex> lock(lock_set_mutex_);
+        lock_set_->insert(lock_data_id);
+    }
+
+    inline bool erase_lock(const LockDataId& lock_data_id) {
+        std::lock_guard<std::mutex> lock(lock_set_mutex_);
+        return lock_set_->erase(lock_data_id) > 0;
+    }
+
+    inline std::unordered_set<LockDataId> get_lock_set_copy() {
+        std::lock_guard<std::mutex> lock(lock_set_mutex_);
+        return *lock_set_;
     }
 
     inline timestamp_t get_commit_ts() const {
@@ -203,6 +225,7 @@ class Transaction {
 
     std::shared_ptr<std::deque<WriteRecord *>> write_set_;             // 事务包含的所有写操作
     std::shared_ptr<std::deque<IndexWriteRecord *>> index_write_set_;  // 事务包含的所有索引写操作
+    std::mutex lock_set_mutex_;                                        // 保护lock_set_的并发访问
     std::shared_ptr<std::unordered_set<LockDataId>> lock_set_;         // 事务申请的所有锁
     std::shared_ptr<std::deque<Page *>> index_latch_page_set_;         // 维护事务执行过程中加锁的索引页面
     std::shared_ptr<std::deque<Page *>> index_deleted_page_set_;       // 维护事务执行过程中删除的索引页面
