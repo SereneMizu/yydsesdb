@@ -148,31 +148,6 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // 如果需要支持MVCC请在上述过程中添加代码
 
     // 第一步：使用WriteRecord回滚所有记录操作
-    // 回滚索引写操作
-    auto index_write_set = txn->get_index_write_set();
-    while (!index_write_set->empty()) {
-        IndexWriteRecord* index_write_record = index_write_set->back();
-        TabMeta& tab_ = sm_manager_->db_.get_table(index_write_record->GetTableName());
-        for (auto& indexItem : tab_.indexes) {
-            // 获取索引处理器
-            auto ih = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(index_write_record->GetTableName(), indexItem.cols)).get();
-            switch (index_write_record->GetWriteType()) {
-                case WType::INSERT_TUPLE: {
-                    ih->delete_entry(index_write_record->GetKey(), nullptr);
-                    break;
-                }
-                case WType::DELETE_TUPLE: {
-                    ih->insert_entry(index_write_record->GetKey(), index_write_record->GetRid(), nullptr);
-                    break;
-                }
-                case WType::UPDATE_TUPLE: {
-                    break;
-                }
-            }
-        }
-        index_write_set->pop_back();
-        delete index_write_record;
-    }
 
     // 回滚记录写操作 - 使用WriteRecord进行物理回滚
     auto write_set = txn->get_write_set();
@@ -519,8 +494,22 @@ void TransactionManager::GarbageCollection() {
     // 阶段3: 对非立即清理的事务执行物理删除操作
     // 对于延迟清理的事务，确保其版本数据已经不再被任何活跃事务访问
     if (!delayed_cleanup_txns.empty()) {
-        // 这里可以添加额外的物理删除逻辑，如清理磁盘上的数据页等
-        // 当前实现中，物理删除主要通过版本链清理完成
+        // 执行延迟的物理删除操作
+        // 遍历所有延迟清理的事务，处理其中的删除操作
+        std::unique_lock<std::mutex> lock(latch_);
+        for (txn_id_t txn_id : delayed_cleanup_txns) {
+            auto it = txn_map.find(txn_id);
+            if (it != txn_map.end() && it->second != nullptr) {
+                Transaction* txn = it->second;
+                // 处理写集合中的DELETE操作，执行延迟的物理删除
+                for (const auto& write_record : *txn->get_write_set()) {
+                    if (write_record->GetWriteType() == WType::DELETE_TUPLE) {
+                        // 执行物理删除操作，包括删除记录和索引项
+                        PerformPhysicalDeletion(write_record);
+                    }
+                }
+            }
+        }
     }
 
     // 阶段4: 清理事务对象本身
@@ -711,4 +700,50 @@ std::unique_ptr<RmRecord> TransactionManager::GetVisibleVersion(const Rid& rid, 
     // If we went through the whole chain, all versions were invisible.
     // The snapshot now holds the state from before the oldest undo log. Assume this is visible.
     return record_snapshot;
+}
+
+void TransactionManager::PerformPhysicalDeletion(const WriteRecord* write_record) {
+    if (write_record == nullptr || write_record->GetWriteType() != WType::DELETE_TUPLE) {
+        return;
+    }
+
+    const std::string& table_name = write_record->GetTableName();
+    const Rid& rid = write_record->GetRid();
+    const RmRecord& record = write_record->GetRecord();
+
+    try {
+        // 1. 获取表的元数据信息
+        auto& table_meta = sm_manager_->db_.get_table(table_name);
+        
+        // 2. 删除所有相关的索引项
+        for (const auto& index_meta : table_meta.indexes) {
+            // 构造索引键
+            char* key = new char[index_meta.col_tot_len];
+            int offset = 0;
+            for (const auto& col : index_meta.cols) {
+                memcpy(key + offset, record.data + col.offset, col.len);
+                offset += col.len;
+            }
+            
+            // 获取索引句柄并删除索引项
+            auto index_handle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
+            if (index_handle != nullptr) {
+                // 在索引中删除对应的项
+                index_handle->delete_entry(key, nullptr);  // 传入nullptr表示不需要事务上下文
+            }
+            
+            delete[] key;
+        }
+        
+        // 3. 删除物理记录
+        auto file_handle = sm_manager_->fhs_.at(table_name).get();
+        if (file_handle != nullptr) {
+            // 物理删除记录
+            file_handle->delete_record(rid, nullptr);  // 传入nullptr表示不需要事务上下文
+        }
+        
+    } catch (const std::exception& e) {
+        // 记录错误但不抛出异常，避免影响GC流程
+        // TODO: 可以添加日志记录
+    }
 }

@@ -209,7 +209,6 @@ class UpdateExecutor : public AbstractExecutor {
                     p += indexItem.cols[i].len;
                 }
                 indexHandler->delete_entry(old_key, context_->txn_);
-                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, old_key, indexItem.col_tot_len));
             }
             for (auto &indexItem : tab_.indexes) {
                 auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
@@ -222,7 +221,6 @@ class UpdateExecutor : public AbstractExecutor {
                     p += indexItem.cols[i].len;
                 }
                 indexHandler->insert_entry(new_key, it, context_->txn_);
-                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, it, new_key, indexItem.col_tot_len));
             }
             fh_->update_record(it, newItem.get(), context_);
             // 事务

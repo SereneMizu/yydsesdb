@@ -58,20 +58,6 @@ class DeleteExecutor : public AbstractExecutor {
             }
             RmRecord delete_record(ridRecord->size);
             memcpy(delete_record.data, ridRecord->data, ridRecord->size);
-            // 留了加索引相关的位置
-            for (auto &indexItem : tab_.indexes) {
-                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-                int length = indexItem.col_tot_len;
-                char key[length];
-                char *p = key;
-                for (int i = 0; i < indexItem.col_num; i++) {
-                    const char *move = ridRecord->data + indexItem.cols[i].offset;
-                    memcpy(p, move, indexItem.cols[i].len);
-                    p += indexItem.cols[i].len;
-                }
-                indexHandler->delete_entry(key, context_->txn_);
-                context_->txn_->append_index_write_record(new IndexWriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record, key, indexItem.col_tot_len));
-            }
             fh_->delete_record(it, context_);
             // 事务
             context_->txn_->append_write_record(new WriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record));

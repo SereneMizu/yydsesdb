@@ -105,7 +105,6 @@ class InsertExecutor : public AbstractExecutor {
                 offset += index.cols[i].len;
             }
             ih->insert_entry(key, rid_, context_->txn_);
-            context_->txn_->append_index_write_record(new IndexWriteRecord(WType::INSERT_TUPLE, tab_name_, rid_, key, index.col_tot_len));
 
             delete[] key;  // 释放动态分配的key内存
         }

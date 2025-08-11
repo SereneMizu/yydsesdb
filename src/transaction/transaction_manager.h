@@ -150,12 +150,20 @@ class TransactionManager {
     /** @brief 清理指定事务的版本链 */
     void CleanupVersionChains(const std::vector<txn_id_t> &txn_ids);
 
-    /** @brief 清理过期的删除写入冲突记录 */
+    /**
+     * @brief 清理过期的删除写入冲突记录
+     */
     void CleanupExpiredConflictRecords(timestamp_t watermark);
 
+    /**
+     * @brief 执行物理删除操作，包括删除物理记录和对应的索引项
+     * @param write_record 写操作记录，包含要删除的记录信息
+     */
+    void PerformPhysicalDeletion(const WriteRecord* write_record);
 
-
-    /** @brief 获取指定记录的可见版本 */
+    /**
+     * @brief 获取指定记录的可见版本
+     */
     std::unique_ptr<RmRecord> GetVisibleVersion(const Rid &rid, Transaction *txn, const RmRecord &record);
 
     /** @brief 为事务创建ReadView，用于快照隔离 */

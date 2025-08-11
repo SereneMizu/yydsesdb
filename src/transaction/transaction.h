@@ -65,7 +65,6 @@ class Transaction {
     explicit Transaction(txn_id_t txn_id, IsolationLevel isolation_level = IsolationLevel::SNAPSHOT_ISOLATION)
         : state_(TransactionState::DEFAULT), isolation_level_(isolation_level), txn_id_(txn_id) {
         write_set_ = std::make_shared<std::deque<WriteRecord *>>();
-        index_write_set_ = std::make_shared<std::deque<IndexWriteRecord *>>();
         lock_set_ = std::make_shared<std::unordered_set<LockDataId>>();
         index_latch_page_set_ = std::make_shared<std::deque<Page *>>();
         index_deleted_page_set_ = std::make_shared<std::deque<Page *>>();
@@ -122,12 +121,7 @@ class Transaction {
         write_set_->push_back(write_record);
     }
 
-    inline std::shared_ptr<std::deque<IndexWriteRecord *>> get_index_write_set() {
-        return index_write_set_;
-    }
-    inline void append_index_write_record(IndexWriteRecord *index_write_record) {
-        index_write_set_->push_back(index_write_record);
-    }
+
 
     inline std::shared_ptr<std::deque<Page *>> get_index_deleted_page_set() {
         return index_deleted_page_set_;
@@ -224,7 +218,6 @@ class Transaction {
     timestamp_t begin_ts_;            // 事务的开始时间戳
 
     std::shared_ptr<std::deque<WriteRecord *>> write_set_;             // 事务包含的所有写操作
-    std::shared_ptr<std::deque<IndexWriteRecord *>> index_write_set_;  // 事务包含的所有索引写操作
     std::mutex lock_set_mutex_;                                        // 保护lock_set_的并发访问
     std::shared_ptr<std::unordered_set<LockDataId>> lock_set_;         // 事务申请的所有锁
     std::shared_ptr<std::deque<Page *>> index_latch_page_set_;         // 维护事务执行过程中加锁的索引页面
