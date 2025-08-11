@@ -11,6 +11,7 @@ See the Mulan PSL v2 for more details. */
 #pragma once
 
 #include <atomic>
+#include <climits>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -159,7 +160,7 @@ class TransactionManager {
      * @brief 执行物理删除操作，包括删除物理记录和对应的索引项
      * @param write_record 写操作记录，包含要删除的记录信息
      */
-    void PerformPhysicalDeletion(const WriteRecord* write_record);
+    void PerformPhysicalDeletion(const WriteRecord *write_record);
 
     /**
      * @brief 获取指定记录的可见版本
@@ -211,6 +212,4 @@ class TransactionManager {
     std::atomic<int> commit_count_{0};                // commit操作计数器
     std::atomic<int> abort_count_{0};                 // abort操作计数器
     static constexpr int GC_TRIGGER_THRESHOLD = 100;  // 每100次操作触发一次GC
-
-
 };
