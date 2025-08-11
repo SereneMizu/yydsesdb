@@ -370,6 +370,9 @@ void SmManager::create_index(const std::string &tab_name, const std::vector<std:
     std::unique_ptr<char[]> key(new char[curIndex.col_tot_len]);
     for (; !indexScan.is_end(); indexScan.next()) {
         auto curRecord = fileHanlder->get_record(indexScan.rid(), context);
+        if (curRecord == nullptr) {
+            continue;  // 跳过已删除或不可见的记录
+        }
         int indexOffset = 0;
         for (int i = 0; i < curIndex.col_num; i++) {
             memcpy(key.get() + indexOffset, curRecord->data + curIndex.cols[i].offset, curIndex.cols[i].len);
