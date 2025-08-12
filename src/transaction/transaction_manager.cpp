@@ -26,35 +26,40 @@ std::unordered_map<txn_id_t, Transaction*> TransactionManager::txn_map = {};
  * @param {LogManager*} log_manager 日志管理器指针
  */
 Transaction* TransactionManager::begin(Transaction* txn, LogManager* log_manager) {
-    // Todo:
+    // 修复：确保事务开始过程的原子性
     // 1. 判断传入事务参数是否为空指针
     // 2. 如果为空指针，创建新事务
     // 3. 把开始事务加入到全局事务表中
     // 4. 返回当前事务指针
     // 如果需要支持MVCC请在上述过程中添加代码
+    
+    // 原子性地创建和初始化事务
+    std::unique_lock<std::mutex> lock(latch_);
+    
     if (txn == nullptr) {
         txn_id_t new_txn_id = next_txn_id_.fetch_add(1);
         // MV2PL模式使用快照隔离级别，结合锁机制
         txn = new Transaction(new_txn_id);
         txn->set_txn_mode(true);
-        txn->set_state(TransactionState::DEFAULT);
     }
 
+    // 确保事务状态设置的原子性
     txn->set_state(TransactionState::DEFAULT);
+    
     // MV2PL模式需要时间戳管理
     timestamp_t begin_ts = next_timestamp_.fetch_add(1);
     txn->set_begin_ts(begin_ts);
     running_txns_.AddTxn(begin_ts);
 
-    // 将事务加入全局事务表和活跃事务集合
-    std::unique_lock<std::mutex> lock(latch_);
+    // 原子性地将事务加入全局事务表和活跃事务集合
     txn_map[txn->get_transaction_id()] = txn;
     AddActiveTxn(txn->get_transaction_id());
-    lock.unlock();
-
+    
     // 为事务创建ReadView，实现快照隔离
     auto read_view = CreateReadView(txn);
     txn->SetReadView(read_view);
+    
+    lock.unlock();
 
     return txn;
 }
@@ -88,17 +93,13 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // lock_set在unlock中已经被清空，这里不需要再次清空
 
     // log_manager->flush_log_to_disk();
-    txn->set_state(TransactionState::COMMITTED);
-
+    
     // MV2PL模式需要分配提交时间戳并更新版本信息
     timestamp_t commit_ts = next_timestamp_.fetch_add(1);
     txn->set_commit_ts(commit_ts);
     last_commit_ts_.store(commit_ts);
-    // 更新水位线的提交时间戳
-    running_txns_.UpdateCommitTs(commit_ts);
-    // 从运行事务水位线中移除事务
-    running_txns_.RemoveTxn(txn->get_begin_ts());
-
+    
+    // 原子性操作：先更新版本链，再更新事务状态
     // 遍历事务的所有undo_log，更新提交时间戳
     size_t undo_log_num = txn->GetUndoLogNum();
     for (size_t i = 0; i < undo_log_num; i++) {
@@ -119,6 +120,14 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
             }
         }
     }
+    
+    // 确保版本链更新完成后再更新事务状态
+    txn->set_state(TransactionState::COMMITTED);
+    
+    // 更新水位线的提交时间戳
+    running_txns_.UpdateCommitTs(commit_ts);
+    // 从运行事务水位线中移除事务
+    running_txns_.RemoveTxn(txn->get_begin_ts());
 
     // 注意：不从txn_map中移除已提交的事务，因为快照隔离需要根据事务状态判断版本可见性
     // std::unique_lock<std::mutex> lock(latch_);
@@ -126,9 +135,11 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // lock.unlock();
     RemoveActiveTxn(txn->get_transaction_id());
 
-    // 增加commit计数器，每100次commit触发一次垃圾回收
+    // 增加commit计数器，降低GC触发阈值以更频繁地清理过期版本
     int current_commit_count = commit_count_.fetch_add(1) + 1;
-    if (current_commit_count % GC_TRIGGER_THRESHOLD == 0) {
+    // 修复：降低GC触发阈值从100到20，更频繁地清理
+    const int OPTIMIZED_GC_THRESHOLD = 20;
+    if (current_commit_count % OPTIMIZED_GC_THRESHOLD == 0) {
         GarbageCollection();
     }
 }
@@ -252,10 +263,18 @@ std::shared_ptr<ReadView> TransactionManager::CreateReadView(Transaction* txn) {
 
     // 对活跃事务ID进行排序，便于后续的二分查找
     std::sort(active_txns.begin(), active_txns.end());
-    assert(!active_txns.empty());
-    // 计算最小和最大活跃事务ID
-    min_active_txn_id = active_txns.front();
-    max_active_txn_id = txn->get_transaction_id();
+    
+    // 修复：处理活跃事务列表为空的边界情况
+    if (!active_txns.empty()) {
+        // 计算最小和最大活跃事务ID
+        min_active_txn_id = active_txns.front();
+        // 修复：max_active_txn_id应该是活跃事务列表中的最大ID + 1
+        max_active_txn_id = active_txns.back() + 1;
+    } else {
+        // 如果没有活跃事务，设置合理的边界值
+        min_active_txn_id = txn->get_transaction_id();
+        max_active_txn_id = txn->get_transaction_id() + 1;
+    }
 
     return std::make_shared<ReadView>(txn->get_transaction_id(), active_txns,
                                       min_active_txn_id, max_active_txn_id);
@@ -420,33 +439,36 @@ void TransactionManager::GarbageCollection() {
     // 阶段1: 获取水位线 - 跟踪最小活跃事务的读时间戳
     timestamp_t watermark = running_txns_.GetWatermark();
 
-    // 分层清理策略：收集立即清理和延迟清理的事务
+    // 增强的分层清理策略：收集立即清理和延迟清理的事务
     std::vector<txn_id_t> immediate_cleanup_txns;  // 纯INSERT事务和ABORTED事务
     std::vector<txn_id_t> delayed_cleanup_txns;    // 包含UPDATE/DELETE的已提交事务
     std::vector<Transaction*> txns_to_delete_objects;
 
     {
         std::unique_lock<std::mutex> lock(latch_);
-        // 遍历事务映射表，根据分层策略分类事务
+        // 遍历事务映射表，根据增强的分层策略分类事务
         for (auto const& [txn_id, txn] : txn_map) {
             if (txn->get_state() == TransactionState::COMMITTED) {
-                // 检查是否为纯INSERT事务
-                bool is_pure_insert = true;
-                for (const auto& write_record : *txn->get_write_set()) {
-                    if (write_record->GetWriteType() != WType::INSERT_TUPLE) {
-                        is_pure_insert = false;
-                        break;
+                // 修复：更严格的清理条件，确保提交时间戳小于水位线
+                if (txn->get_commit_ts() < watermark) {
+                    // 检查是否为纯INSERT事务
+                    bool is_pure_insert = true;
+                    for (const auto& write_record : *txn->get_write_set()) {
+                        if (write_record->GetWriteType() != WType::INSERT_TUPLE) {
+                            is_pure_insert = false;
+                            break;
+                        }
                     }
-                }
 
-                if (is_pure_insert) {
-                    // 纯INSERT事务标记为立即清理
-                    immediate_cleanup_txns.push_back(txn_id);
-                    txns_to_delete_objects.push_back(txn);
-                } else if (txn->get_commit_ts() < watermark) {
-                    // 包含UPDATE/DELETE操作的事务，只有提交时间戳小于水位线才延迟清理
-                    delayed_cleanup_txns.push_back(txn_id);
-                    txns_to_delete_objects.push_back(txn);
+                    if (is_pure_insert) {
+                        // 纯INSERT事务标记为立即清理
+                        immediate_cleanup_txns.push_back(txn_id);
+                        txns_to_delete_objects.push_back(txn);
+                    } else {
+                        // 包含UPDATE/DELETE操作的事务延迟清理
+                        delayed_cleanup_txns.push_back(txn_id);
+                        txns_to_delete_objects.push_back(txn);
+                    }
                 }
             } else if (txn->get_state() == TransactionState::ABORTED) {
                 // ABORTED事务立即清理
@@ -472,30 +494,9 @@ void TransactionManager::GarbageCollection() {
     // 此时txn_map仍然包含所有事务，CleanupVersionChains可以正常访问UndoLog
     CleanupVersionChains(all_cleanup_txns);
 
-    // 阶段2: 释放事务占用的内存资源
-    // 清理事务的写集合和锁集合等内存资源
-    {
-        std::unique_lock<std::mutex> lock(latch_);
-        for (txn_id_t txn_id : all_cleanup_txns) {
-            auto it = txn_map.find(txn_id);
-            if (it != txn_map.end() && it->second != nullptr) {
-                Transaction* txn = it->second;
-                // 清理写集合（如果还有残留）
-                auto write_set = txn->get_write_set();
-                while (!write_set->empty()) {
-                    WriteRecord* write_record = write_set->front();
-                    write_set->pop_front();
-                    delete write_record;
-                }
-            }
-        }
-    }
-
-    // 阶段3: 对非立即清理的事务执行物理删除操作
-    // 对于延迟清理的事务，确保其版本数据已经不再被任何活跃事务访问
+    // 阶段2: 对延迟清理的事务执行物理删除操作
+    // 必须在清理写集合之前执行物理删除，因为需要访问WriteRecord中的信息
     if (!delayed_cleanup_txns.empty()) {
-        // 执行延迟的物理删除操作
-        // 遍历所有延迟清理的事务，处理其中的删除操作
         std::unique_lock<std::mutex> lock(latch_);
         for (txn_id_t txn_id : delayed_cleanup_txns) {
             auto it = txn_map.find(txn_id);
@@ -512,7 +513,26 @@ void TransactionManager::GarbageCollection() {
         }
     }
 
-    // 阶段4: 清理事务对象本身
+    // 阶段3: 释放事务占用的内存资源
+    // 清理事务的写集合和锁集合等内存资源
+    {
+        std::unique_lock<std::mutex> lock(latch_);
+        for (txn_id_t txn_id : all_cleanup_txns) {
+            auto it = txn_map.find(txn_id);
+            if (it != txn_map.end() && it->second != nullptr) {
+                Transaction* txn = it->second;
+                // 清理写集合
+                auto write_set = txn->get_write_set();
+                while (!write_set->empty()) {
+                    WriteRecord* write_record = write_set->front();
+                    write_set->pop_front();
+                    delete write_record;
+                }
+            }
+        }
+    }
+
+    // 阶段4: 从事务映射表中移除事务并清理事务对象
     // 从txn_map中移除已清理的事务并删除事务对象
     {
         std::unique_lock<std::mutex> lock(latch_);
@@ -667,15 +687,32 @@ std::unique_ptr<RmRecord> TransactionManager::GetVisibleVersion(const Rid& rid, 
         }
         auto& undo_log = undo_log_opt.value();
 
-        // 使用ReadView进行可见性判断
+        // 使用ReadView进行可见性判断，并检查事务状态
         bool is_visible = false;
         if (current_link.prev_txn_ == txn->get_transaction_id()) {
             // 自己的修改总是可见
             is_visible = true;
         } else {
-            // 使用ReadView判断可见性
-            auto read_view = txn->GetReadView();
-            is_visible = read_view->IsVisible(current_link.prev_txn_);
+            // 检查版本对应事务的状态
+            Transaction* version_txn = get_transaction(current_link.prev_txn_);
+            if (version_txn != nullptr) {
+                if (version_txn->get_state() == TransactionState::ABORTED) {
+                    // 已回滚的事务，其修改不可见，继续查找更早的版本
+                    is_visible = false;
+                } else if (version_txn->get_state() == TransactionState::COMMITTED) {
+                    // 已提交的事务，检查提交时间戳是否在当前事务开始前
+                    auto read_view = txn->GetReadView();
+                    is_visible = read_view->IsVisible(current_link.prev_txn_);
+                } else {
+                    // 未提交的事务，使用ReadView判断
+                    auto read_view = txn->GetReadView();
+                    is_visible = read_view->IsVisible(current_link.prev_txn_);
+                }
+            } else {
+                // 事务已被清理，假设已提交，使用ReadView判断
+                auto read_view = txn->GetReadView();
+                is_visible = read_view->IsVisible(current_link.prev_txn_);
+            }
         }
 
         if (is_visible) {

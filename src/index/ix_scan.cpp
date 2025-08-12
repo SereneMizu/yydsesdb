@@ -11,14 +11,15 @@ See the Mulan PSL v2 for more details. */
 #include "ix_scan.h"
 
 /**
- * @brief 
- * @todo 加上读锁（需要使用缓冲池得到page）
+ * @brief 移动到下一个索引项
+ * @note 在并发环境下需要正确处理页面锁定
  */
 void IxScan::next() {
     assert(!is_end());
     IxNodeHandle *node = ih_->fetch_node(iid_.page_no);
     assert(node->is_leaf_page());
     assert(iid_.slot_no < node->get_size());
+    
     // increment slot no
     iid_.slot_no++;
     if (iid_.page_no != ih_->file_hdr_->last_leaf_ && iid_.slot_no == node->get_size()) {
@@ -31,5 +32,9 @@ void IxScan::next() {
 }
 
 Rid IxScan::rid() const {
-    return ih_->get_rid(iid_);
+    IxNodeHandle *node = ih_->fetch_node(iid_.page_no);
+    Rid result = ih_->get_rid(iid_);
+    ih_->buffer_pool_manager_->unpin_page(node->get_page_id(), false);
+    delete node;
+    return result;
 }

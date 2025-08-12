@@ -214,28 +214,33 @@ public:
      * @return true表示可见，false表示不可见
      */
     bool IsVisible(txn_id_t version_txn_id) const {
-        // 如果是当前事务创建的版本，直接可见
+        // 修复：改进可见性判断逻辑的边界条件处理
+        
+        // 如果版本是当前事务创建的，则可见
         if (version_txn_id == txn_id_) {
             return true;
         }
         
-        // 如果版本事务ID小于最小活跃事务ID，说明该事务在当前事务开始前已提交，可见
+        // 修复：处理活跃事务列表为空的情况
+        if (active_txns_.empty()) {
+            // 如果没有活跃事务，只要不是当前事务创建的版本且事务ID小于当前事务ID，就可见
+            return version_txn_id < txn_id_;
+        }
+        
+        // 如果版本事务ID小于最小活跃事务ID，说明该版本在ReadView创建时已经提交，可见
         if (version_txn_id < min_active_txn_id_) {
             return true;
         }
         
-        // 如果版本事务ID大于等于最大活跃事务ID，说明该事务在当前事务开始后才开始，不可见
-        if (version_txn_id >= max_active_txn_id_) {
+        // 修复：更严格的边界条件判断
+        // 如果版本事务ID大于最大活跃事务ID，说明该版本在ReadView创建后才开始，不可见
+        if (version_txn_id > max_active_txn_id_) {
             return false;
         }
         
-        // 如果版本事务ID在活跃事务列表中，说明该事务在当前事务开始时还未提交，不可见
-        if (std::binary_search(active_txns_.begin(), active_txns_.end(), version_txn_id)) {
-            return false;
-        }
-        
-        // 其他情况下，该事务在当前事务开始前已提交，可见
-        return true;
+        // 如果版本事务ID在活跃事务列表中，说明该版本事务在ReadView创建时还未提交，不可见
+        // 否则，该版本事务已经提交，可见
+        return !std::binary_search(active_txns_.begin(), active_txns_.end(), version_txn_id);
     }
     
     // Getter方法

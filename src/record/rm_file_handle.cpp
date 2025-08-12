@@ -76,23 +76,34 @@ Rid RmFileHandle::insert_record(char* buf, Context* context) {
 
     Rid new_rid{page_handle.page->get_page_id().page_no, slot_no};
 
-    // MV2PL模式：创建版本链和undo log
+    // MV2PL模式：原子性地创建版本链和undo log
     if (context != nullptr && context->txn_ != nullptr) {
-        // 为插入操作创建undo log
-        UndoLog undo_log;
-        undo_log.is_deleted_ = false;
-        undo_log.ts_ = context->txn_->get_begin_ts();
-        undo_log.prev_version_ = UndoLink{INVALID_TXN_ID, 0};  // 插入操作没有前一个版本
-        undo_log.old_record_ = nullptr;                        // 插入操作没有旧记录
+        // 修复：确保版本链创建的原子性
+        try {
+            // 为插入操作创建undo log
+            UndoLog undo_log;
+            undo_log.is_deleted_ = false;
+            undo_log.ts_ = context->txn_->get_begin_ts();
+            undo_log.prev_version_ = UndoLink{INVALID_TXN_ID, 0};  // 插入操作没有前一个版本
+            undo_log.old_record_ = nullptr;                        // 插入操作没有旧记录
 
-        // 添加undo log到事务
-        UndoLink new_link = context->txn_->AppendUndoLog(undo_log);
+            // 添加undo log到事务
+            UndoLink new_link = context->txn_->AppendUndoLog(undo_log);
 
-        // 创建版本链链接
-        VersionUndoLink version_link{new_link, true};  // in_progress = true
+            // 创建版本链链接
+            VersionUndoLink version_link{new_link, true};  // in_progress = true
 
-        // 更新版本链
-        context->txn_mgr_->UpdateVersionLink(new_rid, version_link);
+            // 原子性地更新版本链
+            bool success = context->txn_mgr_->UpdateVersionLink(new_rid, version_link);
+            if (!success) {
+                throw std::runtime_error("Failed to update version link for insert operation");
+            }
+        } catch (const std::exception& e) {
+            // 如果版本链创建失败，回滚记录插入
+            Bitmap::reset(page_handle.bitmap, slot_no);
+            page_handle.page_hdr->num_records--;
+            throw;
+        }
     }
     
     // 手动unpin页面
@@ -137,38 +148,48 @@ void RmFileHandle::delete_record(const Rid& rid, Context* context) {
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     bool should_release = page_handle.page_hdr->num_records == page_handle.file_hdr->num_records_per_page;
 
-    // MV2PL模式：通过UndoLog实现逻辑删除
+    // MV2PL模式：原子性地通过UndoLog实现逻辑删除
     if (context != nullptr && context->txn_ != nullptr) {
+        // 修复：确保版本链创建的原子性
         // 保存当前记录作为旧版本
         std::unique_ptr<RmRecord> old_record = std::make_unique<RmRecord>(page_handle.file_hdr->record_size, page_handle.get_slot(rid.slot_no));
+        
+        try {
+            // 获取当前版本链
+            auto current_version_link = context->txn_mgr_->GetVersionLink(rid);
+            UndoLink prev_version = UndoLink{INVALID_TXN_ID, 0};
+            if (current_version_link.has_value()) {
+                prev_version = current_version_link->prev_;
+            }
 
-        // 获取当前版本链
-        auto current_version_link = context->txn_mgr_->GetVersionLink(rid);
-        UndoLink prev_version = UndoLink{INVALID_TXN_ID, 0};
-        if (current_version_link.has_value()) {
-            prev_version = current_version_link->prev_;
+            // 创建删除操作的undo log
+            UndoLog undo_log;
+            undo_log.is_deleted_ = true;  // 标记为删除操作
+            undo_log.ts_ = context->txn_->get_begin_ts();
+            undo_log.prev_version_ = prev_version;
+            undo_log.old_record_ = new RmRecord(*old_record);  // 保存旧记录
+
+            // 添加undo log到事务
+            UndoLink new_link = context->txn_->AppendUndoLog(undo_log);
+
+            // 创建版本链链接
+            VersionUndoLink version_link{new_link, true};  // in_progress = true
+
+            // 原子性地更新版本链
+            bool success = context->txn_mgr_->UpdateVersionLink(rid, version_link);
+            if (!success) {
+                throw std::runtime_error("Failed to update version link for delete operation");
+            }
+
+            // MV2PL模式下不进行物理删除，删除信息完全通过UndoLog管理
+            // 手动unpin页面（MV2PL模式下只读取，不修改页面）
+            buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+            return;
+        } catch (const std::exception& e) {
+            // 如果版本链创建失败，不执行删除操作
+            buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
+            throw;
         }
-
-        // 创建删除操作的undo log
-        UndoLog undo_log;
-        undo_log.is_deleted_ = true;  // 标记为删除操作
-        undo_log.ts_ = context->txn_->get_begin_ts();
-        undo_log.prev_version_ = prev_version;
-        undo_log.old_record_ = new RmRecord(*old_record);  // 保存旧记录
-
-        // 添加undo log到事务
-        UndoLink new_link = context->txn_->AppendUndoLog(undo_log);
-
-        // 创建版本链链接
-        VersionUndoLink version_link{new_link, true};  // in_progress = true
-
-        // 更新版本链
-        context->txn_mgr_->UpdateVersionLink(rid, version_link);
-
-        // MV2PL模式下不进行物理删除，删除信息完全通过UndoLog管理
-        // 手动unpin页面（MV2PL模式下只读取，不修改页面）
-        buffer_pool_manager_->unpin_page(page_handle.page->get_page_id(), false);
-        return;
     }
 
     // 非MV2PL模式或回滚时的物理删除
@@ -195,33 +216,42 @@ void RmFileHandle::update_record(const Rid& rid, char* buf, Context* context) {
     RmPageHandle page_handle = fetch_page_handle(rid.page_no);
     char* slot = page_handle.get_slot(rid.slot_no);
 
-    // MV2PL模式：在更新前保存旧记录用于版本链
+    // MV2PL模式：原子性地创建版本链和undo log
     if (context != nullptr && context->txn_ != nullptr) {
+        // 修复：确保版本链创建的原子性
         // 保存当前记录作为旧版本
         std::unique_ptr<RmRecord> old_record = std::make_unique<RmRecord>(file_hdr_.record_size, slot);
+        
+        try {
+            // 获取当前版本链
+            auto current_version_link = context->txn_mgr_->GetVersionLink(rid);
+            UndoLink prev_version = UndoLink{INVALID_TXN_ID, 0};
+            if (current_version_link.has_value()) {
+                prev_version = current_version_link->prev_;
+            }
 
-        // 获取当前版本链
-        auto current_version_link = context->txn_mgr_->GetVersionLink(rid);
-        UndoLink prev_version = UndoLink{INVALID_TXN_ID, 0};
-        if (current_version_link.has_value()) {
-            prev_version = current_version_link->prev_;
+            // 创建更新操作的undo log
+            UndoLog undo_log;
+            undo_log.is_deleted_ = false;
+            undo_log.ts_ = context->txn_->get_begin_ts();
+            undo_log.prev_version_ = prev_version;
+            undo_log.old_record_ = new RmRecord(*old_record);  // 保存旧记录
+
+            // 添加undo log到事务
+            UndoLink new_link = context->txn_->AppendUndoLog(undo_log);
+
+            // 创建版本链链接
+            VersionUndoLink version_link{new_link, true};  // in_progress = true
+
+            // 原子性地更新版本链
+            bool success = context->txn_mgr_->UpdateVersionLink(rid, version_link);
+            if (!success) {
+                throw std::runtime_error("Failed to update version link for update operation");
+            }
+        } catch (const std::exception& e) {
+            // 如果版本链创建失败，不执行记录更新
+            throw;
         }
-
-        // 创建更新操作的undo log
-        UndoLog undo_log;
-        undo_log.is_deleted_ = false;
-        undo_log.ts_ = context->txn_->get_begin_ts();
-        undo_log.prev_version_ = prev_version;
-        undo_log.old_record_ = new RmRecord(*old_record);  // 保存旧记录
-
-        // 添加undo log到事务
-        UndoLink new_link = context->txn_->AppendUndoLog(undo_log);
-
-        // 创建版本链链接
-        VersionUndoLink version_link{new_link, true};  // in_progress = true
-
-        // 更新版本链
-        context->txn_mgr_->UpdateVersionLink(rid, version_link);
     }
 
     memcpy(slot, buf, file_hdr_.record_size);

@@ -252,9 +252,21 @@ std::pair<IxNodeHandle *, bool> IxIndexHandle::find_leaf_page(const char *key, O
     bool root_is_latch = true;
     auto CurrentPageNumber = file_hdr_->root_page_;
     auto CurrentNodeHandler = fetch_node(CurrentPageNumber);
+    
+    // 为事务记录访问的索引页面，用于并发控制
+    if (transaction != nullptr) {
+        transaction->append_index_latch_page_set(CurrentNodeHandler->page);
+    }
+    
     while (!CurrentNodeHandler->is_leaf_page()) {
         auto nextNodeNumber = CurrentNodeHandler->internal_lookup(key);
         auto NextNodeHandler = fetch_node(nextNodeNumber);
+        
+        // 为事务记录访问的索引页面
+        if (transaction != nullptr) {
+            transaction->append_index_latch_page_set(NextNodeHandler->page);
+        }
+        
         buffer_pool_manager_->unpin_page(CurrentNodeHandler->get_page_id(), false);
         delete CurrentNodeHandler;
         CurrentNodeHandler = NextNodeHandler;
@@ -279,10 +291,17 @@ bool IxIndexHandle::get_value(const char *key, std::vector<Rid> *result, Transac
     if (key == nullptr) return false;
     auto curLeafPage = find_leaf_page(key, Operation::FIND, transaction);
     auto leafHandler = curLeafPage.first;
+    
+    if (leafHandler == nullptr) {
+        return false;
+    }
+    
     Rid *rid;
     auto judge = leafHandler->leaf_lookup(key, &rid);
     if (judge && result != nullptr) result->push_back(*rid);
+    
     buffer_pool_manager_->unpin_page(leafHandler->get_page_id(), false);
+    delete leafHandler;  // 释放IxNodeHandle对象
     return judge;
 }
 
@@ -400,21 +419,32 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
         file_hdr_->first_leaf_ = leafNode->get_page_no();
         file_hdr_->last_leaf_ = leafNode->get_page_no();
     }
-    bool judge = leafNode->get_size() != leafNode->insert(key, value);
-    maintain_parent(leafNode);
-    bool isFulled = leafNode->get_size() == leafNode->get_max_size();
-    if (judge) {
-        if (isFulled) {
-            auto rightNode = split(leafNode);
+    
+    try {
+        bool judge = leafNode->get_size() != leafNode->insert(key, value);
+        maintain_parent(leafNode);
+        bool isFulled = leafNode->get_size() == leafNode->get_max_size();
+        if (judge) {
+            if (isFulled) {
+                auto rightNode = split(leafNode);
 
-            if (file_hdr_->last_leaf_ == leafNode->get_page_no()) file_hdr_->last_leaf_ = rightNode->get_page_no();
+                if (file_hdr_->last_leaf_ == leafNode->get_page_no()) file_hdr_->last_leaf_ = rightNode->get_page_no();
 
-            insert_into_parent(leafNode, rightNode->get_key(0), rightNode, transaction);
-            buffer_pool_manager_->unpin_page(rightNode->get_page_id(), true);
+                insert_into_parent(leafNode, rightNode->get_key(0), rightNode, transaction);
+                buffer_pool_manager_->unpin_page(rightNode->get_page_id(), true);
+                delete rightNode;  // 释放IxNodeHandle对象
+            }
         }
+        buffer_pool_manager_->unpin_page(leafNode->get_page_id(), true);
+        page_id_t result = leafNode->get_page_no();
+        delete leafNode;  // 释放IxNodeHandle对象
+        return result;
+    } catch (...) {
+        // 插入失败时的错误处理
+        buffer_pool_manager_->unpin_page(leafNode->get_page_id(), false);
+        delete leafNode;
+        throw;
     }
-    buffer_pool_manager_->unpin_page(leafNode->get_page_id(), true);
-    return leafNode->get_page_no();
 }
 
 /**
@@ -425,15 +455,29 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
 bool IxIndexHandle::delete_entry(const char *key, Transaction *transaction) {
     std::scoped_lock latch(root_latch_);
     auto [leaf, root_locked] = find_leaf_page(key, Operation::DELETE, transaction);
-    int old_size = leaf->get_size();
-    bool removed = leaf->remove(key) != old_size;
-    if (removed) {
-        coalesce_or_redistribute(leaf, transaction, new bool(root_locked));
-        buffer_pool_manager_->unpin_page(leaf->get_page_id(), true);
-        return true;
+    
+    if (leaf == nullptr) {
+        return false;
     }
-    buffer_pool_manager_->unpin_page(leaf->get_page_id(), false);
-    return false;
+    
+    try {
+        int old_size = leaf->get_size();
+        bool removed = leaf->remove(key) != old_size;
+        if (removed) {
+            coalesce_or_redistribute(leaf, transaction, new bool(root_locked));
+            buffer_pool_manager_->unpin_page(leaf->get_page_id(), true);
+            delete leaf;  // 释放IxNodeHandle对象
+            return true;
+        }
+        buffer_pool_manager_->unpin_page(leaf->get_page_id(), false);
+        delete leaf;  // 释放IxNodeHandle对象
+        return false;
+    } catch (...) {
+        // 删除失败时的错误处理
+        buffer_pool_manager_->unpin_page(leaf->get_page_id(), false);
+        delete leaf;
+        throw;
+    }
 }
 
 /**

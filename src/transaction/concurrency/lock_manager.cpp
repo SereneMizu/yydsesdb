@@ -51,6 +51,7 @@ bool LockManager::lock_exclusive_on_record(Transaction* txn, const Rid& rid, int
                 // wait-die: 当前事务更年轻，abort
                 throw TransactionAbortException(txn->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
             }
+            // 如果事务ID相等，说明是同一个事务，应该已经在前面检查过了
         }
     }
 
@@ -80,13 +81,13 @@ bool LockManager::lock_exclusive_on_record(Transaction* txn, const Rid& rid, int
             // 重新检查是否可以获得锁，并应用wait-die策略
             can_grant = true;
             for (auto& request : lock_request_queue.request_queue_) {
-                if (request.granted_ && request.lock_mode_ == LockMode::EXCLUSIVE) {
-                    // 已有排他锁，需要等待或abort
+                if (request.granted_ && request.lock_mode_ == LockMode::EXCLUSIVE && request.txn_id_ != current_txn_id) {
+                    // 已有其他事务的排他锁，需要等待或abort
                     if (current_txn_id < request.txn_id_) {
                         // wait-die: 当前事务更老，等待
                         can_grant = false;
                         break;
-                    } else if (current_txn_id > request.txn_id_) {
+                    } else {
                         // wait-die: 当前事务更年轻，abort
                         throw TransactionAbortException(current_txn_id, AbortReason::DEADLOCK_PREVENTION);
                     }
@@ -143,10 +144,10 @@ bool LockManager::lock_intention_exclusive_on_table(Transaction* txn, int tab_fd
     txn_id_t current_txn_id = txn->get_transaction_id();
 
     for (auto& request : lock_request_queue.request_queue_) {
-        if (request.granted_) {
+        if (request.granted_ && request.txn_id_ != current_txn_id) {
             // IX锁与其他锁的兼容性检查
             if (request.lock_mode_ == LockMode::EXCLUSIVE) {
-                // IX锁与X、S、SIX锁不兼容
+                // IX锁与X锁不兼容
                 if (current_txn_id < request.txn_id_) {
                     // wait-die: 当前事务更老，等待
                     can_grant = false;
@@ -156,7 +157,7 @@ bool LockManager::lock_intention_exclusive_on_table(Transaction* txn, int tab_fd
                     throw TransactionAbortException(txn->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
                 }
             }
-            // IX锁与IS、IX锁兼容，可以继续
+            // IX锁与IX锁兼容，可以继续
         }
     }
 
@@ -191,7 +192,7 @@ bool LockManager::lock_intention_exclusive_on_table(Transaction* txn, int tab_fd
             // 重新检查是否可以获得锁，并应用wait-die策略
             can_grant = true;
             for (auto& request : lock_request_queue.request_queue_) {
-                if (request.granted_) {
+                if (request.granted_ && request.txn_id_ != current_txn_id) {
                     // IX锁与其他锁的兼容性检查
                     if (request.lock_mode_ == LockMode::EXCLUSIVE) {
                         // IX锁与X锁不兼容
@@ -204,7 +205,7 @@ bool LockManager::lock_intention_exclusive_on_table(Transaction* txn, int tab_fd
                             throw TransactionAbortException(current_txn_id, AbortReason::DEADLOCK_PREVENTION);
                         }
                     }
-                    // IX锁与IS、IX锁兼容，可以继续
+                    // IX锁与IX锁兼容，可以继续
                 }
             }
         }
@@ -245,6 +246,7 @@ bool LockManager::unlock(Transaction* txn, LockDataId lock_data_id) {
 
     txn_id_t txn_id = txn->get_transaction_id();
 
+    // 修复：确保锁释放过程的原子性
     // 检查事务是否持有该锁
     if (!txn->has_lock(lock_data_id)) {
         return false;  // 事务没有持有该锁
@@ -257,25 +259,36 @@ bool LockManager::unlock(Transaction* txn, LockDataId lock_data_id) {
     }
 
     auto& lock_request_queue = it->second;
-
-    // 从请求队列中移除该事务的锁请求
     auto& request_queue = lock_request_queue.request_queue_;
+    
+    // 修复：原子性地执行锁释放操作
+    bool lock_found = false;
+    LockMode released_lock_mode;
+    
+    // 从请求队列中移除该事务的锁请求
     for (auto req_it = request_queue.begin(); req_it != request_queue.end(); ++req_it) {
         if (req_it->txn_id_ == txn_id && req_it->granted_) {
+            released_lock_mode = req_it->lock_mode_;
             request_queue.erase(req_it);
+            lock_found = true;
             break;
         }
+    }
+    
+    if (!lock_found) {
+        return false;  // 未找到对应的锁请求
     }
 
     // 从事务的锁集合中移除
     bool erased = txn->erase_lock(lock_data_id);
     assert(erased && "Failed to erase LockDataId from lock_set (hash collision or invalid id)");
+    
     // 实现两阶段锁协议：第一次释放锁时，事务进入SHRINKING阶段
     if (txn->get_state() == TransactionState::GROWING) {
         txn->set_state(TransactionState::SHRINKING);
     }
 
-    // 更新组锁模式
+    // 原子性地更新组锁模式
     lock_request_queue.group_lock_mode_ = GroupLockMode::NON_LOCK;
     for (auto& request : request_queue) {
         if (request.granted_) {
