@@ -174,8 +174,9 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
                 break;
             }
             case WType::DELETE_TUPLE: {
-                // 回滚删除：清理undolog之后自动可见，即回退删除操作
-                // fh->insert_record(write_record->GetRid(), write_record_data);
+                // 回滚删除：在MVCC中，删除操作是逻辑删除，通过版本链管理
+                // 回滚时不需要物理操作，版本链清理会自动恢复记录的可见性
+                // 删除操作的回滚完全依赖于版本链的清理机制
                 break;
             }
             case WType::UPDATE_TUPLE: {
