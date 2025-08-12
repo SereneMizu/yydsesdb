@@ -8,13 +8,17 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
-#include "planner.h"
-#include "explain_plan.h"
 
 #include <memory>
 #include <algorithm>
 #include <vector>
+#include <string>
+#include <algorithm>
+#include <cmath>
+#include <iostream>
 
+#include "planner.h"
+#include "explain_plan.h"
 #include "execution/executor_delete.h"
 #include "execution/executor_index_scan.h"
 #include "execution/executor_insert.h"
@@ -24,8 +28,32 @@ See the Mulan PSL v2 for more details. */
 #include "execution/executor_update.h"
 #include "index/ix.h"
 #include "record_printer.h"
+#include "common/config.h"
 
 namespace {
+// 递归地获取一个执行计划树中包含的所有基表的名称
+void get_plan_tables(const Plan* plan, std::vector<std::string>& tables) {
+    if (auto scan_plan = dynamic_cast<const ScanPlan*>(plan)) {
+        tables.push_back(scan_plan->tab_name_);
+    } else if (auto join_plan = dynamic_cast<const JoinPlan*>(plan)) {
+        get_plan_tables(join_plan->left_.get(), tables);
+        get_plan_tables(join_plan->right_.get(), tables);
+    }
+}
+// [DEBUG] 新增一个辅助函数，用于打印一个Plan所包含的表名
+std::string plan_to_string(const Plan* plan) {
+    if (auto scan_plan = dynamic_cast<const ScanPlan*>(plan)) {
+        return scan_plan->tab_name_;
+    }
+    std::vector<std::string> tables;
+    get_plan_tables(plan, tables);
+    std::string result = "{";
+    for (size_t i = 0; i < tables.size(); ++i) {
+        result += tables[i] + (i == tables.size() - 1 ? "" : ", ");
+    }
+    result += "}";
+    return result;
+}
 // 将列节点转换为"表名.列名"字符串
 std::string ast_col_to_string(const ast::Col* col) {
     if (col->tab_name.empty()) { return col->col_name; }
@@ -511,15 +539,265 @@ std::shared_ptr<Query> Planner::logical_optimization(std::shared_ptr<Query> quer
     return query;
 }
 
+// std::shared_ptr<Plan> Planner::physical_optimization(std::shared_ptr<Query> query, Context *context) {
+//     std::shared_ptr<Plan> plan = make_one_rel(query);
+
+//     // 其他物理优化
+
+//     // 处理orderby
+//     plan = generate_sort_plan(query, std::move(plan));
+
+//     return plan;
+// }
+
 std::shared_ptr<Plan> Planner::physical_optimization(std::shared_ptr<Query> query, Context *context) {
-    std::shared_ptr<Plan> plan = make_one_rel(query);
+    std::shared_ptr<Plan> plan_root;
 
-    // 其他物理优化
+    // 复制一份完整的原始条件列表
+    std::vector<Condition> all_conds = query->conds;
 
-    // 处理orderby
-    plan = generate_sort_plan(query, std::move(plan));
+    std::vector<std::shared_ptr<Plan>> base_plans;
+    for (const auto& table_name : query->tables) {
+        std::vector<Condition> temp_conds_for_costing = all_conds;
+        base_plans.push_back(create_best_scan_plan(table_name, temp_conds_for_costing));
+    }
 
-    return plan;
+    if (query->tables.size() > 1) {
+        plan_root = find_best_join_order(base_plans, all_conds);
+    } 
+    else if (!base_plans.empty()){
+        plan_root = std::move(base_plans.front());
+    } else {
+        return nullptr; // 没有表的查询
+    }
+
+    plan_root = generate_sort_plan(query, std::move(plan_root));
+    
+    return plan_root;
+}
+
+std::shared_ptr<Plan> Planner::create_best_scan_plan(const std::string& table_name, std::vector<Condition>& conds) {
+    // 1. 谓词下推：找出所有只作用于当前表的过滤条件
+    std::vector<Condition> pushed_conds;
+    auto it = conds.begin();
+    while (it != conds.end()) {
+        if (it->lhs_col.tab_name == table_name && it->is_rhs_val) {
+            pushed_conds.push_back(std::move(*it));
+            it = conds.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    // 2. 索引选择：基于下推的条件，判断使用索引还是全表扫描
+    std::vector<std::string> index_col_names;
+    std::vector<Condition> index_used_conds;
+    bool use_index = get_index_cols_left(table_name, pushed_conds, index_col_names, index_used_conds);
+    
+    std::shared_ptr<ScanPlan> scan_plan;
+
+    // 3. 创建计划并估算成本和基数
+    long long table_cardinality = sm_manager_->get_table_cardinality(table_name);
+    if (table_cardinality == 0) table_cardinality = 1;
+
+    if (use_index) {
+        scan_plan = std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, table_name, index_used_conds, index_col_names);
+        
+        double selectivity = 1.0;
+        for (const auto& cond : index_used_conds) {
+            if (cond.op == OP_EQ) {
+                int n_distinct = sm_manager_->get_col_ndistinct(table_name, cond.lhs_col.col_name);
+                if (n_distinct > 0) { selectivity *= (1.0 / n_distinct); }
+            } else { selectivity *= 0.1; }
+        }
+        double estimated_cardinality = table_cardinality * selectivity;
+        scan_plan->cardinality = (estimated_cardinality > 1.0) ? estimated_cardinality : 1.0;
+        scan_plan->cost = log2(table_cardinality) + scan_plan->cardinality;
+    } else {
+        scan_plan = std::make_shared<ScanPlan>(T_SeqScan, sm_manager_, table_name, pushed_conds, std::vector<std::string>{});
+        
+        double selectivity = 1.0;
+        for (const auto& cond : pushed_conds) {
+             if (cond.op == OP_EQ) {
+                int n_distinct = sm_manager_->get_col_ndistinct(table_name, cond.lhs_col.col_name);
+                if (n_distinct > 0) { selectivity *= (1.0 / n_distinct); }
+            } else { selectivity *= 0.3; }
+        }
+        double estimated_cardinality = table_cardinality * selectivity;
+        scan_plan->cardinality = (estimated_cardinality > 1.0) ? estimated_cardinality : 1.0;
+        scan_plan->cost = table_cardinality;
+    }
+
+    return scan_plan;
+}
+
+std::shared_ptr<Plan> Planner::find_best_join_order(std::vector<std::shared_ptr<Plan>>& base_plans, std::vector<Condition>& join_conds) {
+    if (base_plans.empty()) {
+        return nullptr;
+    }
+
+    // 1. 初始选择成本最低的扫描计划
+    auto best_initial_plan_it = std::min_element(base_plans.begin(), base_plans.end(),
+        [](const auto& a, const auto& b) { return a->cost < b->cost; });
+    std::shared_ptr<Plan> current_join_tree = std::move(*best_initial_plan_it);
+    base_plans.erase(best_initial_plan_it);
+
+    // 2. 循环直到所有表都被连接
+    while (!base_plans.empty()) {
+        double min_join_cost = -1.0;
+        int best_plan_idx = -1;
+        PlanTag best_join_tag = T_NestLoop;
+        bool swap_order = false;
+
+        std::vector<std::string> current_tree_tables;
+        get_plan_tables(current_join_tree.get(), current_tree_tables);
+
+        // 3. 遍历所有剩余的表，寻找最佳的下一个连接对象
+        for (size_t i = 0; i < base_plans.size(); ++i) {
+            auto& next_plan = base_plans[i];
+
+            // 【修正】寻找当前这对计划之间 *所有* 的连接条件，而不是找到第一个就停止
+            std::vector<Condition> applicable_join_conds;
+            std::vector<std::string> next_plan_tables;
+            get_plan_tables(next_plan.get(), next_plan_tables);
+
+            for (const auto& cond : join_conds) {
+                if (cond.is_rhs_val) continue;
+
+                bool left_in_tree = std::find(current_tree_tables.begin(), current_tree_tables.end(), cond.lhs_col.tab_name) != current_tree_tables.end();
+                bool right_in_next = std::find(next_plan_tables.begin(), next_plan_tables.end(), cond.rhs_col.tab_name) != next_plan_tables.end();
+                bool left_in_next = std::find(next_plan_tables.begin(), next_plan_tables.end(), cond.lhs_col.tab_name) != next_plan_tables.end();
+                bool right_in_tree = std::find(current_tree_tables.begin(), current_tree_tables.end(), cond.rhs_col.tab_name) != current_tree_tables.end();
+                
+                if ((left_in_tree && right_in_next) || (left_in_next && right_in_tree)) {
+                    applicable_join_conds.push_back(cond);
+                }
+            }
+
+            if (applicable_join_conds.empty()) {
+                continue;
+            }
+            
+            const auto& primary_cond = applicable_join_conds[0]; // 使用第一个条件来判断索引可用性
+
+            // Order 1: current_tree (outer) ⋈ next_plan (inner)
+            {
+                auto inner_scan_plan = std::dynamic_pointer_cast<ScanPlan>(next_plan);
+                const auto& inner_join_key = (std::find(current_tree_tables.begin(), current_tree_tables.end(), primary_cond.lhs_col.tab_name) != current_tree_tables.end()) ? primary_cond.rhs_col : primary_cond.lhs_col;
+
+                double current_cost = -1.0;
+                PlanTag current_tag = T_NestLoop;
+
+                if (inner_scan_plan && is_index_prefix_usable(sm_manager_->db_.get_table(inner_scan_plan->tab_name_), inner_join_key.col_name)) {
+                    current_cost = current_join_tree->cost + current_join_tree->cardinality * (log2(next_plan->cardinality > 1.0 ? next_plan->cardinality : 2.0) + 1);
+                    current_tag = T_IndexNestLoop;
+                } else {
+                    current_cost = current_join_tree->cost + current_join_tree->cardinality * next_plan->cost;
+                    current_tag = T_NestLoop;
+                }
+
+                if (min_join_cost < 0 || current_cost < min_join_cost) {
+                    min_join_cost = current_cost;
+                    best_plan_idx = i;
+                    best_join_tag = current_tag;
+                    swap_order = false;
+                }
+            }
+            
+            // Order 2: next_plan (outer) ⋈ current_tree (inner)
+            if (current_tree_tables.size() == 1) { // 只有当 current_tree 是单表时，才考虑交换顺序
+                auto inner_scan_plan = std::dynamic_pointer_cast<ScanPlan>(current_join_tree);
+                const auto& inner_join_key = (std::find(current_tree_tables.begin(), current_tree_tables.end(), primary_cond.lhs_col.tab_name) != current_tree_tables.end()) ? primary_cond.lhs_col : primary_cond.rhs_col;
+                
+                double current_cost = -1.0;
+                PlanTag current_tag = T_NestLoop;
+                
+                if (inner_scan_plan && is_index_prefix_usable(sm_manager_->db_.get_table(inner_scan_plan->tab_name_), inner_join_key.col_name)) {
+                    current_cost = next_plan->cost + next_plan->cardinality * (log2(current_join_tree->cardinality > 1.0 ? current_join_tree->cardinality : 2.0) + 1);
+                    current_tag = T_IndexNestLoop;
+                } else {
+                    current_cost = next_plan->cost + next_plan->cardinality * current_join_tree->cost;
+                    current_tag = T_NestLoop;
+                }
+
+                if (min_join_cost < 0 || current_cost < min_join_cost) {
+                    min_join_cost = current_cost;
+                    best_plan_idx = i;
+                    best_join_tag = current_tag;
+                    swap_order = true;
+                }
+            }
+        }
+
+        if (best_plan_idx == -1) {
+            best_plan_idx = 0;
+            best_join_tag = T_NestLoop;
+            min_join_cost = current_join_tree->cost + current_join_tree->cardinality * base_plans[best_plan_idx]->cost;
+            swap_order = false;
+        }
+
+        std::shared_ptr<Plan> next_plan_to_join = std::move(base_plans[best_plan_idx]);
+        base_plans.erase(base_plans.begin() + best_plan_idx);
+
+        std::shared_ptr<Plan> outer = swap_order ? next_plan_to_join : current_join_tree;
+        std::shared_ptr<Plan> inner = swap_order ? current_join_tree : next_plan_to_join;
+
+        std::vector<Condition> current_join_related_conds;
+        std::vector<std::string> outer_tables, inner_tables;
+        get_plan_tables(outer.get(), outer_tables);
+        get_plan_tables(inner.get(), inner_tables);
+
+        auto it = join_conds.begin();
+        while (it != join_conds.end()) {
+            bool is_resolved = false;
+            
+            if (it->is_rhs_val) {
+                if (best_join_tag == T_IndexNestLoop && (std::find(inner_tables.begin(), inner_tables.end(), it->lhs_col.tab_name) != inner_tables.end())) {
+                    is_resolved = true;
+                }
+            } else {
+                bool lhs_in_outer = std::find(outer_tables.begin(), outer_tables.end(), it->lhs_col.tab_name) != outer_tables.end();
+                bool rhs_in_inner = std::find(inner_tables.begin(), inner_tables.end(), it->rhs_col.tab_name) != inner_tables.end();
+                bool lhs_in_inner = std::find(inner_tables.begin(), inner_tables.end(), it->lhs_col.tab_name) != inner_tables.end();
+                bool rhs_in_outer = std::find(outer_tables.begin(), outer_tables.end(), it->rhs_col.tab_name) != outer_tables.end();
+
+                if ((lhs_in_outer && rhs_in_inner) || (lhs_in_inner && rhs_in_outer)) {
+                    is_resolved = true;
+                }
+            }
+            
+            if (is_resolved) {
+                current_join_related_conds.push_back(std::move(*it));
+                it = join_conds.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
+        auto new_join_plan = std::make_shared<JoinPlan>(best_join_tag, outer, inner, current_join_related_conds);
+        new_join_plan->cost = min_join_cost;
+
+        if (!current_join_related_conds.empty()) {
+            double selectivity = 1.0;
+            for(const auto& cond : current_join_related_conds) {
+                 if (cond.is_rhs_val) {
+                    int n_distinct = sm_manager_->get_col_ndistinct(cond.lhs_col.tab_name, cond.lhs_col.col_name);
+                    if (n_distinct > 0) { selectivity *= (1.0 / n_distinct); } else { selectivity *= 0.1; }
+                 } else {
+                    int lhs_ndistinct = sm_manager_->get_col_ndistinct(cond.lhs_col.tab_name, cond.lhs_col.col_name);
+                    int rhs_ndistinct = sm_manager_->get_col_ndistinct(cond.rhs_col.tab_name, cond.rhs_col.col_name);
+                    if (lhs_ndistinct > 0 && rhs_ndistinct > 0) { selectivity *= (1.0 / std::max(lhs_ndistinct, rhs_ndistinct)); } else { selectivity *= 0.1; }
+                 }
+            }
+            new_join_plan->cardinality = outer->cardinality * inner->cardinality * selectivity;
+        } else {
+            new_join_plan->cardinality = outer->cardinality * inner->cardinality;
+        }
+        if (new_join_plan->cardinality < 1.0) new_join_plan->cardinality = 1.0;
+
+        current_join_tree = new_join_plan;
+    }
+
+    return current_join_tree;
 }
 
 std::shared_ptr<Plan> Planner::make_one_rel(std::shared_ptr<Query> query) {
@@ -767,12 +1045,9 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
         // 生成表扫描方式
         std::shared_ptr<Plan> table_scan_executors;
         // 只有一张表，不需要进行物理优化了
-        // int index_no = get_indexNo(x->tab_name, query->conds);
         std::vector<std::string> index_col_names;
         std::vector<Condition> left_cols;
         bool index_exist = get_index_cols_left(x->tab_name, query->conds, index_col_names, left_cols);
-        // bool index_exist = get_index_cols(x->tab_name, query->conds, index_col_names);
-
         if (index_exist == false) {  // 该表没有索引
             index_col_names.clear();
             table_scan_executors =
@@ -789,12 +1064,9 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
         // 生成表扫描方式
         std::shared_ptr<Plan> table_scan_executors;
         // 只有一张表，不需要进行物理优化了
-        // int index_no = get_indexNo(x->tab_name, query->conds);
         std::vector<std::string> index_col_names;
         std::vector<Condition> left_cols;
         bool index_exist = get_index_cols_left(x->tab_name, query->conds, index_col_names, left_cols);
-        // bool index_exist = get_index_cols(x->tab_name, query->conds, index_col_names);
-
         if (index_exist == false) {  // 该表没有索引
             index_col_names.clear();
             table_scan_executors =
@@ -803,9 +1075,6 @@ std::shared_ptr<Plan> Planner::do_planner(std::shared_ptr<Query> query, Context 
             table_scan_executors =
                 std::make_shared<ScanPlan>(T_IndexScan, sm_manager_, x->tab_name, left_cols, index_col_names);
         }
-        // plannerRoot = std::make_shared<DMLPlan>(T_Update, table_scan_executors, x->tab_name,
-        //                                         std::vector<Value>(), query->conds,
-        //                                         query->set_clauses);
         plannerRoot = std::make_shared<DMLPlan>(T_Update, table_scan_executors, x->tab_name,
                                                 std::vector<Value>(), query->conds,
                                                 x->set_clauses);
@@ -862,4 +1131,68 @@ CompOp Planner::convert_sv_comp_op(ast::SvCompOp op) {
         {ast::SV_OP_GE, OP_GE},
     };
     return m.at(op);
+}
+
+void Planner::print_plan(const std::shared_ptr<Plan>& plan, int indent) {
+    if (!plan) return;
+    std::string indent_str(indent * 2, ' '); // 缩进
+    std::cout << indent_str;
+
+    switch(plan->tag) {
+        case T_SeqScan: {
+            auto p = std::dynamic_pointer_cast<ScanPlan>(plan);
+            std::cout << "-> SeqScan on " << p->tab_name_ << " (cost=" << p->cost << ", card=" << p->cardinality << ")" << std::endl;
+            break;
+        }
+        case T_IndexScan: {
+            auto p = std::dynamic_pointer_cast<ScanPlan>(plan);
+            std::cout << "-> IndexScan on " << p->tab_name_ << " (cost=" << p->cost << ", card=" << p->cardinality << ")" << std::endl;
+            break;
+        }
+        case T_NestLoop: {
+            auto p = std::dynamic_pointer_cast<JoinPlan>(plan);
+            std::cout << "-> NestedLoopJoin (cost=" << p->cost << ", card=" << p->cardinality << ")" << std::endl;
+            print_plan(p->left_, indent + 1);
+            print_plan(p->right_, indent + 1);
+            break;
+        }
+        case T_IndexNestLoop: {
+            auto p = std::dynamic_pointer_cast<JoinPlan>(plan);
+            std::cout << "-> IndexNestedLoopJoin (cost=" << p->cost << ", card=" << p->cardinality << ")" << std::endl;
+            print_plan(p->left_, indent + 1);
+            print_plan(p->right_, indent + 1);
+            break;
+        }
+        case T_Projection: {
+            auto p = std::dynamic_pointer_cast<ProjectionPlan>(plan);
+            std::cout << "-> Projection" << std::endl;
+            print_plan(p->get_subplan(), indent + 1);
+            break;
+        }
+        case T_Sort: {
+            auto p = std::dynamic_pointer_cast<SortPlan>(plan);
+            std::cout << "-> Sort" << std::endl;
+            print_plan(p->subplan_, indent + 1);
+            break;
+        }
+        case T_Limit: {
+            auto p = std::dynamic_pointer_cast<LimitPlan>(plan);
+            std::cout << "-> Limit" << std::endl;
+            print_plan(p->get_subplan(), indent + 1);
+            break;
+        }
+        case T_Aggregation: {
+            auto p = std::dynamic_pointer_cast<AggPlan>(plan);
+            std::cout << "-> Aggregation" << std::endl;
+            print_plan(p->get_subplan(), indent + 1);
+            break;
+        }
+        default:
+            std::cout << "-> Other Plan Node (Tag: " << plan->tag << ")" << std::endl;
+            // 尝试打印子计划（如果存在）
+            if (plan->get_subplan()) {
+                print_plan(plan->get_subplan(), indent + 1);
+            }
+            break;
+    }
 }

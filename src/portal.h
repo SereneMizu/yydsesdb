@@ -27,6 +27,7 @@ See the Mulan PSL v2 for more details. */
 #include "execution/executor_semi_join.h"
 #include "execution/executor_seq_scan.h"
 #include "execution/executor_update.h"
+#include "execution/executor_index_nestedloop_join.h"
 #include "optimizer/plan.h"
 
 typedef enum portalTag {
@@ -180,23 +181,30 @@ class Portal {
             }
         } else if (auto x = std::dynamic_pointer_cast<JoinPlan>(plan)) 
         {
-
-            std::unique_ptr<AbstractExecutor> left = convert_plan_executor(x->left_, context);
-            std::unique_ptr<AbstractExecutor> right = convert_plan_executor(x->right_, context);
-            std::unique_ptr<AbstractExecutor> join;
-            if (x->type == SEMI_JOIN) {
-                join = std::make_unique<SemiJoinExecutor>(
-                    std::move(left),
-                    std::move(right), std::move(x->conds_));
-            } else {
-                join = std::make_unique<NestedLoopJoinExecutor>(
-                    std::move(left),
-                    std::move(right), std::move(x->conds_));
+            // 检查Join类型
+            switch (x->tag) {
+                case T_NestLoop: {
+                    auto left = convert_plan_executor(x->left_, context);
+                    auto right = convert_plan_executor(x->right_, context);
+                    return std::make_unique<NestedLoopJoinExecutor>(std::move(left), std::move(right), std::move(x->conds_));
+                }
+                case T_IndexNestLoop: {
+                    auto left = convert_plan_executor(x->left_, context);
+                    // 右边不是一个执行器，而是一个ScanPlan，我们从中提取表名
+                    auto right_scan_plan = std::dynamic_pointer_cast<ScanPlan>(x->right_);
+                    if (!right_scan_plan) {
+                        throw InternalError("Right child of INLJ must be a ScanPlan");
+                    }
+                    return std::make_unique<IndexNestedLoopJoinExecutor>(std::move(left), right_scan_plan->tab_name_, std::move(x->conds_), sm_manager_, context);
+                }
+                case T_SemiJoin: {
+                    auto left = convert_plan_executor(x->left_, context);
+                    auto right = convert_plan_executor(x->right_, context);
+                    return std::make_unique<SemiJoinExecutor>(std::move(left), std::move(right), std::move(x->conds_));
+                }
+                default:
+                    throw InternalError("Unsupported join plan tag");
             }
-            // join = std::make_unique<SemiJoinExecutor>(
-            //     std::move(left),
-            //     std::move(right), std::move(x->conds_));
-            return join;
         } 
         else if (auto x = std::dynamic_pointer_cast<SortPlan>(plan)) 
         {    

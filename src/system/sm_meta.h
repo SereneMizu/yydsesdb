@@ -29,14 +29,20 @@ struct ColMeta {
     bool index;             /** unused */
     std::string ailas;      // 别名
 
+    // 该列不同值的数量
+    int num_distinct = 0; 
+
     friend std::ostream &operator<<(std::ostream &os, const ColMeta &col) {
         // ColMeta中有各个基本类型的变量，然后调用重载的这些变量的操作符<<（具体实现逻辑在defs.h）
+        // return os << col.tab_name << ' ' << col.name << ' ' << col.type << ' ' << col.len << ' ' << col.offset << ' '
+        //           << col.index;
         return os << col.tab_name << ' ' << col.name << ' ' << col.type << ' ' << col.len << ' ' << col.offset << ' '
-                  << col.index;
+                  << col.index << ' ' << col.num_distinct;
     }
 
     friend std::istream &operator>>(std::istream &is, ColMeta &col) {
-        return is >> col.tab_name >> col.name >> col.type >> col.len >> col.offset >> col.index;
+        // return is >> col.tab_name >> col.name >> col.type >> col.len >> col.offset >> col.index;
+        return is >> col.tab_name >> col.name >> col.type >> col.len >> col.offset >> col.index >> col.num_distinct;
     }
 };
 
@@ -71,8 +77,10 @@ struct TabMeta {
     std::string name;                   // 表名称
     std::vector<ColMeta> cols;          // 表包含的字段
     std::vector<IndexMeta> indexes;     // 表上建立的索引
+    int num_rows;                 // 缓存表的总行数
 
-    TabMeta(){}
+    // TabMeta(){}
+    TabMeta() : num_rows(0) {}
 
     TabMeta(const TabMeta &other) {
         name = other.name;
@@ -142,6 +150,7 @@ struct TabMeta {
         for (auto &index : tab.indexes) {
             os << index << "\n";
         }
+        os << tab.num_rows << "\n";
         return os;
     }
 
@@ -159,6 +168,7 @@ struct TabMeta {
             is >> index;
             tab.indexes.push_back(index);
         }
+        is >> tab.num_rows;
         return is;
     }
 };

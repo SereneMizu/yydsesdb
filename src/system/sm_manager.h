@@ -50,6 +50,10 @@ class SmManager {
 
     int get_table_cardinality(const std::string& tab_name);
 
+    int get_col_ndistinct(const std::string& tab_name, const std::string& col_name);
+    
+    void update_table_statistics(const std::string& tab_name);
+
     BufferPoolManager* get_bpm() {
         return buffer_pool_manager_;
     }
@@ -96,5 +100,4 @@ class SmManager {
 
 private:
     bool is_load = false;  // 标识是否正在进行数据加载
-
 };

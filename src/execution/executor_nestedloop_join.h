@@ -26,6 +26,32 @@ private:
     std::vector<Condition> fed_conds_; // join条件
     bool isend;
 
+    bool judgeOperator(int change, Condition cond) {
+        bool result = false;
+        switch (cond.op) {
+            case OP_EQ: result = (change == 0); break;
+            case OP_NE: result = (change != 0); break;
+            case OP_LT: result = (change < 0); break;
+            case OP_GT: result = (change > 0); break;
+            case OP_LE: result = (change <= 0); break;
+            case OP_GE: result = (change >= 0); break;
+        }
+        return result;
+    }
+
+    bool mainJudge(Condition &cond, RmRecord *leftRecord, RmRecord *rightRecord)
+    {
+        auto leftCol = cond.lhs_col;
+        auto leftColMeta = get_col(left_->cols(), leftCol);
+        auto rightCol = cond.rhs_col;
+        auto rightColMeta = get_col(right_->cols(), rightCol);
+        int length = leftColMeta->len;
+        char *leftValue = leftRecord->data + leftColMeta->offset;
+        char *rightValue = rightRecord->data + rightColMeta->offset;
+        ColType type = rightColMeta->type;
+        int change = ix_compare(leftValue, rightValue, type, length);
+        return judgeOperator(change, cond);
+    }
 public:
     NestedLoopJoinExecutor(std::unique_ptr<AbstractExecutor> left, std::unique_ptr<AbstractExecutor> right,
                            std::vector<Condition> conds)
@@ -39,7 +65,6 @@ public:
         {
             col.offset += left_->tupleLen();
         }
-
         cols_.insert(cols_.end(), right_cols.begin(), right_cols.end());
         isend = false;
         fed_conds_ = std::move(conds);
@@ -94,92 +119,20 @@ public:
         isend = true;
         return;
     }
-    bool mainJudge(Condition &cond, RmRecord *leftRecord, RmRecord *rightRecord)
-    {
-        auto leftCol = cond.lhs_col;
-        auto leftColMeta = get_col(left_->cols(), leftCol);
-        auto rightCol = cond.rhs_col;
-        auto rightColMeta = get_col(right_->cols(), rightCol);
-        int length = leftColMeta->len;
-        char *leftValue = leftRecord->data + leftColMeta->offset;
-        char *rightValue = rightRecord->data + rightColMeta->offset;
-        ColType type = rightColMeta->type;
-        int change = ix_compare(leftValue, rightValue, type, length);
-        return judgeOperator(change, cond);
-    }
-    bool judgeOperator(int change, Condition cond)
-    {
-        bool result = false;
-        switch (cond.op)
-        {
-        case OP_NE:
-        {
-            if (change != 0)
-            {
-                result = true;
-            }
-            break;
-        }
-        case OP_LT:
-        {
-            if (change == -1)
-            {
-                result = true;
-            }
-            break;
-        }
-        case OP_GT:
-        {
-            if (change == 1)
-            {
-                result = true;
-            }
-            break;
-        }
-        case OP_LE:
-        {
-            if (change != 1)
-            {
-                result = true;
-            }
-            break;
-        }
-        case OP_GE:
-        {
-            if (change != -1)
-            {
-                result = true;
-            }
-            break;
-        }
-        case OP_EQ:
-        {
-            if (change == 0)
-            {
-                result = true;
-            }
-            break;
-        }
-        }
-        return result;
-    }
     std::unique_ptr<RmRecord> Next() override
     {
         auto leftRecord = left_->Next();
         auto rightRecord = right_->Next();
+        if (leftRecord == nullptr || rightRecord == nullptr) {
+            isend = true;
+            return nullptr;
+        }
         auto curRecord = std::make_unique<RmRecord>(len_);
         memcpy(curRecord->data, leftRecord->data, leftRecord->size);
         memcpy(curRecord->data + leftRecord->size, rightRecord->data, rightRecord->size);
         return curRecord;
     }
-
     Rid &rid() override { return _abstract_rid; }
-    bool is_end() const override
-    {
-        return isend;
-    };
-    const std::vector<ColMeta> &cols() const
-    {
-        return cols_;
-    };
+    bool is_end() const override { return isend; };
+    const std::vector<ColMeta> &cols() const { return cols_; };
 };

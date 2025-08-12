@@ -22,6 +22,14 @@ See the Mulan PSL v2 for more details. */
 #include "parser/ast.h"
 #include "system/sm_meta.h"
 
+// #define DEBUGLOG_ON 
+
+#ifdef DEBUGLOG_ON
+    #define LOG_DEBUG(msg) std::cout << "[DEBUG] (" << __FILE__ << ":" << __LINE__ << ") " << msg << std::endl
+#else
+    #define LOG_DEBUG(msg)
+#endif
+
 constexpr std::size_t FNV_OFFSET_BASIS = 14695981039346656037ULL;
 constexpr std::size_t FNV_PRIME = 1099511628211ULL;
 
@@ -202,6 +210,19 @@ struct Value {
             throw InternalError("Unknown type Error");
         }
         return false;
+    }
+
+    std::string to_string() const {
+        switch (type) {
+            case TYPE_INT:
+                return std::to_string(int_val);
+            case TYPE_FLOAT:
+                return std::to_string(float_val);
+            case TYPE_STRING:
+                return "'" + str_val + "'";
+            default:
+                return "NULL";
+        }
     }
 };
 

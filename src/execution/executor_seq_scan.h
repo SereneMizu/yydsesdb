@@ -45,6 +45,18 @@ class SeqScanExecutor : public AbstractExecutor {
 
         fed_conds_ = conds_;
     }
+    bool judgeOperator(int change, Condition cond) {
+        bool result = false;
+        switch (cond.op) {
+            case OP_EQ: result = (change == 0); break;
+            case OP_NE: result = (change != 0); break;
+            case OP_LT: result = (change < 0); break;
+            case OP_GT: result = (change > 0); break;
+            case OP_LE: result = (change <= 0); break;
+            case OP_GE: result = (change >= 0); break;
+        }
+        return result;
+    }
     bool mainJudge(Condition &cond, RmRecord *aim) {
         ColType type;
         auto leftCol = cond.lhs_col;
@@ -108,61 +120,9 @@ class SeqScanExecutor : public AbstractExecutor {
             scan_->next();
         }
     }
-    std::unique_ptr<RmRecord> Next() override {
-        return fh_->get_record(rid_, context_);
-    }
-    size_t tupleLen() const {
-        return len_;
-    };
-    Rid &rid() override {
-        return rid_;
-    }
-    bool judgeOperator(int change, Condition cond) {
-        bool result = false;
-        switch (cond.op) {
-            case OP_NE: {
-                if (change != 0) {
-                    result = true;
-                }
-                break;
-            }
-            case OP_LT: {
-                if (change == -1) {
-                    result = true;
-                }
-                break;
-            }
-            case OP_GT: {
-                if (change == 1) {
-                    result = true;
-                }
-                break;
-            }
-            case OP_LE: {
-                if (change != 1) {
-                    result = true;
-                }
-                break;
-            }
-            case OP_GE: {
-                if (change != -1) {
-                    result = true;
-                }
-                break;
-            }
-            case OP_EQ: {
-                if (change == 0) {
-                    result = true;
-                }
-                break;
-            }
-        }
-        return result;
-    }
-    bool is_end() const override {
-        return scan_->is_end();
-    };
-    const std::vector<ColMeta> &cols() const {
-        return cols_;
-    };
+    std::unique_ptr<RmRecord> Next() override { return fh_->get_record(rid_, context_); }
+    size_t tupleLen() const { return len_; };
+    Rid &rid() override { return rid_; }
+    bool is_end() const override { return scan_->is_end(); };
+    const std::vector<ColMeta> &cols() const { return cols_; };
 };

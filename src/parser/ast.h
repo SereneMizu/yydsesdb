@@ -251,14 +251,6 @@ struct Col : public Expr {
     }
 };
 
-// struct SetClause : public TreeNode {
-//     std::string col_name;
-//     std::shared_ptr<Value> val;
-
-//     SetClause(std::string col_name_, std::shared_ptr<Value> val_)
-//         : col_name(std::move(col_name_)), val(std::move(val_)) {
-//     }
-// };
 struct SetClause : public TreeNode {
     std::string col_name;
     std::shared_ptr<Expr> val;
