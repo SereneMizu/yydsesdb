@@ -172,35 +172,8 @@ class UpdateExecutor : public AbstractExecutor {
                 auto &indexHandler = sm_manager_->ihs_.at(
                     sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
                 int length = indexItem.col_tot_len;
-                char new_key[length];
-                char *p = new_key;
-                for (int i = 0; i < indexItem.col_num; i++) {
-                    const char *move = newItem.get() + indexItem.cols[i].offset;
-                    memcpy(p, move, indexItem.cols[i].len);
-                    p += indexItem.cols[i].len;
-                }
-
-                std::vector<Rid> exists;
-                if (indexHandler->get_value(new_key, &exists, context_->txn_)) {
-                    bool conflict = false;
-                    for (auto &rid : exists) {
-                        if (!(rid == it)) {
-                            // 检查对应记录的可见性
-                            auto existing_record = fh_->get_record(rid, context_);
-                            if (existing_record != nullptr) {
-                                conflict = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (conflict) {
-                        throw RMDBError("index is exist");
-                    }
-                }
-            }
-            for (auto &indexItem : tab_.indexes) {
-                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-                int length = indexItem.col_tot_len;
+                
+                // 构建旧索引键
                 char old_key[length];
                 char *p = old_key;
                 for (int i = 0; i < indexItem.col_num; i++) {
@@ -208,19 +181,41 @@ class UpdateExecutor : public AbstractExecutor {
                     memcpy(p, move, indexItem.cols[i].len);
                     p += indexItem.cols[i].len;
                 }
-                indexHandler->delete_entry(old_key, context_->txn_);
-            }
-            for (auto &indexItem : tab_.indexes) {
-                auto &indexHandler = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(tab_name_, indexItem.cols));
-                int length = indexItem.col_tot_len;
+                
+                // 构建新索引键
                 char new_key[length];
-                char *p = new_key;
+                p = new_key;
                 for (int i = 0; i < indexItem.col_num; i++) {
                     const char *move = newItem.get() + indexItem.cols[i].offset;
                     memcpy(p, move, indexItem.cols[i].len);
                     p += indexItem.cols[i].len;
                 }
-                indexHandler->insert_entry(new_key, it, context_->txn_);
+                
+                // 只有当新旧索引键不一致时才需要更新索引
+                if (memcmp(old_key, new_key, length) != 0) {
+                    // 检查新索引键是否已存在
+                    std::vector<Rid> exists;
+                    if (indexHandler->get_value(new_key, &exists, context_->txn_)) {
+                        bool conflict = false;
+                        for (auto &rid : exists) {
+                            if (!(rid == it)) {
+                                // 检查对应记录的可见性
+                                auto existing_record = fh_->get_record(rid, context_);
+                                if (existing_record != nullptr) {
+                                    conflict = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (conflict) {
+                            throw RMDBError("index is exist");
+                        }
+                    }
+                    
+                    // 删除旧索引键并插入新索引键
+                    indexHandler->delete_entry(old_key, context_->txn_);
+                    indexHandler->insert_entry(new_key, it, context_->txn_);
+                }
             }
             fh_->update_record(it, newItem.get(), context_);
             // 事务
