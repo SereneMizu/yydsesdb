@@ -191,30 +191,35 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     }
 
     // 第二步：清理版本链，移除该事务创建的未提交版本
+    // 遍历所有版本信息，查找属于当前事务的未提交版本并进行清理
     std::shared_lock<std::shared_mutex> version_guard(version_info_mutex_);
     for (auto& [page_id, page_version_info] : version_info_) {
         std::unique_lock<std::shared_mutex> page_guard(page_version_info->mutex_);
         auto iter = page_version_info->prev_version_.begin();
         while (iter != page_version_info->prev_version_.end()) {
             auto& version_link = iter->second;
-            if (version_link.prev_.IsValid() &&
+            
+            // 检查版本链头部是否属于当前事务且处于未提交状态
+            if (version_link.prev_.IsValid() && 
                 version_link.prev_.prev_txn_ == txn->get_transaction_id() &&
                 version_link.in_progress_) {
-                // 对于该事务创建的未提交版本，需要清理版本链
+                
+                // 获取该版本的UndoLog
                 auto undo_log_opt = GetUndoLogOptional(version_link.prev_);
                 if (undo_log_opt.has_value()) {
                     auto& undo_log = undo_log_opt.value();
+                    
+                    // 恢复到前一个版本
                     if (undo_log.prev_version_.IsValid()) {
-                        // 恢复到前一个版本
                         version_link.prev_ = undo_log.prev_version_;
                         version_link.in_progress_ = false;
                         ++iter;
                     } else {
-                        // 没有前一个版本，移除版本链
+                        // 没有前一个版本，移除整个版本链条目
                         iter = page_version_info->prev_version_.erase(iter);
                     }
                 } else {
-                    // 无法获取撤销日志，直接移除版本链
+                    // 无法获取UndoLog，直接移除版本链条目
                     iter = page_version_info->prev_version_.erase(iter);
                 }
             } else {
