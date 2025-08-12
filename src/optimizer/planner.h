@@ -28,6 +28,16 @@ See the Mulan PSL v2 for more details. */
 
 class ExplainPlanNode;
 
+// 检查给定的列名是否是表上某个索引的前缀
+inline bool is_index_prefix_usable(const TabMeta& table_meta, const std::string& col_name) {
+    for (const auto& index : table_meta.indexes) {
+        if (!index.cols.empty() && index.cols[0].name == col_name) {
+            return true;
+        }
+    }
+    return false;
+}
+
 class Planner {
    private:
     SmManager* sm_manager_;
@@ -50,6 +60,8 @@ class Planner {
         : sm_manager_(sm_manager) {
     }
 
+    void print_plan(const std::shared_ptr<Plan>& plan, int indent = 0);
+    
     std::unique_ptr<ExplainPlanNode> CreateExplainPlan(const ast::SelectStmt& ast);
 
     std::shared_ptr<Plan> do_planner(std::shared_ptr<Query> query, Context* context);
@@ -63,7 +75,12 @@ class Planner {
     }
 
    private:
+    std::shared_ptr<Plan> find_best_join_order(std::vector<std::shared_ptr<Plan>>& base_plans, std::vector<Condition>& join_conds);
+ 
+    std::shared_ptr<Plan> create_best_scan_plan(const std::string& table_name, std::vector<Condition>& conds);
+    
     std::shared_ptr<Query> logical_optimization(std::shared_ptr<Query> query, Context* context);
+    
     std::shared_ptr<Plan> physical_optimization(std::shared_ptr<Query> query, Context* context);
 
     std::shared_ptr<Plan> make_one_rel(std::shared_ptr<Query> query);

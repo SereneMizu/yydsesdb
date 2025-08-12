@@ -93,7 +93,7 @@ public:
         tot_len_ = *reinterpret_cast<const int*>(src + offset);
         offset += sizeof(int);
         first_free_page_no_ = *reinterpret_cast<const page_id_t*>(src + offset);
-        offset += sizeof(int);
+        offset += sizeof(page_id_t);
         num_pages_ = *reinterpret_cast<const int*>(src + offset);
         offset += sizeof(int);
         root_page_ = *reinterpret_cast<const page_id_t*>(src + offset);

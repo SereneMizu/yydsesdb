@@ -55,28 +55,33 @@ class AbstractExecutor {
 
     std::vector<ColMeta>::const_iterator get_col(const std::vector<ColMeta> &rec_cols, const TabCol &target) {
         auto pos = std::find_if(rec_cols.begin(), rec_cols.end(), [&](const ColMeta &col) {
-            return col.tab_name == target.tab_name && col.name == target.col_name;
+            bool table_match = (col.tab_name == target.tab_name);
+            bool name_match = (col.name == target.col_name);
+            bool total_match = table_match && name_match;
+            return total_match;
         });
         if (pos == rec_cols.end()) {
             throw ColumnNotFoundError(target.tab_name + '.' + target.col_name);
         }
         return pos;
     }
- 
+
     std::vector<ColMeta>::const_iterator get_agg_col(const std::vector<ColMeta> &rec_cols, const TabCol &target) {
-      auto pos = std::find_if(rec_cols.begin(), rec_cols.end(), [&](const ColMeta &col) {
-        return col.tab_name == target.tab_name && col.name == target.col_name && col.ailas == target.alias;
-      });
-      if (pos == rec_cols.end()) {
-        throw ColumnNotFoundError(target.tab_name + '.' + target.col_name);
-      }
-      return pos;
+        auto pos = std::find_if(rec_cols.begin(), rec_cols.end(), [&](const ColMeta &col) {
+            bool table_match = (col.tab_name == target.tab_name);
+            bool name_match = (col.name == target.col_name);
+            bool alias_match = (col.ailas == target.alias);
+            bool total_match = table_match && name_match && alias_match;
+            return total_match;
+        });
+        if (pos == rec_cols.end()) {
+            throw ColumnNotFoundError(target.tab_name + '.' + target.col_name);
+        }
+        return pos;
     }
 
     bool Compare(const Condition &cond, const ColMeta &leftCol, ColType left_t, char *left,
                     ColType right_t, char *right) {
-        // int cmp = 0;
-        // bool res = false;
         int cmp;
         bool res;
         if (left_t != right_t) {

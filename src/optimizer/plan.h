@@ -49,12 +49,15 @@ typedef enum PlanTag {
     T_LOADDATA,
     T_WRITE_OUTPUT,
     T_Limit,
+    T_IndexNestLoop,
 } PlanTag;
 
 // 查询执行计划
 class Plan {
    public:
     PlanTag tag;
+    double cardinality = 0.0; 
+    double cost = 0.0;
     virtual ~Plan() = default;
 
     virtual std::shared_ptr<Plan> get_subplan() const {
