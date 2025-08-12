@@ -539,42 +539,42 @@ std::shared_ptr<Query> Planner::logical_optimization(std::shared_ptr<Query> quer
     return query;
 }
 
-std::shared_ptr<Plan> Planner::physical_optimization(std::shared_ptr<Query> query, Context *context) {
-    std::shared_ptr<Plan> plan = make_one_rel(query);
-
-    // 其他物理优化
-
-    // 处理orderby
-    plan = generate_sort_plan(query, std::move(plan));
-
-    return plan;
-}
-
 // std::shared_ptr<Plan> Planner::physical_optimization(std::shared_ptr<Query> query, Context *context) {
-//     std::shared_ptr<Plan> plan_root;
+//     std::shared_ptr<Plan> plan = make_one_rel(query);
 
-//     // 复制一份完整的原始条件列表
-//     std::vector<Condition> all_conds = query->conds;
+//     // 其他物理优化
 
-//     std::vector<std::shared_ptr<Plan>> base_plans;
-//     for (const auto& table_name : query->tables) {
-//         std::vector<Condition> temp_conds_for_costing = all_conds;
-//         base_plans.push_back(create_best_scan_plan(table_name, temp_conds_for_costing));
-//     }
+//     // 处理orderby
+//     plan = generate_sort_plan(query, std::move(plan));
 
-//     if (query->tables.size() > 1) {
-//         plan_root = find_best_join_order(base_plans, all_conds);
-//     } 
-//     else if (!base_plans.empty()){
-//         plan_root = std::move(base_plans.front());
-//     } else {
-//         return nullptr; // 没有表的查询
-//     }
-
-//     plan_root = generate_sort_plan(query, std::move(plan_root));
-    
-//     return plan_root;
+//     return plan;
 // }
+
+std::shared_ptr<Plan> Planner::physical_optimization(std::shared_ptr<Query> query, Context *context) {
+    std::shared_ptr<Plan> plan_root;
+
+    // 复制一份完整的原始条件列表
+    std::vector<Condition> all_conds = query->conds;
+
+    std::vector<std::shared_ptr<Plan>> base_plans;
+    for (const auto& table_name : query->tables) {
+        std::vector<Condition> temp_conds_for_costing = all_conds;
+        base_plans.push_back(create_best_scan_plan(table_name, temp_conds_for_costing));
+    }
+
+    if (query->tables.size() > 1) {
+        plan_root = find_best_join_order(base_plans, all_conds);
+    } 
+    else if (!base_plans.empty()){
+        plan_root = std::move(base_plans.front());
+    } else {
+        return nullptr; // 没有表的查询
+    }
+
+    plan_root = generate_sort_plan(query, std::move(plan_root));
+    
+    return plan_root;
+}
 
 std::shared_ptr<Plan> Planner::create_best_scan_plan(const std::string& table_name, std::vector<Condition>& conds) {
     // 1. 谓词下推：找出所有只作用于当前表的过滤条件
