@@ -472,7 +472,26 @@ void TransactionManager::GarbageCollection() {
     // 注意：CleanupVersionChains 必须在从 txn_map 移除事务之前调用，
     // 因为它可能需要访问事务的 UndoLog。
     CleanupVersionChains(gced_txn_ids);
+    {
+        for (auto* txn : txns_to_delete) {
+            auto write_set = txn->get_delete_write_set();
+            while (!(write_set->empty())) {
+                // 在MV2PL模式下，写操作在执行时已经生效，这里只需要清理write_set
+                WriteRecord* write_record = write_set->front();
+                switch (write_record->GetWriteType()) {
+                    case WType::DELETE_TUPLE:
+                        PerformPhysicalDeletion(write_record);
+                        break;
+                    default:
+                        delete write_record;  // 释放WriteRecord对象内存
 
+                        break;
+                }
+
+                write_set->pop_front();
+            }
+        }
+    }
     // 从事务表中移除事务元数据
     {
         std::unique_lock<std::mutex> lock(latch_);

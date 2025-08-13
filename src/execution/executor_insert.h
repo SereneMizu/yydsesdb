@@ -40,9 +40,9 @@ class InsertExecutor : public AbstractExecutor {
 
     std::unique_ptr<RmRecord> Next() override {
         // MV2PL模式：先获取表级意向排他锁
-        if (!context_->lock_mgr_->lock_intention_exclusive_on_table(context_->txn_, fh_->GetFd())) {
-            throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-        }
+        // if (!context_->lock_mgr_->lock_intention_exclusive_on_table(context_->txn_, fh_->GetFd())) {
+        //     throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+        // }
 
         // Make record buffer
         RmRecord rec(fh_->get_file_hdr().record_size);

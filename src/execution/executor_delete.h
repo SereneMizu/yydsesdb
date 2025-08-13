@@ -39,9 +39,9 @@ class DeleteExecutor : public AbstractExecutor {
 
     std::unique_ptr<RmRecord> Next() override {
         // In both 2PL and MV2PL, we lock the entire table for delete operations to prevent phantom reads.
-        if (!context_->lock_mgr_->lock_intention_exclusive_on_table(context_->txn_, fh_->GetFd())) {
-            throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-        }
+        // if (!context_->lock_mgr_->lock_intention_exclusive_on_table(context_->txn_, fh_->GetFd())) {
+        //     throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+        // }
 
         // MV2PL模式：对每个要删除的记录申请行级排他锁
         for (auto it : rids_) {

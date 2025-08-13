@@ -189,7 +189,6 @@ class TransactionManager {
          */
         std::unordered_map<slot_offset_t, VersionUndoLink> prev_version_;
     };
-
     /** 保护版本信息 */
     std::shared_mutex version_info_mutex_;
     /** 存储表堆中每个元组的先前版本。 */
