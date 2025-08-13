@@ -176,6 +176,12 @@ public:
     {
         auto leftRecord = left_->Next();
         auto rightRecord = right_->Next();
+        
+        // 检查左表和右表记录是否为空
+        if (leftRecord == nullptr || rightRecord == nullptr) {
+            return nullptr;
+        }
+        
         auto curRecord = std::make_unique<RmRecord>(len_);
         memcpy(curRecord->data, leftRecord->data, leftRecord->size);
         memcpy(curRecord->data + leftRecord->size, rightRecord->data, rightRecord->size);
