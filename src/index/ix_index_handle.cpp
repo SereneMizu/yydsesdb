@@ -243,12 +243,12 @@ std::pair<IxNodeHandle *, bool> IxIndexHandle::find_leaf_page(const char *key, O
     // 1. 获取根节点
     // 2. 从根节点开始不断向下查找目标key
     // 3. 找到包含该key值的叶子结点停止查找，并返回叶子节点
-    
+
     // 检查索引是否为空
     if (file_hdr_->root_page_ == IX_NO_PAGE) {
         return std::make_pair(nullptr, false);
     }
-    
+
     bool root_is_latch = true;
     auto CurrentPageNumber = file_hdr_->root_page_;
     auto CurrentNodeHandler = fetch_node(CurrentPageNumber);
@@ -388,7 +388,7 @@ page_id_t IxIndexHandle::insert_entry(const char *key, const Rid &value, Transac
     std::scoped_lock latch(root_latch_);
 
     auto leafNode = find_leaf_page(key, Operation::INSERT, transaction).first;
-    
+
     // 如果索引为空，创建第一个根节点
     if (leafNode == nullptr) {
         leafNode = create_node();

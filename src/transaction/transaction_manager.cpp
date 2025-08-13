@@ -16,6 +16,7 @@ See the Mulan PSL v2 for more details. */
 
 #include "record/rm_file_handle.h"
 #include "system/sm_manager.h"
+#include "transaction/txn_defs.h"
 
 std::unordered_map<txn_id_t, Transaction*> TransactionManager::txn_map = {};
 
@@ -72,10 +73,16 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // 4. 把事务日志刷入磁盘中
     // 5. 更新事务状态
     // 如果需要支持MVCC请在上述过程中添加代码
+    bool is_pure_insert = true;
+
     auto write_set = txn->get_write_set();
     while (!(write_set->empty())) {
         // 在MV2PL模式下，写操作在执行时已经生效，这里只需要清理write_set
         WriteRecord* write_record = write_set->front();
+        if (write_record->GetWriteType() != WType::INSERT_TUPLE) {
+            is_pure_insert = false;
+        }
+
         write_set->pop_front();
         delete write_record;  // 释放WriteRecord对象内存
     }
@@ -127,8 +134,8 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     RemoveActiveTxn(txn->get_transaction_id());
 
     // 增加commit计数器，每100次commit触发一次垃圾回收
-    int current_commit_count = commit_count_.fetch_add(1) + 1;
-    if (current_commit_count % GC_TRIGGER_THRESHOLD == 0) {
+    // int current_commit_count = commit_count_.fetch_add(1) + 1;
+    if (!is_pure_insert) {
         GarbageCollection();
     }
 }
@@ -148,7 +155,7 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     // 如果需要支持MVCC请在上述过程中添加代码
 
     // 第一步：使用WriteRecord回滚所有记录操作
-
+    bool is_pure_insert = true;
     // 回滚记录写操作 - 使用WriteRecord进行物理回滚
     auto write_set = txn->get_write_set();
     while (!write_set->empty()) {
@@ -165,11 +172,13 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
             case WType::DELETE_TUPLE: {
                 // 回滚删除：清理undolog之后自动可见，即回退删除操作
                 // fh->insert_record(write_record->GetRid(), write_record_data);
+                is_pure_insert = false;
                 break;
             }
             case WType::UPDATE_TUPLE: {
                 // 回滚更新：物理恢复原始数据，传递nullptr避免创建新的MVCC版本链
                 fh->update_record(write_record->GetRid(), write_record_data, nullptr);
+                is_pure_insert = false;
                 break;
             }
         }
@@ -232,8 +241,9 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     RemoveActiveTxn(txn->get_transaction_id());
 
     // 增加abort计数器，每100次abort触发一次垃圾回收
-    int current_abort_count = abort_count_.fetch_add(1) + 1;
-    if (current_abort_count % GC_TRIGGER_THRESHOLD == 0) {
+    // int current_abort_count = abort_count_.fetch_add(1) + 1;
+    if (!is_pure_insert) {
+
         GarbageCollection();
     }
 }
@@ -714,7 +724,7 @@ void TransactionManager::PerformPhysicalDeletion(const WriteRecord* write_record
     try {
         // 1. 获取表的元数据信息
         auto& table_meta = sm_manager_->db_.get_table(table_name);
-        
+
         // 2. 删除所有相关的索引项
         for (const auto& index_meta : table_meta.indexes) {
             // 构造索引键
@@ -724,24 +734,24 @@ void TransactionManager::PerformPhysicalDeletion(const WriteRecord* write_record
                 memcpy(key + offset, record.data + col.offset, col.len);
                 offset += col.len;
             }
-            
+
             // 获取索引句柄并删除索引项
             auto index_handle = sm_manager_->ihs_.at(sm_manager_->get_ix_manager()->get_index_name(table_name, index_meta.cols)).get();
             if (index_handle != nullptr) {
                 // 在索引中删除对应的项
                 index_handle->delete_entry(key, nullptr);  // 传入nullptr表示不需要事务上下文
             }
-            
+
             delete[] key;
         }
-        
+
         // 3. 删除物理记录
         auto file_handle = sm_manager_->fhs_.at(table_name).get();
         if (file_handle != nullptr) {
             // 物理删除记录
             file_handle->delete_record(rid, nullptr);  // 传入nullptr表示不需要事务上下文
         }
-        
+
     } catch (const std::exception& e) {
         // 记录错误但不抛出异常，避免影响GC流程
         // TODO: 可以添加日志记录
