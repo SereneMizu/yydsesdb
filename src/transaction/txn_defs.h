@@ -225,7 +225,7 @@ public:
         }
         
         // 如果版本事务ID大于等于最大活跃事务ID，说明该事务在当前事务开始后才开始，不可见
-        if (version_txn_id >= max_active_txn_id_) {
+        if (version_txn_id > max_active_txn_id_) {
             return false;
         }
         
