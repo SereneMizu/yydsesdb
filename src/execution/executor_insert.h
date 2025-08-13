@@ -69,11 +69,11 @@ class InsertExecutor : public AbstractExecutor {
                 memcpy(p, move, indexItem.cols[i].len);
                 p += indexItem.cols[i].len;
             }
-            if (indexHandler->get_value(key, &r, context_->txn_)) {
+            if (indexHandler->get_value(key, &r, nullptr)) {
                 // 检查对应记录的可见性
                 bool conflict = false;
                 for (auto &rid : r) {
-                    auto existing_record = fh_->get_record(rid, context_);
+                    auto existing_record = fh_->get_record(rid, nullptr);
                     if (existing_record != nullptr) {
                         conflict = true;
                         break;
