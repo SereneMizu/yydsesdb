@@ -101,7 +101,15 @@ class InsertExecutor : public AbstractExecutor {
                                     if (undo_log.is_deleted_) {
                                         // 比较删除记录和要插入记录的主键值
                                         auto deleted_record = undo_log.old_record_;
-                                        if (memcmp(rec.data, deleted_record->data, indexItem.col_tot_len) == 0) {
+                                        char key_of_deleted_record[length];
+                                        std::vector<Rid> r;
+                                        char *p = key_of_deleted_record;
+                                        for (int i = 0; i < indexItem.col_num; i++) {
+                                            const char *move = deleted_record->data + indexItem.cols[i].offset;
+                                            memcpy(p, move, indexItem.cols[i].len);
+                                            p += indexItem.cols[i].len;
+                                        }
+                                        if (memcmp(key, key_of_deleted_record, indexItem.col_tot_len) == 0) {
                                             // 主键值匹配，说明要插入的记录与未提交的删除操作冲突
                                             throw TransactionAbortException(context_->txn_->get_transaction_id(),
                                                                             AbortReason::CONFLICT_ON_INSERT);
