@@ -12,6 +12,7 @@ See the Mulan PSL v2 for more details. */
 
 #include <algorithm>
 #include <cassert>
+#include <cstddef>
 #include <memory>
 #include <ostream>
 
@@ -146,6 +147,22 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // if (!is_pure_insert) {
     GarbageCollection();
     // }
+}
+
+bool TransactionManager::check_write_write_conflict(Transaction* txn, const Rid& rid) {
+    auto version_link_opt = GetVersionLink(rid);
+    if (version_link_opt.has_value()) {
+        auto version_link = version_link_opt.value();
+        if (version_link.in_progress_) {
+            auto prev_txn = get_transaction(version_link.prev_.prev_txn_);
+            if (prev_txn != nullptr && prev_txn->get_transaction_id() != txn->get_transaction_id() &&
+                prev_txn->get_state() == TransactionState::GROWING) {
+                txn->set_state(TransactionState::ABORTED);
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 /**
@@ -447,6 +464,7 @@ void TransactionManager::GarbageCollection() {
         std::unique_lock<std::mutex> lock(latch_);
         // 遍历事务表，找出所有可回收的事务
         for (auto const& [txn_id, txn] : txn_map) {
+            if (txn == nullptr) continue;
             bool can_gc = false;
             if (txn->get_state() == TransactionState::COMMITTED) {
                 if (txn->get_commit_ts() < watermark) {

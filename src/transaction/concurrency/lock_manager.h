@@ -61,6 +61,8 @@ class LockManager {
 
     bool lock_intention_exclusive_on_table(Transaction* txn, int tab_fd);
 
+    bool lock_exclusive_on_table(Transaction* txn, int tab_fd);
+
     bool unlock(Transaction* txn, LockDataId lock_data_id);
 
    private:

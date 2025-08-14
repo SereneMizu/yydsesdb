@@ -173,6 +173,9 @@ class TransactionManager {
     /** @brief 基于ReadView判断版本可见性 */
     bool IsVisibleWithReadView(txn_id_t version_txn_id, timestamp_t version_commit_ts,
                                Transaction *current_txn) const;
+
+    bool check_write_write_conflict(Transaction *txn, const Rid &rid);
+
     void AddActiveTxn(txn_id_t txn_id) {
         std::unique_lock<std::mutex> lock(active_txn_ids_latch_);
         active_txn_ids_.insert(txn_id);

@@ -127,6 +127,9 @@ class UpdateExecutor : public AbstractExecutor {
 
         // MV2PL模式：对每个要更新的记录申请行级排他锁
         for (auto &it : rids_) {
+            if (!context_->txn_mgr_->check_write_write_conflict(context_->txn_, it)) {
+                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            }
             if (!context_->lock_mgr_->lock_exclusive_on_record(context_->txn_, it, fh_->GetFd())) {
                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
             }
@@ -138,6 +141,7 @@ class UpdateExecutor : public AbstractExecutor {
             if (record == nullptr) {
                 continue;
             }
+
             RmRecord updateRecord(record->size);
             memcpy(updateRecord.data, record->data, record->size);
             std::unique_ptr<char[]> newItem(new char[record->size]);
@@ -225,7 +229,6 @@ class UpdateExecutor : public AbstractExecutor {
             fh_->update_record(it, newItem.get(), context_);
             // 事务
             context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
-            
         }
         return nullptr;
     }

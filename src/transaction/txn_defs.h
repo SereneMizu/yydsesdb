@@ -149,7 +149,8 @@ struct std::hash<LockDataId> {
 enum class AbortReason { LOCK_ON_SHIRINKING = 0,
                          UPGRADE_CONFLICT,
                          DEADLOCK_PREVENTION,
-                         CONFLICT_ON_INSERT };
+                         CONFLICT_ON_INSERT,
+                         LOCK_BLOCKED };
 
 /* 事务回滚异常，在rmdb.cpp中进行处理 */
 class TransactionAbortException : public std::exception {
