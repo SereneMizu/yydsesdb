@@ -9,11 +9,17 @@ MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
 #pragma once
+#include <climits>
+#include <cstddef>
+#include <vector>
+
+#include "common/context.h"
 #include "execution_defs.h"
 #include "execution_manager.h"
 #include "executor_abstract.h"
 #include "index/ix.h"
 #include "system/sm.h"
+#include "transaction/transaction.h"
 #include "transaction/txn_defs.h"
 
 class InsertExecutor : public AbstractExecutor {
@@ -80,6 +86,32 @@ class InsertExecutor : public AbstractExecutor {
                     }
                 }
                 if (conflict) {
+                    for (auto &rid : r) {
+                        // 检查是否存在未提交的删除操作
+                        auto version_link = context_->txn_mgr_->GetVersionLink(rid);
+                        if (version_link.has_value()) {
+                            auto undo_link = version_link->prev_;
+                            if (undo_link.IsValid()) {
+                                auto prev_txn = context_->txn_mgr_->get_transaction(undo_link.prev_txn_);
+                                if (prev_txn != nullptr &&
+                                    prev_txn->get_transaction_id() != context_->txn_->get_transaction_id() &&
+                                    prev_txn->get_state() == TransactionState::GROWING) {
+                                    // 获取删除操作的记录
+                                    auto undo_log = prev_txn->GetUndoLog(undo_link.prev_log_idx_);
+                                    if (undo_log.is_deleted_) {
+                                        // 比较删除记录和要插入记录的主键值
+                                        auto deleted_record = undo_log.old_record_;
+                                        if (memcmp(rec.data, deleted_record->data, indexItem.col_tot_len) == 0) {
+                                            // 主键值匹配，说明要插入的记录与未提交的删除操作冲突
+                                            throw TransactionAbortException(context_->txn_->get_transaction_id(),
+                                                                            AbortReason::CONFLICT_ON_INSERT);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // 如果没有找到未提交的删除操作，但记录存在，说明是普通的唯一键冲突
                     throw RMDBError("index is exist");
                 }
             }
