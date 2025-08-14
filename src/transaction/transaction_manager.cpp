@@ -501,9 +501,9 @@ void TransactionManager::GarbageCollection() {
     }
 
     // 释放事务对象内存
-    for (Transaction* txn : txns_to_delete) {
-        delete txn;
-    }
+    // for (Transaction* txn : txns_to_delete) {
+    //     delete txn;
+    // }
 }
 
 void TransactionManager::CleanupVersionChains(const std::vector<txn_id_t>& gced_txn_ids) {
