@@ -335,14 +335,9 @@ bool LockManager::unlock(Transaction* txn, LockDataId lock_data_id) {
     auto& lock_request_queue = lock_table_.at(lock_data_id);
 
     // 找到并移除当前事务的锁请求
-    auto it = lock_request_queue.request_queue_.begin();
-    while (it != lock_request_queue.request_queue_.end()) {
-        if (it->txn_id_ == txn->get_transaction_id()) {
-            it = lock_request_queue.request_queue_.erase(it);
-            break;
-        }
-        ++it;
-    }
+    lock_request_queue.request_queue_.remove_if([txn_id = txn->get_transaction_id()](const LockRequest &request) {
+        return request.txn_id_ == txn_id;
+    });
 
     // 更新组锁模式
     if (lock_request_queue.request_queue_.empty()) {
