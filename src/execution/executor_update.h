@@ -127,9 +127,9 @@ class UpdateExecutor : public AbstractExecutor {
 
         // MV2PL模式：对每个要更新的记录申请行级排他锁
         for (auto &it : rids_) {
-            if (!context_->txn_mgr_->check_write_write_conflict(context_->txn_, it)) {
-                throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
-            }
+            // if (context_->txn_mgr_->check_write_write_conflict(context_->txn_, it)) {
+            //     throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+            // }
             if (!context_->lock_mgr_->lock_exclusive_on_record(context_->txn_, it, fh_->GetFd())) {
                 throw TransactionAbortException(context_->txn_->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
             }
