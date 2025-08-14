@@ -258,84 +258,69 @@ bool LockManager::lock_exclusive_on_table(Transaction* txn, int tab_fd) {
 
     // 获取或创建锁请求队列
     auto& lock_request_queue = lock_table_[lock_data_id];
-
-    // 检查是否可以立即获得锁
-    bool can_grant = true;
     txn_id_t current_txn_id = txn->get_transaction_id();
 
-    // 表级排他锁与任何其他锁都不兼容
-    for (auto& request : lock_request_queue.request_queue_) {
-        if (request.granted_) {
-            // 已有任何类型的锁，都需要等待或abort
-            if (current_txn_id < request.txn_id_) {
-                // wait-die: 当前事务更老，等待
-                can_grant = false;
-                break;
-            } else {
-                // wait-die: 当前事务更年轻，abort
-                throw TransactionAbortException(txn->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+    auto check_conflict = [&]() {
+        // 检查表级锁冲突
+        for (auto& request : lock_request_queue.request_queue_) {
+            if (request.granted_ && request.txn_id_ != current_txn_id) {
+                if (current_txn_id > request.txn_id_) {
+                    throw TransactionAbortException(txn->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+                }
+                return true;
             }
         }
-    }
+
+        // 检查记录锁冲突
+        for (auto const& [other_lock_id, other_queue] : lock_table_) {
+            if (other_lock_id.fd_ == tab_fd && other_lock_id.type_ == LockDataType::RECORD) {
+                for (auto const& request : other_queue.request_queue_) {
+                    if (request.granted_ && request.txn_id_ != current_txn_id) {
+                        if (current_txn_id > request.txn_id_) {
+                            throw TransactionAbortException(txn->get_transaction_id(), AbortReason::DEADLOCK_PREVENTION);
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    };
 
     // 创建锁请求
     LockRequest lock_request(current_txn_id, LockMode::EXCLUSIVE);
 
-    if (can_grant && lock_request_queue.request_queue_.empty()) {
+    if (!check_conflict()) {
         // 可以立即获得锁
         lock_request.granted_ = true;
         lock_request_queue.request_queue_.push_back(lock_request);
         lock_request_queue.group_lock_mode_ = GroupLockMode::X;
         txn->insert_lock(lock_data_id);
 
-        // 实现两阶段锁协议：获得锁时，如果事务还未开始，则进入GROWING阶段
         if (txn->get_state() == TransactionState::DEFAULT) {
             txn->set_state(TransactionState::GROWING);
         }
-
-        return true;
-    } else {
-        // 需要等待
-        lock_request_queue.request_queue_.push_back(lock_request);
-
-        while (!can_grant) {
-            lock_request_queue.cv_.wait(lock);
-
-            // 重新检查是否可以获得锁，并应用wait-die策略
-            can_grant = true;
-            for (auto& request : lock_request_queue.request_queue_) {
-                if (request.granted_) {
-                    // 已有任何类型的锁，都需要等待或abort
-                    if (current_txn_id < request.txn_id_) {
-                        // wait-die: 当前事务更老，等待
-                        can_grant = false;
-                        break;
-                    } else {
-                        // wait-die: 当前事务更年轻，abort
-                        throw TransactionAbortException(current_txn_id, AbortReason::DEADLOCK_PREVENTION);
-                    }
-                }
-            }
-        }
-
-        // 找到当前事务的请求并授予锁
-        for (auto& request : lock_request_queue.request_queue_) {
-            if (request.txn_id_ == current_txn_id && request.lock_mode_ == LockMode::EXCLUSIVE) {
-                request.granted_ = true;
-                lock_request_queue.group_lock_mode_ = GroupLockMode::X;
-                txn->insert_lock(lock_data_id);
-
-                // 实现两阶段锁协议：获得锁时，如果事务还未开始，则进入GROWING阶段
-                if (txn->get_state() == TransactionState::DEFAULT) {
-                    txn->set_state(TransactionState::GROWING);
-                }
-
-                break;
-            }
-        }
-
         return true;
     }
+
+    // 需要等待
+    lock_request_queue.request_queue_.push_back(lock_request);
+    auto our_request_it = std::prev(lock_request_queue.request_queue_.end());
+
+    while (check_conflict()) {
+        lock_request_queue.cv_.wait(lock);
+    }
+
+    // 授予锁
+    our_request_it->granted_ = true;
+    lock_request_queue.group_lock_mode_ = GroupLockMode::X;
+    txn->insert_lock(lock_data_id);
+
+    if (txn->get_state() == TransactionState::DEFAULT) {
+        txn->set_state(TransactionState::GROWING);
+    }
+
+    return true;
 }
 
 bool LockManager::unlock(Transaction* txn, LockDataId lock_data_id) {
