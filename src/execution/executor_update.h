@@ -192,6 +192,18 @@ class UpdateExecutor : public AbstractExecutor {
                 }
             }
             fh_->update_record(it, newItem.get(), context_);
+
+            // 创建并记录UPDATE日志
+            RmRecord new_rec(record->size);
+            memcpy(new_rec.data, newItem.get(), record->size);
+            UpdateLogRecord update_log(context_->txn_->get_transaction_id(),
+                                        context_->txn_->get_prev_lsn(),
+                                        updateRecord, // 旧记录
+                                        new_rec,      // 新记录
+                                        it);
+            lsn_t new_lsn = context_->log_mgr_->add_log_to_buffer(&update_log);
+            context_->txn_->set_prev_lsn(new_lsn);
+
             // 事务
             context_->txn_->append_write_record(new WriteRecord(WType::UPDATE_TUPLE, tab_name_, it, updateRecord));
             for (auto &indexItem : tab_.indexes) {

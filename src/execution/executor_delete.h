@@ -55,6 +55,15 @@ class DeleteExecutor : public AbstractExecutor {
                 indexHandler->delete_entry(key, context_->txn_);
             }
             fh_->delete_record(it, context_);
+            
+            // 创建并记录DELETE日志
+            DeleteLogRecord delete_log(context_->txn_->get_transaction_id(),
+                                        context_->txn_->get_prev_lsn(),
+                                        delete_record,
+                                        it);
+            lsn_t new_lsn = context_->log_mgr_->add_log_to_buffer(&delete_log);
+            context_->txn_->set_prev_lsn(new_lsn);
+            
             // 事务
             context_->txn_->append_write_record(new WriteRecord(WType::DELETE_TUPLE, tab_name_, it, delete_record));
         }

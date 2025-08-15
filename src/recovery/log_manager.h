@@ -13,17 +13,21 @@ See the Mulan PSL v2 for more details. */
 #include <mutex>
 #include <vector>
 #include <iostream>
+#include <thread>               // 用于 std::thread
+#include <condition_variable>   // 用于 std::condition_variable
+#include <atomic>
 #include "log_defs.h"
 #include "common/config.h"
 #include "record/rm_defs.h"
+#include "storage/disk_manager.h" // 假设包含了DiskManager
 
 /* 日志记录对应操作的类型 */
 enum LogType: int {
     UPDATE = 0,
     INSERT,
     DELETE,
-    begin,
-    commit,
+    BEGIN,
+    COMMIT,
     ABORT
 };
 static std::string LogTypeStr[] = {
@@ -74,7 +78,7 @@ public:
 class BeginLogRecord: public LogRecord {
 public:
     BeginLogRecord() {
-        log_type_ = LogType::begin;
+        log_type_ = LogType::BEGIN;
         lsn_ = INVALID_LSN;
         log_tot_len_ = LOG_HEADER_SIZE;
         log_tid_ = INVALID_TXN_ID;
@@ -101,14 +105,30 @@ public:
  * TODO: commit操作的日志记录
 */
 class CommitLogRecord: public LogRecord {
-
+public:
+    CommitLogRecord() {
+        log_type_ = LogType::COMMIT;
+        log_tot_len_ = LOG_HEADER_SIZE;
+    }
+    CommitLogRecord(txn_id_t txn_id, lsn_t prev_lsn) : CommitLogRecord() {
+        log_tid_ = txn_id;
+        prev_lsn_ = prev_lsn;
+    }
 };
 
 /**
  * TODO: abort操作的日志记录
 */
 class AbortLogRecord: public LogRecord {
-
+public:
+    AbortLogRecord() {
+        log_type_ = LogType::ABORT;
+        log_tot_len_ = LOG_HEADER_SIZE;
+    }
+    AbortLogRecord(txn_id_t txn_id, lsn_t prev_lsn) : AbortLogRecord() {
+        log_tid_ = txn_id;
+        prev_lsn_ = prev_lsn;
+    }
 };
 
 class InsertLogRecord: public LogRecord {
@@ -121,11 +141,25 @@ public:
         prev_lsn_ = INVALID_LSN;
         table_name_ = nullptr;
     }
-    InsertLogRecord(txn_id_t txn_id, RmRecord& insert_value, Rid& rid, std::string table_name) 
+    // InsertLogRecord(txn_id_t txn_id, RmRecord& insert_value, Rid& rid, std::string table_name) 
+    //     : InsertLogRecord() {
+    //     log_tid_ = txn_id;
+    //     insert_value_ = insert_value;
+    //     rid_ = rid;
+    //     log_tot_len_ += sizeof(int);
+    //     log_tot_len_ += insert_value_.size;
+    //     log_tot_len_ += sizeof(Rid);
+    //     table_name_size_ = table_name.length();
+    //     table_name_ = new char[table_name_size_];
+    //     memcpy(table_name_, table_name.c_str(), table_name_size_);
+    //     log_tot_len_ += sizeof(size_t) + table_name_size_;
+    // }
+    InsertLogRecord(txn_id_t txn_id, lsn_t prev_lsn, RmRecord& insert_value, Rid& rid, std::string table_name) 
         : InsertLogRecord() {
-        log_tid_ = txn_id;
-        insert_value_ = insert_value;
-        rid_ = rid;
+        this->log_tid_ = txn_id;
+        this->prev_lsn_ = prev_lsn;
+        this->insert_value_ = insert_value;
+        this->rid_ = rid;
         log_tot_len_ += sizeof(int);
         log_tot_len_ += insert_value_.size;
         log_tot_len_ += sizeof(Rid);
@@ -184,49 +218,119 @@ public:
  * TODO: delete操作的日志记录
 */
 class DeleteLogRecord: public LogRecord {
+public:
+    RmRecord delete_value_;
+    Rid rid_;
 
+    DeleteLogRecord(txn_id_t txn_id, lsn_t prev_lsn, RmRecord& delete_value, Rid& rid) {
+        log_type_ = LogType::DELETE;
+        log_tid_ = txn_id;
+        prev_lsn_ = prev_lsn;
+        delete_value_ = delete_value;
+        rid_ = rid;
+        log_tot_len_ = LOG_HEADER_SIZE + sizeof(Rid) + sizeof(int) + delete_value.size;
+    }
+
+    void serialize(char* dest) const override {
+        LogRecord::serialize(dest);
+        char* p = dest + LOG_HEADER_SIZE;
+        memcpy(p, &rid_, sizeof(Rid));
+        p += sizeof(Rid);
+        memcpy(p, &delete_value_.size, sizeof(int));
+        p += sizeof(int);
+        memcpy(p, delete_value_.data, delete_value_.size);
+    }
 };
 
 /**
  * TODO: update操作的日志记录
 */
 class UpdateLogRecord: public LogRecord {
+public:
+    RmRecord old_value_;
+    RmRecord new_value_;
+    Rid rid_;
 
+    UpdateLogRecord(txn_id_t txn_id, lsn_t prev_lsn, RmRecord& old_value, RmRecord& new_value, Rid& rid) {
+        log_type_ = LogType::UPDATE;
+        log_tid_ = txn_id;
+        prev_lsn_ = prev_lsn;
+        old_value_ = old_value;
+        new_value_ = new_value;
+        rid_ = rid;
+        log_tot_len_ = LOG_HEADER_SIZE + sizeof(Rid) + (sizeof(int) + old_value.size) * 2;
+    }
+
+    void serialize(char* dest) const override {
+        LogRecord::serialize(dest);
+        char* p = dest + LOG_HEADER_SIZE;
+        memcpy(p, &rid_, sizeof(Rid));
+        p += sizeof(Rid);
+        memcpy(p, &old_value_.size, sizeof(int));
+        p += sizeof(int);
+        memcpy(p, old_value_.data, old_value_.size);
+        p += old_value_.size;
+        memcpy(p, &new_value_.size, sizeof(int));
+        p += sizeof(int);
+        memcpy(p, new_value_.data, new_value_.size);
+    }
 };
 
 /* 日志缓冲区，只有一个buffer，因此需要阻塞地去把日志写入缓冲区中 */
 
 class LogBuffer {
 public:
-    LogBuffer() { 
-        offset_ = 0; 
+    char buffer_[LOG_BUFFER_SIZE];
+    int offset_{0};
+
+    LogBuffer() {
+        clear();
+    }
+    bool is_full(int append_size) const {
+        return offset_ + append_size > LOG_BUFFER_SIZE;
+    }
+    void append(const char* data, int size) {
+        memcpy(buffer_ + offset_, data, size);
+        offset_ += size;
+    }
+    void clear() {
         memset(buffer_, 0, sizeof(buffer_));
+        offset_ = 0;
     }
-
-    bool is_full(int append_size) {
-        if(offset_ + append_size > LOG_BUFFER_SIZE)
-            return true;
-        return false;
-    }
-
-    char buffer_[LOG_BUFFER_SIZE+1];
-    int offset_;    // 写入log的offset
 };
 
 /* 日志管理器，负责把日志写入日志缓冲区，以及把日志缓冲区中的内容写入磁盘中 */
 class LogManager {
 public:
-    LogManager(DiskManager* disk_manager) { disk_manager_ = disk_manager; }
-    
-    lsn_t add_log_to_buffer(LogRecord* log_record);
-    void flush_log_to_disk();
+    LogManager(DiskManager* disk_manager);
+    ~LogManager();
 
-    LogBuffer* get_log_buffer() { return &log_buffer_; }
+    lsn_t add_log_to_buffer(LogRecord* log_record);
+    
+    void WaitForFlush(lsn_t lsn);
+
+    void ForceFlushAll();
+
+    void flush_thread_main();
+
+    lsn_t get_persist_lsn() const { return persist_lsn_; }
 
 private:    
-    std::atomic<lsn_t> global_lsn_{0};  // 全局lsn，递增，用于为每条记录分发lsn
-    std::mutex latch_;                  // 用于对log_buffer_的互斥访问
-    LogBuffer log_buffer_;              // 日志缓冲区
-    lsn_t persist_lsn_;                 // 记录已经持久化到磁盘中的最后一条日志的日志号
+    std::atomic<lsn_t> global_lsn_{0};      // 全局lsn，递增
+    std::atomic<lsn_t> persist_lsn_{INVALID_LSN}; // 已持久化的lsn
+
     DiskManager* disk_manager_;
+
+    // --- 并发控制成员 ---
+    std::thread* flush_thread_{nullptr};        // 后台刷盘线程
+    std::atomic<bool> stop_flusher_{false};     // 停止标志
+
+    std::mutex latch_;                          // 全局互斥锁
+    std::condition_variable cv_;                // 用于唤醒刷盘线程去工作
+    std::condition_variable flush_cv_;          // 用于让其他线程等待刷盘完成
+
+    // --- 双缓冲机制 ---
+    std::unique_ptr<LogBuffer> current_buffer_; // 当前写入缓冲区
+    std::unique_ptr<LogBuffer> flush_buffer_;   // 待刷盘缓冲区
+    lsn_t lsn_in_flush_buffer_{INVALID_LSN};    // flush_buffer_中最后一条日志的LSN
 };

@@ -10,6 +10,8 @@ See the Mulan PSL v2 for more details. */
 
 #include "storage/disk_manager.h"
 
+#include <thread>
+#include <chrono>
 #include <assert.h>    // for assert
 #include <string.h>    // for memset
 #include <sys/stat.h>  // for stat
@@ -251,4 +253,7 @@ void DiskManager::write_log(char *log_data, int size) {
     if (bytes_write != size) {
         throw UnixError();
     }
+
+    // 人为增加2毫秒延迟，模拟一个更真实的I/O耗时
+    std::this_thread::sleep_for(std::chrono::milliseconds(2)); 
 }

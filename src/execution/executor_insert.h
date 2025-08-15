@@ -70,6 +70,16 @@ class InsertExecutor : public AbstractExecutor {
         }
         // Insert into record file
         rid_ = fh_->insert_record(rec.data, context_);
+
+        // 创建并记录INSERT日志
+        InsertLogRecord insert_log(context_->txn_->get_transaction_id(), 
+                                    context_->txn_->get_prev_lsn(), 
+                                    rec, 
+                                    rid_,
+                                    tab_name_);
+        lsn_t new_lsn = context_->log_mgr_->add_log_to_buffer(&insert_log);
+        context_->txn_->set_prev_lsn(new_lsn);
+
         // 事务
         context_->txn_->append_write_record(new WriteRecord(WType::INSERT_TUPLE, tab_name_, rid_));
         // Insert into index

@@ -54,21 +54,6 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     // 如果需要支持MVCC请在上述过程中添加代码
     auto write_set = txn->get_write_set();
     while (!(write_set->empty())) {
-        // XXX: 这部分需要吗？不需要
-        // WriteRecord* write_record = write_set->front();
-        // Context* context = new Context(lock_manager_, log_manager, txn);
-        // RmFileHandle* fh_ = sm_manager_->fhs_.at(write_record->GetTableName()).get();
-        // switch (write_record->GetWriteType()) {
-        //     case WType::INSERT_TUPLE:
-        //         fh_->insert_record(write_record->GetRecord().data, context);
-        //         break;
-        //     case WType::DELETE_TUPLE:
-        //         fh_->delete_record(write_record->GetRid(), context);
-        //         break;
-        //     case WType::UPDATE_TUPLE:
-        //         fh_->update_record(write_record->GetRid(), write_record->GetRecord().data, context);
-        //         break;
-        // }
         WriteRecord* write_record = write_set->front();
         write_set->pop_front();
         delete write_record;  // 释放WriteRecord对象内存
@@ -80,7 +65,13 @@ void TransactionManager::commit(Transaction* txn, LogManager* log_manager) {
     }
     lock_set->clear();
 
-    log_manager->flush_log_to_disk();
+    // 创建一条COMMIT日志记录
+    CommitLogRecord commit_log(txn->get_transaction_id(), txn->get_prev_lsn()); 
+    // 将日志加入缓冲区
+    lsn_t commit_lsn = log_manager->add_log_to_buffer(&commit_log);
+    // 等待COMMIT日志被刷到磁盘
+    log_manager->WaitForFlush(commit_lsn);
+    
     txn->set_state(TransactionState::COMMITTED);
 }
 
@@ -155,6 +146,11 @@ void TransactionManager::abort(Transaction* txn, LogManager* log_manager) {
     }
     lock_set->clear();
 
-    log_manager->flush_log_to_disk();
+    // 【写入ABORT日志并等待其持久化
+    AbortLogRecord abort_log(txn->get_transaction_id(), txn->get_prev_lsn());
+    lsn_t abort_lsn = log_manager->add_log_to_buffer(&abort_log);
+     // 需要等待ABORT日志刷盘
+    log_manager->WaitForFlush(abort_lsn);
+
     txn->set_state(TransactionState::ABORTED);
 }

@@ -32,6 +32,8 @@ See the Mulan PSL v2 for more details. */
 #define SOCK_PORT 8765
 #define MAX_CONN_LIMIT 8
 
+std::chrono::milliseconds log_timeout = std::chrono::milliseconds(50);
+
 static bool should_exit = false;
 
 // 构建全局所需的管理器对象
@@ -86,7 +88,8 @@ void print_explain_plan(const ExplainPlanNode *node, int indent, std::stringstre
 static jmp_buf jmpbuf;
 void sigint_handler(int signo) {
     should_exit = true;
-    log_manager->flush_log_to_disk();
+    // log_manager->flush_log_to_disk();
+    log_manager->ForceFlushAll();
     std::cout << "The Server receive Crtl+C, will been closed\n";
     longjmp(jmpbuf, 1);
 }
