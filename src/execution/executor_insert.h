@@ -114,6 +114,9 @@ class InsertExecutor : public AbstractExecutor {
                                             throw TransactionAbortException(context_->txn_->get_transaction_id(),
                                                                             AbortReason::CONFLICT_ON_INSERT);
                                         }
+                                    } else if (!undo_log.is_deleted_ && undo_log.old_record_ == nullptr) {
+                                        throw TransactionAbortException(context_->txn_->get_transaction_id(),
+                                                                        AbortReason::CONFLICT_ON_INSERT);
                                     }
                                 }
                             }
