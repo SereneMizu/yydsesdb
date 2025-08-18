@@ -16,9 +16,10 @@ See the Mulan PSL v2 for more details. */
 
 #include "common/common.h"
 #include "execution/execution_agg.h"
-#include "execution/execution_sort.h"
 #include "execution/execution_limit.h"
+#include "execution/execution_sort.h"
 #include "execution/executor_abstract.h"
+#include "execution/executor_anti_join.h"
 #include "execution/executor_delete.h"
 #include "execution/executor_index_scan.h"
 #include "execution/executor_insert.h"
@@ -188,6 +189,10 @@ class Portal {
                 join = std::make_unique<SemiJoinExecutor>(
                     std::move(left),
                     std::move(right), std::move(x->conds_));
+            } else if (x->type == SEMI_JOIN) {
+                join = std::make_unique<AntiJoinExecutor>(
+                    std::move(left),
+                    std::move(right), std::move(x->conds_));
             } else {
                 join = std::make_unique<NestedLoopJoinExecutor>(
                     std::move(left),
@@ -212,8 +217,7 @@ class Portal {
             std::unique_ptr<AbstractExecutor> prev_executor = convert_plan_executor(x->subplan_,context);
             // std::cout << "[DEBUG_PORTAL] Converting LimitPlan. Limit Count: " << x->limit_count_ << std::endl;
             return std::make_unique<LimitExecutor>(std::move(prev_executor), x->limit_count_);
-        }
-        else {
+        } else {
             return nullptr;
         }
     }

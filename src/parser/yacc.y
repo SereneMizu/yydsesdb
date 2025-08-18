@@ -26,7 +26,7 @@ using namespace ast;
 
 // keywords
 %token SHOW TABLES CREATE TABLE DROP DESC INSERT INTO VALUES DELETE FROM ASC ORDER BY 
-WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI JOIN ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE LOAD output_file DATETIME
+WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI ANTI JOIN ON EXIT HELP TXN_BEGIN TXN_COMMIT TXN_ABORT TXN_ROLLBACK ORDER_BY ENABLE_NESTLOOP ENABLE_SORTMERGE
 // non-keywords
 %token LEQ NEQ GEQ T_EOF
 %token AVG SUM COUNT MAX MIN AS GROUP HAVING LIMIT
@@ -637,6 +637,13 @@ tableList:
     {
         $$ = std::move($1);
         auto join = std::make_shared<JoinExpr>($$.back(), $4, $5, SEMI_JOIN);
+        $$.push_back($4);
+        current_jointree.push_back(join);
+    }
+    |   tableList ANTI JOIN tbName opt_on_clause
+    {
+        $$ = std::move($1);
+        auto join = std::make_shared<JoinExpr>($$.back(), $4, $5, ANTI_JOIN);
         $$.push_back($4);
         current_jointree.push_back(join);
     }
