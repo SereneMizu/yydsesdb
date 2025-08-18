@@ -46,7 +46,7 @@ class AntiJoinExecutor : public AbstractExecutor {
     }
 
     void beginTuple() override {
-        std::cout << "进入 SemiJoinExecutor::beginTuple" << std::endl;
+        std::cout << "进入 AntiJoinExecutor::beginTuple" << std::endl;
         left_->beginTuple();
         right_->beginTuple();
         isend = left_->is_end();  // 左表空则直接结束
@@ -77,20 +77,21 @@ class AntiJoinExecutor : public AbstractExecutor {
     }
 
     void nextTuple() override {
-        std::cout << "进入 SemiJoinExecutor::nextTuple" << std::endl;
+        std::cout << "进入 AntiJoinExecutor::nextTuple" << std::endl;
         if (isend) {
             return;
         }
         if (!left_->is_end()) {
             left_->nextTuple();
         }
-
         while (!left_->is_end()) {
             auto leftRecord = left_->Next();
             // std::cout << "检查左表记录：";
             // std::cout.write(leftRecord->data, leftRecord->size);
             // std::cout << std::endl;
             // 右表全扫一遍
+            bool has_matched = false;
+
             right_->beginTuple();
             while (!right_->is_end()) {
                 auto rightRecord = right_->Next();
@@ -103,7 +104,7 @@ class AntiJoinExecutor : public AbstractExecutor {
                 // 评估所有连接条件
                 if (!fed_conds_.empty()) {
                     for (auto &cond : fed_conds_) {
-                        if (mainJudge(cond, leftRecord.get(), rightRecord.get())) {
+                        if (!mainJudge(cond, leftRecord.get(), rightRecord.get())) {
                             matched = false;
                             break;
                         }
@@ -112,15 +113,20 @@ class AntiJoinExecutor : public AbstractExecutor {
 
                 if (matched) {
                     // std::cout << "找到了" << std::endl;
-                    return;  // 找到后选用左表下一个并返回
+                    // return;  // 找到后选用左表下一个并返回
+                    has_matched = true;
                 }
                 // std::cout << "没找到" << std::endl;
                 right_->nextTuple();
             }
-
-            left_->nextTuple();
-            isend = left_->is_end();
+            if (has_matched) {
+                left_->nextTuple();
+                isend = left_->is_end();
+            } else {
+                return;
+            }
         }
+
         // std::cout << "找不到，结束" << std::endl;
         isend = true;
         return;

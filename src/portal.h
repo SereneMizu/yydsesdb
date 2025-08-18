@@ -189,7 +189,7 @@ class Portal {
                 join = std::make_unique<SemiJoinExecutor>(
                     std::move(left),
                     std::move(right), std::move(x->conds_));
-            } else if (x->type == SEMI_JOIN) {
+            } else if (x->type == ANTI_JOIN) {
                 join = std::make_unique<AntiJoinExecutor>(
                     std::move(left),
                     std::move(right), std::move(x->conds_));
