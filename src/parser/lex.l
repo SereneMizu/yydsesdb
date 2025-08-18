@@ -81,6 +81,7 @@ path_chars [a-zA-Z0-9_./-]+
 "INDEX" { return INDEX; }
 "AND" { return AND; }
 "SEMI" { return SEMI; }
+"ANTI" { return ANTI; }
 "JOIN" {return JOIN;}
 "ON" {return ON;}
 "EXIT" { return EXIT; }
