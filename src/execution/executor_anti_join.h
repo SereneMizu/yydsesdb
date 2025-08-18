@@ -55,10 +55,18 @@ class AntiJoinExecutor : public AbstractExecutor {
         }
         // 找第一项
         auto leftRecord = left_->Next();
-        if (!right_->is_end()) {
+        bool no_matched = true;
+
+        right_->beginTuple();
+        while (!right_->is_end()) {
             auto rightRecord = right_->Next();
+
+            // std::cout << "检查右表记录：";
+            // std::cout.write(rightRecord->data, rightRecord->size);
+            // std::cout << std::endl;
             bool matched = true;
 
+            // 评估所有连接条件
             if (!fed_conds_.empty()) {
                 for (auto &cond : fed_conds_) {
                     if (!mainJudge(cond, leftRecord.get(), rightRecord.get())) {
@@ -67,12 +75,23 @@ class AntiJoinExecutor : public AbstractExecutor {
                     }
                 }
             }
+
             if (matched) {
-                nextTuple();
-                return;
+                // std::cout << "找到了" << std::endl;
+                // return;  // 找到后选用左表下一个并返回
+                no_matched = false;
             }
+            // std::cout << "没找到" << std::endl;
+            right_->nextTuple();
+        }
+        if (no_matched) {
+            return;
+        } else {
+            nextTuple();
+            isend = left_->is_end();
         }
         // std::cout << "第一项不匹配去找下一个匹配项" << std::endl;
+        // nextTuple();
     }
 
     void nextTuple() override {
@@ -92,6 +111,9 @@ class AntiJoinExecutor : public AbstractExecutor {
             bool no_matched = true;
 
             right_->beginTuple();
+            if (right_->is_end()) {
+                return;
+            }
             while (!right_->is_end()) {
                 auto rightRecord = right_->Next();
 
