@@ -40,7 +40,7 @@ WHERE UPDATE SET SELECT INT CHAR FLOAT INDEX AND SEMI ANTI JOIN ON EXIT HELP TXN
 %token <sv_bool> VALUE_BOOL
 
 // specify types for non-terminal symbol
-%type <sv_node> stmt dbStmt ddl dml txnStmt setStmt Load Output
+%type <sv_node> stmt dbStmt ddl dml txnStmt setStmt
 %type <sv_field> field
 %type <sv_fields> fieldList
 %type <sv_type_len> type
@@ -90,11 +90,6 @@ start:
     |   T_EOF
     {
         parse_tree = nullptr;
-        YYACCEPT;
-    }
-    |   Output
-    {
-        parse_tree = $1;
         YYACCEPT;
     }
     ;
@@ -180,7 +175,6 @@ stmt:
     |   dml
     |   txnStmt
     |   setStmt
-    |   Load
     ;
 
 txnStmt:
@@ -199,19 +193,6 @@ txnStmt:
     | TXN_ROLLBACK
     {
         $$ = std::make_shared<TxnRollback>();
-    }
-    ;
-Output:
-        SET output_file write_type
-    {
-        $$ = std::make_shared<Output>($3);
-    }
-    ;
-
-Load:
-        LOAD PATH_VALUE INTO tbName
-    {
-        $$ = std::make_shared<Load>($2, $4);
     }
     ;
 
@@ -330,10 +311,6 @@ type:
     |   FLOAT
     {
         $$ = std::make_shared<TypeLen>(SV_TYPE_FLOAT, sizeof(float));
-    }
-    |   DATETIME
-    {
-        $$ = std::make_shared<TypeLen>(SV_TYPE_DATETIME, 40);
     }
     ;
 

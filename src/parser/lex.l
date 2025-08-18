@@ -77,7 +77,6 @@ path {path_chars}*[/]{path_chars}*[/a-zA-Z0-9_.-]*
 "SELECT" { return SELECT; }
 "INT" { return INT; }
 "CHAR" { return CHAR; }
-"DATETIME" { return DATETIME; }
 "FLOAT" { return FLOAT; }
 "INDEX" { return INDEX; }
 "AND" { return AND; }
@@ -101,8 +100,6 @@ path {path_chars}*[/]{path_chars}*[/a-zA-Z0-9_.-]*
 "HAVING" {return HAVING;}
 "LIMIT" { return LIMIT;}
 "SET" {return SET;}
-"output_file" {return output_file;}
-"LOAD" { return LOAD; }
 "ENABLE_NESTLOOP" { return ENABLE_NESTLOOP; }
 "ENABLE_SORTMERGE" { return ENABLE_SORTMERGE; }
 "TRUE" { 
