@@ -10,8 +10,8 @@ See the Mulan PSL v2 for more details. */
 
 #include "analyze.h"
 
+#include "errors.h"
 #include "parser/ast.h"
-
 
 /**
  * @description: 将ast::Col转换为TabCol
@@ -167,6 +167,8 @@ std::shared_ptr<Query> Analyze::do_analyze(std::shared_ptr<ast::TreeNode> parse)
                     if (sel_col.tab_name.empty()) {
                         // 表名为空
                         sel_col.tab_name = query->jointree.at(0)->left;
+                    } else if (sel_col.tab_name == query->jointree.at(0)->right){
+                        throw RMDBError("666");
                     }
                 }
             } else {
