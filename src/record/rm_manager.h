@@ -8,6 +8,12 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
+/**
+ * @file rm_manager.h
+ * @brief 记录管理器头文件
+ * @description: 定义了记录管理器类，用于管理表的数据文件
+ */
+
 #pragma once
 
 #include <assert.h>
@@ -16,13 +22,22 @@ See the Mulan PSL v2 for more details. */
 #include "rm_defs.h"
 #include "rm_file_handle.h"
 
-/* 记录管理器，用于管理表的数据文件，进行文件的创建、打开、删除、关闭 */
+/**
+ * @class RmManager
+ * @brief 记录管理器
+ * @description: 用于管理表的数据文件，进行文件的创建、打开、删除、关闭
+ */
 class RmManager {
    private:
-    DiskManager *disk_manager_;
-    BufferPoolManager *buffer_pool_manager_;
+    DiskManager *disk_manager_;         ///< 磁盘管理器
+    BufferPoolManager *buffer_pool_manager_;  ///< 缓冲池管理器
 
    public:
+    /**
+     * @brief 构造函数
+     * @param disk_manager 磁盘管理器指针
+     * @param buffer_pool_manager 缓冲池管理器指针
+     */
     RmManager(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager)
         : disk_manager_(disk_manager), buffer_pool_manager_(buffer_pool_manager) {}
 
@@ -55,24 +70,25 @@ class RmManager {
     }
 
     /**
-     * @description: 删除表的数据文件
-     * @param {string&} filename 要删除的文件名称
+     * @brief 删除表的数据文件
+     * @param filename 要删除的文件名称
      */    
     void destroy_file(const std::string& filename) { disk_manager_->destroy_file(filename); }
 
-    // 注意这里打开文件，创建并返回了record file handle的指针
     /**
-     * @description: 打开表的数据文件，并返回文件句柄
-     * @param {string&} filename 要打开的文件名称
-     * @return {unique_ptr<RmFileHandle>} 文件句柄的指针
+     * @brief 打开表的数据文件，并返回文件句柄
+     * @param filename 要打开的文件名称
+     * @return 文件句柄的指针
+     * @note 注意这里打开文件，创建并返回了record file handle的指针
      */
     std::unique_ptr<RmFileHandle> open_file(const std::string& filename) {
         int fd = disk_manager_->open_file(filename);
         return std::make_unique<RmFileHandle>(disk_manager_, buffer_pool_manager_, fd);
     }
     /**
-     * @description: 关闭表的数据文件
-     * @param {RmFileHandle*} file_handle 要关闭文件的句柄
+     * @brief 关闭表的数据文件
+     * @param file_handle 要关闭文件的句柄
+     * @note 缓冲区的所有页刷到磁盘，注意这句话必须写在close_file前面
      */
     void close_file(const RmFileHandle* file_handle) {
         disk_manager_->write_page(file_handle->fd_, RM_FILE_HDR_PAGE, (char *)&file_handle->file_hdr_,

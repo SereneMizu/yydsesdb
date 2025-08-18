@@ -8,6 +8,12 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
+/**
+ * @file executor_abstract.h
+ * @brief 抽象执行器头文件
+ * @description: 定义了AbstractExecutor抽象基类，为所有执行器提供统一接口
+ */
+
 #pragma once
 
 #include "execution_defs.h"
@@ -15,33 +21,76 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "system/sm.h"
 
+/**
+ * @class AbstractExecutor
+ * @brief 抽象执行器基类
+ * @description: 为所有执行器提供统一的接口，定义了执行器的基本操作
+ */
 class AbstractExecutor {
    public:
-    Rid _abstract_rid;
+    Rid _abstract_rid;    ///< 抽象记录标识符
+    Context *context_;    ///< 执行上下文
 
-    Context *context_;
-
+    /**
+     * @brief 虚析构函数
+     */
     virtual ~AbstractExecutor() = default;
 
+    /**
+     * @brief 获取元组长度
+     * @return 元组长度
+     */
     virtual size_t tupleLen() const { return 0; };
 
+    /**
+     * @brief 获取列元数据
+     * @return 列元数据向量的引用
+     */
     virtual const std::vector<ColMeta> &cols() const {
         std::vector<ColMeta> *_cols = nullptr;
         return *_cols;
     };
 
+    /**
+     * @brief 获取执行器类型
+     * @return 执行器类型字符串
+     */
     virtual std::string getType() { return "AbstractExecutor"; };
 
+    /**
+     * @brief 开始元组迭代
+     */
     virtual void beginTuple(){};
 
+    /**
+     * @brief 移动到下一个元组
+     */
     virtual void nextTuple(){};
 
+    /**
+     * @brief 检查是否到达结尾
+     * @return 是否到达结尾
+     */
     virtual bool is_end() const { return true; };
 
+    /**
+     * @brief 获取记录标识符
+     * @return 记录标识符引用
+     */
     virtual Rid &rid() = 0;
 
+    /**
+     * @brief 获取下一条记录
+     * @return 记录的智能指针
+     */
     virtual std::unique_ptr<RmRecord> Next() = 0;
 
+    /**
+     * @brief 获取列的偏移信息
+     * @param target 目标列
+     * @return 列元数据
+     * @throws ColumnNotFoundError 当列不存在时抛出异常
+     */
     virtual ColMeta get_col_offset(const TabCol &target) {
         const auto& output_cols = this->cols();
         for (const auto& col_meta : output_cols) {
@@ -53,6 +102,13 @@ class AbstractExecutor {
         throw ColumnNotFoundError("Column '" + target.tab_name + "." + target.col_name + "' not found in current executor's output.");
     }
 
+    /**
+     * @brief 在记录列中查找指定列
+     * @param rec_cols 记录列向量
+     * @param target 目标列
+     * @return 列的迭代器
+     * @throws ColumnNotFoundError 当列不存在时抛出异常
+     */
     std::vector<ColMeta>::const_iterator get_col(const std::vector<ColMeta> &rec_cols, const TabCol &target) {
         auto pos = std::find_if(rec_cols.begin(), rec_cols.end(), [&](const ColMeta &col) {
             return col.tab_name == target.tab_name && col.name == target.col_name;
@@ -63,6 +119,13 @@ class AbstractExecutor {
         return pos;
     }
  
+    /**
+     * @brief 在记录列中查找指定的聚合列
+     * @param rec_cols 记录列向量
+     * @param target 目标列（包含别名）
+     * @return 列的迭代器
+     * @throws ColumnNotFoundError 当列不存在时抛出异常
+     */
     std::vector<ColMeta>::const_iterator get_agg_col(const std::vector<ColMeta> &rec_cols, const TabCol &target) {
       auto pos = std::find_if(rec_cols.begin(), rec_cols.end(), [&](const ColMeta &col) {
         return col.tab_name == target.tab_name && col.name == target.col_name && col.ailas == target.alias;
@@ -73,6 +136,17 @@ class AbstractExecutor {
       return pos;
     }
 
+    /**
+     * @brief 比较两个值
+     * @param cond 条件
+     * @param leftCol 左列元数据
+     * @param left_t 左值类型
+     * @param left 左值数据
+     * @param right_t 右值类型
+     * @param right 右值数据
+     * @return 比较结果
+     * @throws InternalError 当类型不匹配或操作符不支持时抛出异常
+     */
     bool Compare(const Condition &cond, const ColMeta &leftCol, ColType left_t, char *left,
                     ColType right_t, char *right) {
         // int cmp = 0;
@@ -126,6 +200,13 @@ class AbstractExecutor {
       return res;
     }
 
+    /**
+     * @brief 检查记录是否满足所有条件
+     * @param rec_cols 记录列元数据
+     * @param conds 条件列表
+     * @param rec 记录
+     * @return 是否满足所有条件
+     */
     bool Check(const std::vector<ColMeta>& rec_cols,
                const std::vector<Condition> &conds,
                const std::unique_ptr<RmRecord> &rec) {

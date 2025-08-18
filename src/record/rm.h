@@ -8,6 +8,12 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
+/**
+ * @file rm.h
+ * @brief 记录管理模块头文件
+ * @description: 记录管理模块的主要头文件，包含了记录扫描、管理器和定义等相关头文件
+ */
+
 #pragma once
 
 #include "rm_scan.h"

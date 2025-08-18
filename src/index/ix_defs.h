@@ -8,6 +8,12 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
+/**
+ * @file ix_defs.h
+ * @brief 索引模块定义头文件
+ * @description: 定义了索引模块的常量、数据结构和类
+ */
+
 #pragma once
 
 #include <vector>
@@ -15,33 +21,53 @@ See the Mulan PSL v2 for more details. */
 #include "defs.h"
 #include "storage/buffer_pool_manager.h"
 
-constexpr int IX_NO_PAGE = -1;
-constexpr int IX_FILE_HDR_PAGE = 0;
-constexpr int IX_LEAF_HEADER_PAGE = 1;
-constexpr int IX_INIT_ROOT_PAGE = 2;
-constexpr int IX_INIT_NUM_PAGES = 3;
-constexpr int IX_MAX_COL_LEN = 512;
+// 索引相关常量定义
+constexpr int IX_NO_PAGE = -1;           ///< 无效页面号
+constexpr int IX_FILE_HDR_PAGE = 0;      ///< 文件头页面号
+constexpr int IX_LEAF_HEADER_PAGE = 1;   ///< 叶子头页面号
+constexpr int IX_INIT_ROOT_PAGE = 2;     ///< 初始根页面号
+constexpr int IX_INIT_NUM_PAGES = 3;     ///< 初始页面数量
+constexpr int IX_MAX_COL_LEN = 512;      ///< 最大列长度
 
+/**
+ * @class IxFileHdr
+ * @brief 索引文件头
+ * @description: 存储索引文件的元数据信息，包括B+树结构信息和字段信息
+ */
 class IxFileHdr {
 public: 
-    page_id_t first_free_page_no_;      // 文件中第一个空闲的磁盘页面的页面号
-    int num_pages_;                     // 磁盘文件中页面的数量
-    page_id_t root_page_;               // B+树根节点对应的页面号
-    int col_num_;                       // 索引包含的字段数量
-    std::vector<ColType> col_types_;    // 字段的类型
-    std::vector<int> col_lens_;         // 字段的长度
-    int col_tot_len_;                   // 索引包含的字段的总长度
-    int btree_order_;                   // # children per page 每个结点最多可插入的键值对数量
-    int keys_size_;                     // keys_size = (btree_order + 1) * col_tot_len
-    // first_leaf初始化之后没有进行修改，只不过是在测试文件中遍历叶子结点的时候用了
-    page_id_t first_leaf_;              // 首叶节点对应的页号，在上层IxManager的open函数进行初始化，初始化为root page_no
-    page_id_t last_leaf_;               // 尾叶节点对应的页号
-    int tot_len_;                       // 记录结构体的整体长度
+    page_id_t first_free_page_no_;      ///< 文件中第一个空闲的磁盘页面的页面号
+    int num_pages_;                     ///< 磁盘文件中页面的数量
+    page_id_t root_page_;               ///< B+树根节点对应的页面号
+    int col_num_;                       ///< 索引包含的字段数量
+    std::vector<ColType> col_types_;    ///< 字段的类型
+    std::vector<int> col_lens_;         ///< 字段的长度
+    int col_tot_len_;                   ///< 索引包含的字段的总长度
+    int btree_order_;                   ///< 每个结点最多可插入的键值对数量
+    int keys_size_;                     ///< keys_size = (btree_order + 1) * col_tot_len
+    page_id_t first_leaf_;              ///< 首叶节点对应的页号
+    page_id_t last_leaf_;               ///< 尾叶节点对应的页号
+    int tot_len_;                       ///< 记录结构体的整体长度
 
+    /**
+     * @brief 默认构造函数
+     */
     IxFileHdr() {
         tot_len_ = col_num_ = 0;
     }
 
+    /**
+     * @brief 参数化构造函数
+     * @param first_free_page_no 第一个空闲页面号
+     * @param num_pages 页面数量
+     * @param root_page 根页面号
+     * @param col_num 列数量
+     * @param col_tot_len 列总长度
+     * @param btree_order B+树阶数
+     * @param keys_size 键大小
+     * @param first_leaf 第一个叶子页面号
+     * @param last_leaf 最后一个叶子页面号
+     */
     IxFileHdr(page_id_t first_free_page_no, int num_pages, page_id_t root_page, int col_num,
                 int col_tot_len, int btree_order, int keys_size, page_id_t first_leaf, page_id_t last_leaf)
                 : first_free_page_no_(first_free_page_no), num_pages_(num_pages), root_page_(root_page), col_num_(col_num),
@@ -127,20 +153,30 @@ public:
     }
 };
 
+/**
+ * @class IxPageHdr
+ * @brief 索引页面头
+ * @description: 存储B+树节点页面的头部信息
+ */
 class IxPageHdr {
 public:
-    page_id_t next_free_page_no;    // unused
-    page_id_t parent;               // 父亲节点所在页面的叶号
-    int num_key;                    // # current keys (always equals to #child - 1) 已插入的keys数量，key_idx∈[0,num_key)
-    bool is_leaf;                   // 是否为叶节点
-    page_id_t prev_leaf;            // previous leaf node's page_no, effective only when is_leaf is true
-    page_id_t next_leaf;            // next leaf node's page_no, effective only when is_leaf is true
+    page_id_t next_free_page_no;    ///< 未使用
+    page_id_t parent;               ///< 父亲节点所在页面的页号
+    int num_key;                    ///< 已插入的keys数量，key_idx∈[0,num_key)
+    bool is_leaf;                   ///< 是否为叶节点
+    page_id_t prev_leaf;            ///< 前一个叶子节点的页号，仅在is_leaf为true时有效
+    page_id_t next_leaf;            ///< 下一个叶子节点的页号，仅在is_leaf为true时有效
 };
 
+/**
+ * @class Iid
+ * @brief 索引标识符
+ * @description: 用于标识索引中的特定位置
+ */
 class Iid {
 public:
-    int page_no;
-    int slot_no;
+    int page_no;    ///< 页面号
+    int slot_no;    ///< 槽位号
 
     friend bool operator==(const Iid &x, const Iid &y) { return x.page_no == y.page_no && x.slot_no == y.slot_no; }
 

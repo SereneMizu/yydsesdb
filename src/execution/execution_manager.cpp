@@ -8,6 +8,13 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
+/**
+ * @file execution_manager.cpp
+ * @brief 执行管理器实现文件
+ * @description: 实现了查询执行管理器，负责执行SQL语句的各种操作，
+ * 包括DDL语句、DML语句和查询语句的执行管理
+ */
+
 #include "execution_manager.h"
 
 #include "executor_delete.h"
@@ -21,6 +28,10 @@ See the Mulan PSL v2 for more details. */
 #include "index/ix.h"
 #include "record_printer.h"
 
+/**
+ * @brief SQL语法帮助信息
+ * @description: 定义了RMDB支持的SQL语法格式，包括DDL、DML和查询语句的语法规则
+ */
 const char *help_info =
     "Supported SQL syntax:\n"
     "  command ;\n"
@@ -46,7 +57,12 @@ const char *help_info =
     "selector:\n"
     "  {* | column [, column ...]}\n";
 
-// 主要负责执行DDL语句
+/**
+ * @brief 执行多个查询计划
+ * @param plan 查询计划
+ * @param context 执行上下文
+ * @description: 主要负责执行DDL语句，处理多个查询计划的执行
+ */
 void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context) {
     if (auto x = std::dynamic_pointer_cast<DDLPlan>(plan)) {
         switch (x->tag) {
@@ -77,7 +93,13 @@ void QlManager::run_mutli_query(std::shared_ptr<Plan> plan, Context *context) {
     }
 }
 
-// 执行help; show tables; desc table; begin; commit; abort;语句
+/**
+ * @brief 执行工具命令
+ * @param plan 查询计划
+ * @param txn_id 事务ID指针
+ * @param context 执行上下文
+ * @description: 执行help、show tables、desc table、begin、commit、abort等工具命令
+ */
 void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Context *context) {
     if (auto x = std::dynamic_pointer_cast<OtherPlan>(plan)) {
         switch (x->tag) {
@@ -146,7 +168,13 @@ void QlManager::run_cmd_utility(std::shared_ptr<Plan> plan, txn_id_t *txn_id, Co
     }
 }
 
-// 执行select语句，select语句的输出除了需要返回客户端外，还需要写入output.txt文件中
+/**
+ * @brief 执行SELECT语句
+ * @param executorTreeRoot 执行器树根节点
+ * @param sel_cols 选择的列信息
+ * @param context 执行上下文
+ * @description: 执行SELECT语句，输出结果到客户端并写入output.txt文件
+ */
 void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, std::vector<TabCol> sel_cols,
                             Context *context) {
     std::vector<std::string> captions;
@@ -220,6 +248,11 @@ void QlManager::select_from(std::unique_ptr<AbstractExecutor> executorTreeRoot, 
 }
 
 // 执行DML语句
+/**
+ * @brief 执行DML语句（INSERT、UPDATE、DELETE）
+ * @param exec 执行器
+ * @description: 执行数据操作语言语句，包括插入、更新和删除操作
+ */
 void QlManager::run_dml(std::unique_ptr<AbstractExecutor> exec) {
     exec->Next();
 }

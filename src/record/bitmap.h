@@ -8,26 +8,55 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
+/**
+ * @file bitmap.h
+ * @brief 位图操作头文件
+ * @description: 定义了位图操作的工具类和常量
+ */
+
 #pragma once
 
 #include <cinttypes>
 #include <cstring>
 
-static constexpr int BITMAP_WIDTH = 8;
-static constexpr unsigned BITMAP_HIGHEST_BIT = 0x80u;  // 128 (2^7)
+static constexpr int BITMAP_WIDTH = 8;                 ///< 位图宽度（每字节位数）
+static constexpr unsigned BITMAP_HIGHEST_BIT = 0x80u;  ///< 最高位掩码 (128, 2^7)
 
+/**
+ * @class Bitmap
+ * @brief 位图操作工具类
+ * @description: 提供位图的基本操作，如设置、清除、查询位等
+ */
 class Bitmap {
    public:
-    // 从地址bm开始的size个字节全部置0
+    /**
+     * @brief 初始化位图
+     * @param bm 位图起始地址
+     * @param size 位图大小（字节数）
+     * @description: 从地址bm开始的size个字节全部置0
+     */
     static void init(char *bm, int size) { memset(bm, 0, size); }
 
-    // pos位 置1
+    /**
+     * @brief 设置指定位为1
+     * @param bm 位图起始地址
+     * @param pos 位置
+     */
     static void set(char *bm, int pos) { bm[get_bucket(pos)] |= get_bit(pos); }
 
-    // pos位 置0
+    /**
+     * @brief 设置指定位为0
+     * @param bm 位图起始地址
+     * @param pos 位置
+     */
     static void reset(char *bm, int pos) { bm[get_bucket(pos)] &= static_cast<char>(~get_bit(pos)); }
 
-    // 如果pos位是1，则返回true
+    /**
+     * @brief 检查指定位是否为1
+     * @param bm 位图起始地址
+     * @param pos 位置
+     * @return 如果pos位是1，则返回true
+     */
     static bool is_set(const char *bm, int pos) { return (bm[get_bucket(pos)] & get_bit(pos)) != 0; }
 
     /**
@@ -47,7 +76,13 @@ class Bitmap {
         return max_n;
     }
 
-    // 找第一个为0 or 1的位
+    /**
+     * @brief 找第一个为0或1的位
+     * @param bit false表示要找第一个为0的位，true表示要找第一个为1的位
+     * @param bm 位图起始地址
+     * @param max_n 搜索范围上限
+     * @return 找到的位置，没找到返回max_n
+     */
     static int first_bit(bool bit, const char *bm, int max_n) { return next_bit(bit, bm, max_n, -1); }
 
     // for example:
@@ -55,7 +90,17 @@ class Bitmap {
     // rid_.slot_no); int slot_no = Bitmap::first_bit(false, page_handle.bitmap, file_hdr_.num_records_per_page);
 
    private:
+    /**
+     * @brief 获取位置对应的字节索引
+     * @param pos 位置
+     * @return 字节索引
+     */
     static int get_bucket(int pos) { return pos / BITMAP_WIDTH; }
 
+    /**
+     * @brief 获取位置对应的位掩码
+     * @param pos 位置
+     * @return 位掩码
+     */
     static char get_bit(int pos) { return BITMAP_HIGHEST_BIT >> static_cast<char>(pos % BITMAP_WIDTH); }
 };

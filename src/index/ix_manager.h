@@ -8,6 +8,12 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
+/**
+ * @file ix_manager.h
+ * @brief 索引管理器头文件
+ * @description: 定义了IxManager类，负责索引的创建、删除、打开和关闭操作
+ */
+
 #pragma once
 
 #include <memory>
@@ -17,16 +23,32 @@ See the Mulan PSL v2 for more details. */
 #include "ix_index_handle.h"
 #include "system/sm_meta.h"
 
+/**
+ * @class IxManager
+ * @brief 索引管理器
+ * @description: 负责索引的创建、删除、打开和关闭操作，管理索引文件的生命周期
+ */
 class IxManager {
    private:
-    DiskManager *disk_manager_;
-    BufferPoolManager *buffer_pool_manager_;
+    DiskManager *disk_manager_;             ///< 磁盘管理器
+    BufferPoolManager *buffer_pool_manager_; ///< 缓冲池管理器
 
    public:
+    /**
+     * @brief 构造函数
+     * @param disk_manager 磁盘管理器
+     * @param buffer_pool_manager 缓冲池管理器
+     */
     IxManager(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager)
         : disk_manager_(disk_manager), buffer_pool_manager_(buffer_pool_manager) {
     }
 
+    /**
+     * @brief 根据文件名和列名生成索引名
+     * @param filename 文件名
+     * @param index_cols 索引列名列表
+     * @return 索引文件名
+     */
     std::string get_index_name(const std::string &filename, const std::vector<std::string> &index_cols) {
         std::string index_name = filename;
         for (size_t i = 0; i < index_cols.size(); ++i)
@@ -36,6 +58,12 @@ class IxManager {
         return index_name;
     }
 
+    /**
+     * @brief 根据文件名和列元数据生成索引名
+     * @param filename 文件名
+     * @param index_cols 索引列元数据列表
+     * @return 索引文件名
+     */
     std::string get_index_name(const std::string &filename, const std::vector<ColMeta> &index_cols) {
         std::string index_name = filename;
         for (size_t i = 0; i < index_cols.size(); ++i)
@@ -45,16 +73,34 @@ class IxManager {
         return index_name;
     }
 
+    /**
+     * @brief 检查索引是否存在
+     * @param filename 文件名
+     * @param index_cols 索引列元数据列表
+     * @return 索引是否存在
+     */
     bool exists(const std::string &filename, const std::vector<ColMeta> &index_cols) {
         auto ix_name = get_index_name(filename, index_cols);
         return disk_manager_->is_file(ix_name);
     }
 
+    /**
+     * @brief 检查索引是否存在
+     * @param filename 文件名
+     * @param index_cols 索引列名列表
+     * @return 索引是否存在
+     */
     bool exists(const std::string &filename, const std::vector<std::string> &index_cols) {
         auto ix_name = get_index_name(filename, index_cols);
         return disk_manager_->is_file(ix_name);
     }
 
+    /**
+     * @brief 创建索引
+     * @param filename 文件名
+     * @param index_cols 索引列元数据列表
+     * @description: 创建索引文件，初始化文件头和根页面
+     */
     void create_index(const std::string &filename, const std::vector<ColMeta> &index_cols) {
         std::string ix_name = get_index_name(filename, index_cols);
         // Create index file
@@ -135,29 +181,56 @@ class IxManager {
         disk_manager_->close_file(fd);
     }
 
+    /**
+     * @brief 删除索引
+     * @param filename 文件名
+     * @param index_cols 索引列元数据列表
+     */
     void destroy_index(const std::string &filename, const std::vector<ColMeta> &index_cols) {
         std::string ix_name = get_index_name(filename, index_cols);
         disk_manager_->destroy_file(ix_name);
     }
 
+    /**
+     * @brief 删除索引
+     * @param filename 文件名
+     * @param index_cols 索引列名列表
+     */
     void destroy_index(const std::string &filename, const std::vector<std::string> &index_cols) {
         std::string ix_name = get_index_name(filename, index_cols);
         disk_manager_->destroy_file(ix_name);
     }
 
-    // 注意这里打开文件，创建并返回了index file handle的指针
+    /**
+     * @brief 打开索引
+     * @param filename 文件名
+     * @param index_cols 索引列元数据列表
+     * @return 索引句柄的智能指针
+     * @description: 打开索引文件，创建并返回索引文件句柄的指针
+     */
     std::unique_ptr<IxIndexHandle> open_index(const std::string &filename, const std::vector<ColMeta> &index_cols) {
         std::string ix_name = get_index_name(filename, index_cols);
         int fd = disk_manager_->open_file(ix_name);
         return std::make_unique<IxIndexHandle>(disk_manager_, buffer_pool_manager_, fd);
     }
 
+    /**
+     * @brief 打开索引
+     * @param filename 文件名
+     * @param index_cols 索引列名列表
+     * @return 索引句柄的智能指针
+     */
     std::unique_ptr<IxIndexHandle> open_index(const std::string &filename, const std::vector<std::string> &index_cols) {
         std::string ix_name = get_index_name(filename, index_cols);
         int fd = disk_manager_->open_file(ix_name);
         return std::make_unique<IxIndexHandle>(disk_manager_, buffer_pool_manager_, fd);
     }
 
+    /**
+     * @brief 关闭索引
+     * @param ih 索引句柄
+     * @description: 将索引文件头写回磁盘并关闭文件
+     */
     void close_index(const IxIndexHandle *ih) {
         char *data = new char[ih->file_hdr_->tot_len_];
         ih->file_hdr_->serialize(data);

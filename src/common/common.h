@@ -8,6 +8,12 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
+/**
+ * @file common.h
+ * @brief 通用数据结构和类型定义
+ * @description: 定义了数据库系统中常用的数据结构、类型和常量
+ */
+
 #pragma once
 
 #include <cassert>
@@ -22,31 +28,44 @@ See the Mulan PSL v2 for more details. */
 #include "parser/ast.h"
 #include "system/sm_meta.h"
 
-constexpr std::size_t FNV_OFFSET_BASIS = 14695981039346656037ULL;
-constexpr std::size_t FNV_PRIME = 1099511628211ULL;
+constexpr std::size_t FNV_OFFSET_BASIS = 14695981039346656037ULL;  ///< FNV哈希算法偏移基数
+constexpr std::size_t FNV_PRIME = 1099511628211ULL;                ///< FNV哈希算法质数
 
 class Query;
 class AbstractExecutor;
 class Plan;
 class Analyze;
 
+/**
+ * @struct TabCol
+ * @brief 表列标识符
+ * @description: 用于标识表中的列，包含表名、列名和别名
+ */
 struct TabCol {
-    std::string tab_name;
-    std::string col_name;
-    std::string alias;
+    std::string tab_name;  ///< 表名
+    std::string col_name;  ///< 列名
+    std::string alias;     ///< 别名
 
+    /**
+     * @brief 比较运算符，用于排序和比较
+     */
     friend bool operator<(const TabCol &x, const TabCol &y) {
         return std::make_pair(x.tab_name, x.col_name) < std::make_pair(y.tab_name, y.col_name);
     }
 };
 
+/**
+ * @struct Value
+ * @brief 数据值结构
+ * @description: 存储不同类型的数据值，支持整数、浮点数和字符串
+ */
 struct Value {
-    ColType type;  // type of value
+    ColType type;  ///< 值的类型
     union {
-        int int_val;      // int value
-        float float_val;  // float value
+        int int_val;      ///< 整数值
+        float float_val;  ///< 浮点数值
     };
-    std::string str_val;  // string value
+    std::string str_val;  ///< 字符串值
 
     std::shared_ptr<RmRecord> raw;  // raw record buffer
 

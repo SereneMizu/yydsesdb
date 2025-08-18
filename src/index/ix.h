@@ -8,6 +8,12 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
+/**
+ * @file ix.h
+ * @brief 索引模块主头文件
+ * @description: 包含索引模块的所有主要组件，提供统一的索引接口
+ */
+
 #pragma once
 
 #include "ix_scan.h"

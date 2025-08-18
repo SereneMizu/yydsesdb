@@ -8,6 +8,12 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
+/**
+ * @file executor_seq_scan.h
+ * @brief 顺序扫描执行器头文件
+ * @description: 定义了SeqScanExecutor类，实现表的顺序扫描操作
+ */
+
 #pragma once
 
 #include "execution_defs.h"
@@ -17,22 +23,34 @@ See the Mulan PSL v2 for more details. */
 #include "system/sm.h"
 #include "transaction/txn_defs.h"
 
+/**
+ * @class SeqScanExecutor
+ * @brief 顺序扫描执行器
+ * @description: 实现表的顺序扫描操作，支持条件过滤
+ */
 class SeqScanExecutor : public AbstractExecutor {
    private:
-    std::string tab_name_;              // 表的名称
-    std::vector<Condition> conds_;      // scan的条件
-    RmFileHandle *fh_;                  // 表的数据文件句柄
-    std::vector<ColMeta> cols_;         // scan后生成的记录的字段
-    size_t len_;                        // scan后生成的每条记录的长度
-    std::vector<Condition> fed_conds_;  // 同conds_，两个字段相同
+    std::string tab_name_;              ///< 表的名称
+    std::vector<Condition> conds_;      ///< 扫描的条件
+    RmFileHandle *fh_;                  ///< 表的数据文件句柄
+    std::vector<ColMeta> cols_;         ///< 扫描后生成的记录的字段
+    size_t len_;                        ///< 扫描后生成的每条记录的长度
+    std::vector<Condition> fed_conds_;  ///< 同conds_，两个字段相同
 
-    Rid rid_;
-    std::unique_ptr<RecScan> scan_;  // table_iterator
+    Rid rid_;                           ///< 当前记录标识符
+    std::unique_ptr<RecScan> scan_;     ///< 表迭代器
 
-    SmManager *sm_manager_;
-    Context *context_;
+    SmManager *sm_manager_;             ///< 系统管理器
+    Context *context_;                  ///< 执行上下文
 
    public:
+    /**
+     * @brief 构造函数
+     * @param sm_manager 系统管理器
+     * @param tab_name 表名
+     * @param conds 扫描条件
+     * @param context 执行上下文
+     */
     SeqScanExecutor(SmManager *sm_manager, std::string tab_name, std::vector<Condition> conds, Context *context) {
         sm_manager_ = sm_manager;
         tab_name_ = std::move(tab_name);

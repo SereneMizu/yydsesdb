@@ -8,19 +8,37 @@ EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
 MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
 See the Mulan PSL v2 for more details. */
 
+/**
+ * @file ix_index_handle.h
+ * @brief B+树索引句柄头文件
+ * @description: 定义了B+树索引的节点句柄和索引句柄类，实现B+树的基本操作
+ */
+
 #pragma once
 
 #include "ix_defs.h"
 #include "transaction/transaction.h"
 
+/**
+ * @enum Operation
+ * @brief 索引操作类型
+ */
 enum class Operation {
-    FIND = 0,
-    INSERT,
-    DELETE
-};  // 三种操作：查找、插入、删除
+    FIND = 0,   ///< 查找操作
+    INSERT,     ///< 插入操作
+    DELETE      ///< 删除操作
+};
 
-static const bool binary_search = false;
-// int,float,string中的类型比较
+static const bool binary_search = false;  ///< 是否使用二分查找
+
+/**
+ * @brief 比较两个键值
+ * @param a 第一个键值
+ * @param b 第二个键值
+ * @param type 列类型
+ * @param col_len 列长度
+ * @return 比较结果：-1表示a<b，0表示a=b，1表示a>b
+ */
 inline int ix_compare(const char *a, const char *b, ColType type, int col_len) {
     if (a == nullptr || b == nullptr) {
         if (a == nullptr && b == nullptr) return 0;
@@ -51,6 +69,14 @@ inline int ix_compare(const char *a, const char *b, ColType type, int col_len) {
     }
 }
 
+/**
+ * @brief 比较两个复合键值
+ * @param a 第一个键值
+ * @param b 第二个键值
+ * @param col_types 列类型列表
+ * @param col_lens 列长度列表
+ * @return 比较结果：-1表示a<b，0表示a=b，1表示a>b
+ */
 inline int ix_compare(const char *a, const char *b, const std::vector<ColType> &col_types, const std::vector<int> &col_lens) {
     if (a == nullptr || b == nullptr) {
         if (a == nullptr && b == nullptr) return 0;
@@ -67,20 +93,33 @@ inline int ix_compare(const char *a, const char *b, const std::vector<ColType> &
 }
 
 /* 管理B+树中的每个节点 */
+/**
+ * @class IxNodeHandle
+ * @brief B+树节点句柄
+ * @description: 封装B+树节点的操作，包括键值的插入、删除、查找等
+ */
 class IxNodeHandle {
     friend class IxIndexHandle;
     friend class IxScan;
 
    private:
-    const IxFileHdr *file_hdr;  // 节点所在文件的头部信息
-    Page *page;                 // 存储节点的页面
-    IxPageHdr *page_hdr;        // page->data的第一部分，指针指向首地址，长度为sizeof(IxPageHdr)
-    char *keys;                 // page->data的第二部分，指针指向首地址，长度为file_hdr->keys_size，每个key的长度为file_hdr->col_len
-    Rid *rids;                  // page->data的第三部分，指针指向首地址
+    const IxFileHdr *file_hdr;  ///< 节点所在文件的头部信息
+    Page *page;                 ///< 存储节点的页面
+    IxPageHdr *page_hdr;        ///< page->data的第一部分，指针指向首地址，长度为sizeof(IxPageHdr)
+    char *keys;                 ///< page->data的第二部分，指针指向首地址，长度为file_hdr->keys_size，每个key的长度为file_hdr->col_len
+    Rid *rids;                  ///< page->data的第三部分，指针指向首地址
 
    public:
+    /**
+     * @brief 默认构造函数
+     */
     IxNodeHandle() = default;
 
+    /**
+     * @brief 构造函数
+     * @param file_hdr_ 文件头信息
+     * @param page_ 页面指针
+     */
     IxNodeHandle(const IxFileHdr *file_hdr_, Page *page_)
         : file_hdr(file_hdr_), page(page_) {
         page_hdr = reinterpret_cast<IxPageHdr *>(page->get_data());
@@ -220,34 +259,68 @@ class IxNodeHandle {
     }
 };
 
-/* B+树 */
+/**
+ * @class IxIndexHandle
+ * @brief B+树索引句柄
+ * @description: 管理B+树索引的核心类，提供插入、删除、查找等操作
+ */
 class IxIndexHandle {
     friend class IxScan;
     friend class IxManager;
 
    private:
-    DiskManager *disk_manager_;
-    BufferPoolManager *buffer_pool_manager_;
-    int fd_;  // 存储B+树的文件
+    DiskManager *disk_manager_;             ///< 磁盘管理器
+    BufferPoolManager *buffer_pool_manager_; ///< 缓冲池管理器
+    int fd_;                                ///< 存储B+树的文件描述符
 
-    std::mutex root_latch_;  // 根节点操作锁
-    IxFileHdr *file_hdr_;    // 存了root_page，但其初始化为2（第0页存FILE_HDR_PAGE，第1页存LEAF_HEADER_PAGE）
+    std::mutex root_latch_;  ///< 根节点操作锁
+    IxFileHdr *file_hdr_;    ///< 文件头，存储root_page等信息
 
    public:
+    /**
+     * @brief 构造函数
+     * @param disk_manager 磁盘管理器
+     * @param buffer_pool_manager 缓冲池管理器
+     * @param fd 文件描述符
+     */
     IxIndexHandle(DiskManager *disk_manager, BufferPoolManager *buffer_pool_manager, int fd);
 
+    /**
+     * @brief 析构函数
+     */
     ~IxIndexHandle() {
         delete file_hdr_;  // 释放动态分配的IxFileHdr对象
     }
 
-    // for search
-
+    // 查找操作
+    /**
+     * @brief 根据键值查找对应的记录ID
+     * @param key 查找的键值
+     * @param result 存储查找结果的向量
+     * @param transaction 事务指针
+     * @return 是否找到
+     */
     bool get_value(const char *key, std::vector<Rid> *result, Transaction *transaction);
 
+    /**
+     * @brief 查找叶子页面
+     * @param key 查找的键值
+     * @param operation 操作类型
+     * @param transaction 事务指针
+     * @param find_first 是否查找第一个
+     * @return 叶子页面句柄和是否找到的标志
+     */
     std::pair<IxNodeHandle *, bool> find_leaf_page(const char *key, Operation operation, Transaction *transaction,
                                                    bool find_first = false);
 
-    // for insert
+    // 插入操作
+    /**
+     * @brief 插入键值对
+     * @param key 插入的键值
+     * @param value 插入的记录ID
+     * @param transaction 事务指针
+     * @return 插入的页面ID
+     */
     page_id_t insert_entry(const char *key, const Rid &value, Transaction *transaction);
 
     IxNodeHandle *split(IxNodeHandle *node);
